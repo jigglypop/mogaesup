@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { PassengerHull, type BoatRide } from './BeachBoat';
+import { SEAT_HEIGHT } from './surfBeach';
 
 import { useFrame, useThree } from '@react-three/fiber';
 import { AnimationMixer, CanvasTexture, DoubleSide, LoopOnce, LoopRepeat, MeshStandardMaterial, SRGBColorSpace, Vector3, type AnimationAction, type AnimationClip, type Group, type Object3D } from 'three';
@@ -100,7 +102,7 @@ function inPlace(clip: AnimationClip): AnimationClip {
 }
 
 /** One dog as a walker: its own copy of the model, playing what `action()` says (a move once, each time `moves()` counts one). */
-function Figure({ dog, action, moves, holder }: { dog: string; action: () => Action; moves: () => number; holder: RefObject<Group | null> }) {
+function Figure({ dog, action, moves, holder, aboard = false }: { dog: string; action: () => Action; moves: () => number; holder: RefObject<Group | null>; aboard?: boolean }) {
   const model = useDogModel(dog);
   const made = useMemo(() => {
     if (!model) return null;
@@ -179,6 +181,7 @@ function Figure({ dog, action, moves, holder }: { dog: string; action: () => Act
   if (!made || !ready) return null;
   return (
     <group ref={holder}>
+      {aboard && <PassengerHull />}
       <group scale={HEIGHT}>
         <primitive object={made.figure} />
       </group>
@@ -294,6 +297,7 @@ export function Walkers({
   name,
   start,
   control,
+  ride = null,
   layer,
   balloon = DEFAULT_BALLOON,
   avatar = null,
@@ -305,6 +309,7 @@ export function Walkers({
   avatar?: string | null;
   start: [number, number, number];
   control: RefObject<WalkerControl>;
+  ride?: BoatRide | null;
   layer: RefObject<HTMLDivElement | null>;
   /** The viewer's balloon design (`HomeProfile.balloon`); others talk in glass until the room carries theirs. */
   balloon?: string;
@@ -314,6 +319,7 @@ export function Walkers({
   // A move asked before this island's walk began (another island's, or before placing something) is not played again.
   const mine = useRef({ position: [...start] as [number, number, number], facing: 0, action: 'idle' as Action, moves: 0, asked: control.current.asked?.at ?? 0, busy: 0 });
   const shown = useRef(new Map<string, { position: Vector3; facing: number }>());
+  const landing = useRef<[number, number, number] | null>(null);
   /** The labels' parts, found once each time the labels change (`labelled` counts the changes). */
   const labelled = useRef(0);
   const tags = useRef<{ of: HTMLElement | null; version: number; list: { id: string; element: HTMLElement; cloud: HTMLElement | null; words: Element | null }[] }>({ of: null, version: -1, list: [] });
@@ -345,7 +351,11 @@ export function Walkers({
     if (own) {
       const me = mine.current;
       const ask = control.current;
-      if (ask.asked && ask.asked.at !== me.asked) {
+      if (landing.current && !ride) {
+        me.position = [...landing.current];
+        landing.current = null;
+      }
+      if (!ride && ask.asked && ask.asked.at !== me.asked) {
         me.asked = ask.asked.at;
         me.action = ask.asked.action;
         me.moves += 1;
@@ -356,7 +366,16 @@ export function Walkers({
       me.busy = Math.max(0, me.busy - delta);
       const target = ask.goal;
       let going: Action | null = null;
-      if (target && (me.busy === 0 || me.action === 'jump')) {
+      if (ride) {
+        const pose = ride.pose();
+        me.position = [pose.x, pose.y + SEAT_HEIGHT, pose.z];
+        me.facing = pose.facing;
+        me.busy = 0;
+        ask.goal = null;
+        me.asked = ask.asked?.at ?? me.asked;
+        going = 'sail';
+        landing.current = ride.landing;
+      } else if (target && (me.busy === 0 || me.action === 'jump')) {
         const dx = target[0] - me.position[0];
         const dz = target[2] - me.position[2];
         const away = Math.hypot(dx, dz);
@@ -448,7 +467,7 @@ export function Walkers({
       {room.present.map((id) => {
         const walker = room.others.get(id);
         return walker ? (
-          <Figure key={`${id}:${walker.dog}`} dog={walker.dog} action={() => room.others.get(id)?.action ?? 'idle'} moves={() => room.others.get(id)?.moves ?? 0} holder={holderOf(id)} />
+          <Figure key={`${id}:${walker.dog}`} dog={walker.dog} action={() => room.others.get(id)?.action ?? 'idle'} moves={() => room.others.get(id)?.moves ?? 0} holder={holderOf(id)} aboard={walker.action === 'sail'} />
         ) : null;
       })}
       <Labels

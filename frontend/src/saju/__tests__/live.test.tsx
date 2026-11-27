@@ -100,6 +100,27 @@ describe('섬의 방', () => {
     await hook.unmount();
   });
 
+  it('같은 방문객이 배에 오르거나 내리면 장면이 배를 그리거나 거두도록 알린다', async () => {
+    const hook = await mountHook(() => useVillageRoom('sol', 'me', '08', [0, 0, 0]));
+    const socket = Socket.made[0]!;
+    await act(async () => socket.open());
+    await act(async () => socket.tell({ type: 'Welcome', room_state: [['p2', { name: '보리', animation: 'idle:0' }]] }));
+    const ashore = hook.result.current.present;
+    const move = (animation: string) => act(async () => socket.tell({
+      type: 'PlayerUpdate', client_id: 'p2', state: { position: [-12, 0.04, 33], animation },
+    }));
+    await move('sail:0');
+    const aboard = hook.result.current.present;
+    expect(aboard).not.toBe(ashore);
+    expect(hook.result.current.others.get('p2')?.action).toBe('sail');
+    await move('sail:0');
+    expect(hook.result.current.present).toBe(aboard);
+    await move('idle:0');
+    expect(hook.result.current.present).not.toBe(aboard);
+    expect(hook.result.current.others.get('p2')?.action).toBe('idle');
+    await hook.unmount();
+  });
+
   it('말하면 서버로 보내고 자기 머리 위에도 띄운다; 빈 말은 보내지 않는다', async () => {
     const hook = await mountHook(() => useVillageRoom('sol', 'me', '08', [0, 0, 0]));
     await act(async () => undefined);

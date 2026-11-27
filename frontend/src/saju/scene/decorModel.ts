@@ -20,7 +20,10 @@ export function loadDecorModel(url: string): Promise<Object3D> {
     models.set(url, known);
     return known;
   }
-  const model = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url).then((gltf) => gltf.scene);
+  const model = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url).then((gltf) => {
+    gltf.scene.animations = gltf.animations;
+    return gltf.scene;
+  });
   models.set(url, model);
   model.catch(() => {
     if (models.get(url) === model) models.delete(url);

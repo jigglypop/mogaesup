@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Box3, CanvasTexture, Color, CylinderGeometry, DoubleSide, Mesh, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3, type Material, type Object3D } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { AnimationMixer, SkinnedMesh } from 'three';
 import { float, positionGeometry, sin, uv, vec3 } from 'three/tsl';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 
@@ -211,13 +212,16 @@ const CHARACTER_HEIGHT = 1.05;
 const box = new Box3();
 const size = new Vector3();
 
-function Character({ url, tint }: { url: string; tint?: string }) {
+export function IslandFigure({ url, tint, height = CHARACTER_HEIGHT, pose, fallback }: {
+  url: string; tint?: string; height?: number; pose?: string; fallback?: ReactNode;
+}) {
   const [model, setModel] = useState<Object3D | null>(null);
   // A character whose model cannot be had (a look taken away) is not waited for either.
   const [failed, setFailed] = useState(false);
   usePhotoAsset(!!model || failed);
   useEffect(() => {
     let live = true;
+    const skinned = new Set<SkinnedMesh['skeleton']>();
     const dyed = new Map<Material, Material>();
     const materialOf = (material: Material) => {
       if (!tint || !(material instanceof MeshStandardMaterial)) return material;
@@ -234,12 +238,20 @@ function Character({ url, tint }: { url: string; tint?: string }) {
       (scene) => {
         if (!live) return;
         const copy = cloneSkinned(scene);
+        const clip = pose && scene.animations.find(item => item.name.toLowerCase() === pose);
+        if (clip) {
+          const mixer = new AnimationMixer(copy);
+          mixer.clipAction(clip).play();
+          mixer.setTime(0);
+          copy.updateMatrixWorld(true);
+        }
         box.setFromObject(copy).getSize(size);
-        const scale = size.y > 0 ? CHARACTER_HEIGHT / size.y : 1;
+        const scale = size.y > 0 ? height / size.y : 1;
         copy.scale.setScalar(scale);
         box.setFromObject(copy);
         copy.position.y -= box.min.y;
         copy.traverse((part) => {
+          if (part instanceof SkinnedMesh) skinned.add(part.skeleton);
           part.castShadow = true;
           part.receiveShadow = true;
           if (part instanceof Mesh && tint) part.material = Array.isArray(part.material) ? part.material.map(materialOf) : materialOf(part.material);
@@ -252,10 +264,11 @@ function Character({ url, tint }: { url: string; tint?: string }) {
     );
     return () => {
       live = false;
+      for (const skeleton of skinned) skeleton.dispose();
       for (const material of dyed.values()) material.dispose();
     };
-  }, [url, tint]);
-  return model && <primitive object={model} />;
+  }, [url, tint, height, pose]);
+  return model ? <primitive object={model} /> : failed ? fallback : null;
 }
 
 /** The things built of stones alone, and the unseen round that a press on one of them meets: its middle and its size. */
@@ -290,7 +303,7 @@ export function DecorLayer({ items, flags, gifts, own, character, selectedId, ph
           const gift = gifts?.find((one) => one.id === item.ref);
           shown = gift && <CompatGiftObject design={gift.design} tint={item.color} />;
         } else if (item.kind === 'character' && character) {
-          shown = <Character url={character} tint={item.color} />;
+          shown = <IslandFigure key={character} url={character} tint={item.color} />;
         } else if (item.kind === 'board' && photoBoard) {
           shown = <PhotoBoard key={photoBoard.url} photo={photoBoard} tint={item.color} />;
         }

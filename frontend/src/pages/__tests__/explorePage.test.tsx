@@ -12,7 +12,10 @@ const { list } = vi.hoisted(() => ({
   list: vi.fn<(query?: HomeListQuery, signal?: AbortSignal) => Promise<{ homes: HomeSummary[] }>>(),
 }));
 vi.mock('../../api/endpoints', () => ({ homeApi: { list } }));
-vi.mock('../../shell/Shell', () => ({ PageShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
+vi.mock('../../shell/Shell', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../shell/Shell')>(),
+  PageShell: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
 
 const home = (index: number): HomeSummary => ({
   username: `user${index}`,
@@ -114,6 +117,23 @@ describe('둘러보기 화면', () => {
     await flush();
     expect(list.mock.calls[0]?.[0]).toEqual({ limit: EXPLORE_PAGE, q: '모개' });
     expect(container.textContent).toContain('찾는 섬이 없어요');
+    await unmount();
+  });
+
+  it('@아이디 검색은 사람 카드를 열고 전체로 바꾸면 같은 검색어로 섬도 찾는다', async () => {
+    list.mockResolvedValue({ homes: [{ ...home(1), avatarUrl: '/models/avatar.jpg' }] });
+    const { container, unmount } = await open('/explore?q=%40user1');
+    await flush();
+    expect(list.mock.calls[0]?.[0]).toEqual({ limit: EXPLORE_PAGE, q: '@user1', scope: 'people' });
+    const profile = container.querySelector('.is-person')!;
+    expect(profile.getAttribute('href')).toBe('/@user1');
+    expect(profile.querySelector('img')?.getAttribute('src')).toBe('/models/avatar.jpg');
+    expect(names(container)).toEqual(['주인1']);
+    const all = [...container.querySelectorAll('button')].find(button => button.textContent === '전체')!;
+    await act(async () => all.click());
+    await flush();
+    expect(list.mock.calls[1]?.[0]).toEqual({ limit: EXPLORE_PAGE, q: '@user1' });
+    expect(names(container)).toEqual(['주인1의 섬']);
     await unmount();
   });
 

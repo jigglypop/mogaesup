@@ -14,6 +14,7 @@ import { useStored } from '../minihome/stored';
 import { Brand, PageShell, TopActions } from '../shell/Shell';
 import { Icon } from '../ui/icons';
 import { compatOf } from './compat';
+import { useHomeCare } from './care';
 import { keyOf, pillarsOf, readingOf as chartOf, type Birth } from './engine';
 import { flagDesignOf, itemId, MOST_ITEMS, useDecor } from './decor';
 import { forgetLegacyHome, readLegacyHome, useMinihome, type Minihome } from './minihome';
@@ -26,11 +27,17 @@ import { BOARD_SPOT } from './scene/PhotoBoard';
 import { frameOf, NO_INSET, type Inset, type Spot } from './scene/frames';
 import type { GuestNote } from './scene/GuestPlaques';
 import { Stage, type StageBridge, type StageHandle, type StageHome } from './scene/Stage';
+import { BeachBoat, useBeachTrip } from './scene/BeachBoat';
+import { HOME_BEACH } from './scene/surfBeach';
+import { ISLANDS } from './scene/terrain';
+import { BeachControls } from './ui/BeachControls';
 import { Walkers, type WalkerControl } from './scene/Walkers';
 import { useVillageRoom, type Action } from './live';
 import { TalkBar } from './ui/TalkBar';
 import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
+import { CareCard } from './ui/CareCard';
+import { CareGarden } from './scene/CareGarden';
 import { Onboarding } from './ui/Onboarding';
 import { DecorCard, GiveFlagCard, type DecorSection, type Placing } from './ui/DecorCard';
 import { ElementShelf } from './ui/ElementShelf';
@@ -287,6 +294,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   }, [homes, host, around]);
 
   const route = routeOf(username, rest, search, { owner: view.isOwner, built: !!host });
+  const care = useHomeCare(host && !waiting ? username : null, viewer?.id ?? null);
   const building = route.kind === 'edit' || (route.kind === 'home' && view.isOwner && !host);
   // 다리 보기: the stage shows the visitor's own home and this one, 이웃, together. It ends with the visit.
   const [bridge, setBridge] = useState({ of: username, shown: false });
@@ -447,6 +455,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     return [0.5 + ((seed % 7) - 3) * 0.45, 0, 3.6 + ((seed % 5) - 2) * 0.3];
   }, [viewer?.id]);
   const room = useVillageRoom(username, walking ? (viewer?.id ?? null) : null, myDog, start);
+  const beachOpen = route.kind === 'home' && tab === 'home' && !!host && !placing && !brush && !leavingGift && !waiting && !room.elsewhere;
+  const trip = useBeachTrip(beachOpen ? username : null, ISLANDS.home, HOME_BEACH);
   // Where the viewer's dog is going (a press on the ground; twice, it runs) and what it was last asked to do.
   const control = useRef<WalkerControl>({ goal: null, run: false, asked: null, at: null });
   /** Where the viewer's dog is, for the camera to follow. */
@@ -460,7 +470,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   }, []);
   // Space jumps, wherever the page leaves the key to it.
   useEffect(() => {
-    if (!walking) return undefined;
+    if (!walking || trip.ride) return undefined;
     const key = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || event.repeat) return;
       const target = event.target as Element | null;
@@ -470,7 +480,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [walking, ask]);
+  }, [walking, ask, trip.ride]);
   const talkLayer = useRef<HTMLDivElement>(null);
 
   // The guestbook's lines, hung as plaques on the island's 기념 방명록: read with the 섬, and again when one is left or
@@ -585,13 +595,15 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           onOpenPhoto={photoBoard ? showBoard : undefined}
           notes={notes.of === username ? notes.list : NO_NOTES}
           onBoard={placing ? undefined : openGuestbook}
-          onWalk={walking && !room.elsewhere ? walkTo : undefined}
-          follow={walking && !room.elsewhere ? walker : undefined}
+          onWalk={walking && !room.elsewhere && !trip.ride ? walkTo : undefined}
+          follow={trip.ride ? trip.position : walking && !room.elsewhere ? walker : undefined}
           guardianAway={(walking && view.isOwner && !room.elsewhere) || room.ownerHere}
           overlay={<div className="mg-saju-walkers" ref={talkLayer} />}
           decor={
             <>
               {islandDecor && <DecorLayer {...islandDecor} selectedId={selectedId} />}
+              {!wide && care.value && <CareGarden care={care.value} />}
+              {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
               {walking && (
                 <Walkers
                   key={username}
@@ -601,6 +613,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                   avatar={viewer?.avatarUrl ?? null}
                   start={start}
                   control={control}
+                  ride={trip.ride}
                   layer={talkLayer}
                   {...(view.isOwner && view.profile.balloon ? { balloon: view.profile.balloon } : {})}
                 />
@@ -635,7 +648,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         </p>
       )}
       <div className="mg-saju-dock" data-own-decor={canDecorate || undefined}>
-        {walking && room.connected && <TalkBar log={room.log} others={room.present.length} onSay={room.say} onMove={ask} />}
+        {walking && room.connected && <TalkBar log={room.log} others={room.present.length} onSay={room.say} onMove={ask} movesEnabled={!trip.ride} />}
         {walking && room.elsewhere && (
           <p className="mg-saju-elsewhere mg-glass" role="status">
             다른 창에서 이 섬에 들어와 있어요
@@ -745,6 +758,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               viewer={viewer}
               profile={host?.profile ?? null}
               chartShared={chartShared}
+              care={<CareCard key={`${username}:${viewer?.id ?? ''}`} username={username} ownerId={view.isOwner ? view.profile.ownerId : null} care={care} />}
+              beach={<BeachControls ready={beachOpen && drawn} stage={stage} trip={trip} />}
               picture={
                 host && (
                   <PictureCard name={host.resident.name} state={picture} drawing={picture.drawing} owner={view.isOwner} onDraw={picture.draw} onReload={picture.reload} />

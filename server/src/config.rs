@@ -182,6 +182,7 @@ pub struct FactoryToken {
 #[derive(Clone)]
 pub struct Config {
     pub origins: Vec<String>,
+    pub google: Option<GoogleLogin>,
     pub cookie_secure: bool,
     pub ticket_secret: Vec<u8>,
     /// Catalog models and pictures: `MODEL_STORE`, an `s3://bucket/prefix` or a local directory.
@@ -192,6 +193,48 @@ pub struct Config {
     pub model_sweep: bool,
     pub factory: Option<Factory>,
     pub openai: OpenAi,
+}
+
+#[derive(Clone)]
+pub struct GoogleLogin {
+    pub client_id: String,
+    pub client_secret: String,
+    pub redirect_uri: reqwest::Url,
+    /// Fixed HTTPS endpoint in production. Tests serve a local stand-in.
+    pub token_endpoint: reqwest::Url,
+}
+
+impl GoogleLogin {
+    fn from_env(origins: &[String], secure: bool) -> Option<Self> {
+        let client_id = var("GOOGLE_CLIENT_ID")?;
+        let client_secret = var("GOOGLE_CLIENT_SECRET")?;
+        let redirect = var("GOOGLE_REDIRECT_URI")?;
+        let uri = reqwest::Url::parse(&redirect).ok();
+        if let Some(redirect_uri) = uri
+            && origins.contains(&redirect_uri.origin().ascii_serialization())
+            && redirect_uri.path() == "/api/auth/google/callback"
+            && redirect_uri.query().is_none()
+            && redirect_uri.fragment().is_none()
+            && redirect_uri.username().is_empty()
+            && redirect_uri.password().is_none()
+            && (redirect_uri.scheme() == "https"
+                || (!secure
+                    && redirect_uri.scheme() == "http"
+                    && redirect_uri.host_str().is_some_and(|host| {
+                        host == "localhost"
+                            || host
+                                .trim_matches(['[', ']'])
+                                .parse::<std::net::IpAddr>()
+                                .is_ok_and(|ip| ip.is_loopback())
+                    })))
+        {
+            let token_endpoint =
+                reqwest::Url::parse("https://oauth2.googleapis.com/token").expect("fixed Google endpoint");
+            return Some(Self { client_id, client_secret, redirect_uri, token_endpoint });
+        }
+        tracing::warn!("Google sign-in is disabled: configure the site's /api/auth/google/callback URI");
+        None
+    }
 }
 
 fn var(name: &str) -> Option<String> {
@@ -295,6 +338,7 @@ impl Config {
         let cookie_secure = var("COOKIE_SECURE").is_none_or(|value| value != "false");
         let factory = factory.transpose()?;
         Ok(Self {
+            google: GoogleLogin::from_env(&origins, cookie_secure),
             origins,
             cookie_secure,
             ticket_secret,

@@ -15,6 +15,8 @@
 
 의존성은 루트에서 한 번에 받는다. `npm install`이 npm 워크스페이스(`frontend`)의 `node_modules`를, `uv sync`가 uv 워크스페이스(멤버 `backend`)의 `.venv`를 만든다.
 
+Google 간편 로그인은 처음 인증한 사람의 회원 계정과 집 프로필을 만들고 이후에는 같은 계정에 로그인한다. Google Cloud의 웹 OAuth 클라이언트에 운영 콜백 `https://mogaesup.com/api/auth/google/callback`과 사용할 로컬 콜백(예: `http://127.0.0.1:5180/api/auth/google/callback`)을 정확히 등록한다. 서버에 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, 현재 사이트의 `GOOGLE_REDIRECT_URI`를 설정한다. 로컬 기동 스크립트는 프로세스 환경을 우선하고 없는 값은 `backend/.env`에서 읽는다. 운영에서는 인스턴스의 관리자 전용 `/etc/mogaesup/server.env`에 세 값을 넣고 서버를 다시 시작한다. 다음 배포는 이 값을 보존한다. 로그인 버튼은 설정된 콜백과 같은 사이트에서 보인다.
+
 ## 로컬 실행
 
 1. 설치: 루트에서 `npm install`과 `uv sync`. 필요한 도구는 Node 22.12 이상(`.nvmrc`), Rust(rustup이 `server/rust-toolchain.toml`의 1.95.0을 받는다), uv, Docker(compose)다.

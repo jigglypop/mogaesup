@@ -70,7 +70,7 @@ import type {
 const segment = encodeURIComponent;
 
 /** `/homes` with only the paging and search that are set; `beforeId` goes only with the `before` it belongs to. */
-export function homesPath({ limit, before, beforeId, q }: HomeListQuery = {}): string {
+export function homesPath({ limit, before, beforeId, q, scope }: HomeListQuery = {}): string {
   const query = new URLSearchParams();
   if (limit) query.set('limit', String(limit));
   if (before) {
@@ -78,11 +78,14 @@ export function homesPath({ limit, before, beforeId, q }: HomeListQuery = {}): s
     if (beforeId) query.set('beforeId', beforeId);
   }
   if (q) query.set('q', q);
+  if (scope) query.set('scope', scope);
   const text = query.toString();
   return text ? `/homes?${text}` : '/homes';
 }
 
 export const authApi = {
+  googleAvailable: () => api<{ available: boolean }>(`/auth/google?origin=${encodeURIComponent(location.origin)}`),
+  googleStart: (next: string | null) => api<{ url: string }>('/auth/google', { method: 'POST', body: { next } }),
   me: () => api<{ user: User | null }>('/auth/me'),
   register: (body: Registration) => api<{ user: User }>('/auth/register', { method: 'POST', body }),
   login: (body: Credentials) => api<{ user: User }>('/auth/login', { method: 'POST', body }),

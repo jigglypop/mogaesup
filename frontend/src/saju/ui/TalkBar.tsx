@@ -17,7 +17,7 @@ const timeOf = (at: number) => new Date(at).toLocaleTimeString('ko-KR', { hour: 
  * The room's talk under the picture: the lines so far (what was said, who came and went), the box to say something in,
  * and the moves the viewer's dog can make. Enter anywhere on the page (outside a box) goes to the talk; Esc leaves it.
  */
-export function TalkBar({ log, others, onSay, onMove }: { log: readonly Line[]; others: number; onSay: (text: string) => boolean; onMove: (action: Action) => void }) {
+export function TalkBar({ log, others, onSay, onMove, movesEnabled = true }: { log: readonly Line[]; others: number; onSay: (text: string) => boolean; onMove: (action: Action) => void; movesEnabled?: boolean }) {
   const [line, setLine] = useState('');
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(0);
@@ -88,7 +88,7 @@ export function TalkBar({ log, others, onSay, onMove }: { log: readonly Line[]; 
         />
         <span className="mg-saju-moves" role="group" aria-label="동작">
           {MOVES.map((move) => (
-            <button key={move.action} type="button" className="mg-icon-btn is-quiet" aria-label={move.label} title={move.label} onClick={() => onMove(move.action)}>
+            <button key={move.action} type="button" className="mg-icon-btn is-quiet" aria-label={move.label} title={move.label} disabled={!movesEnabled} onClick={() => onMove(move.action)}>
               <span aria-hidden="true">{move.mark}</span>
             </button>
           ))}

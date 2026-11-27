@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { readingOf, type Birth } from '../engine';
 import { profileOfReading } from '../profile';
 import { BRIDGE_FOOT, HOME_HALF, LANDINGS } from '../scene/estate/coast';
-import { estateOf } from '../scene/estate/layout';
+import { CARE_YARD, estateOf } from '../scene/estate/layout';
 import { Builder } from '../scene/build';
 import { estateGround } from '../scene/estate/ground';
 import { EstateSite } from '../scene/estate/site';
@@ -21,6 +21,17 @@ const homes = BIRTHS.map((birth) => estateHomeOf(readingOf(birth)));
 const wet = (id: string, motif?: string) => id === 'shore:jetty' || id.startsWith('shore:reeds') || motif === 'boat' || motif === 'ducks';
 
 describe('미니홈피 주인의 섬: 호수가 아는 둥근 네모 위의 영지', () => {
+  it('집 앞 반려견과 화분 자리가 수호견과 겹치지 않고 평평한 마당에 남는다', () => {
+    for (const estate of homes) {
+      const [x, z] = CARE_YARD;
+      const ground = new EstateSite(estate);
+      expect(ground.height(x, z)).toBe(0);
+      expect(Math.hypot(x - estate.guardian.at[0], z - estate.guardian.at[1])).toBeGreaterThan(estate.guardian.reach + 1.15);
+      for (const feature of estate.placements.filter(item => item.reach > 0)) {
+        expect(Math.hypot(x - feature.at[0], z - feature.at[1]), feature.id).toBeGreaterThanOrEqual(feature.reach + 1.15);
+      }
+    }
+  });
   it('섬은 영지의 크기다: 이웃 섬 네 개를 늘어놓은 만큼 넓고, 모서리는 영지의 물가만큼 둥글다', () => {
     expect(ISLANDS.home.half).toBe(HOME_HALF);
     expect(ISLANDS.home.corner).toBeLessThan(ISLANDS.home.half);

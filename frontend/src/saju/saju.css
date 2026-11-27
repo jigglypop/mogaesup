@@ -315,6 +315,16 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-side .mg-heading b { color: var(--el-ink); }
 .mg-saju-side .mg-heading small { font-size: 13px; font-weight: 650; color: var(--mg-muted); }
 .mg-saju-card { display: grid; gap: 10px; padding: 14px; background: var(--mg-card); border: 1px solid var(--mg-hair); border-radius: var(--mg-r-card); }
+.mg-care-item { display: grid; gap: 8px; padding-block-start: 10px; border-block-start: 1px solid var(--mg-hair); }
+.mg-care-item h3, .mg-care-item p { margin: 0; }
+.mg-care-item h3 { font-size: 1rem; }
+.mg-care-item p, .mg-care-item small { font-size: .85rem; color: var(--mg-muted); }
+.mg-care-summary, .mg-care-actions { display: flex; align-items: center; gap: 8px; }
+.mg-care-actions { flex-wrap: wrap; }
+.mg-care-actions .mg-field { width: auto; min-width: 0; max-width: 100%; }
+.mg-care-actions input.mg-field { width: 10em; }
+.mg-care-picture { width: 54px; height: 54px; display: grid; place-items: center; flex: none; }
+.mg-care-picture img { width: 100%; height: 100%; object-fit: contain; }
 
 .mg-saju-who { position: relative; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; }
 .mg-saju-who-mark { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--el-soft); color: var(--el-ink); box-shadow: 3px 3px 0 var(--mg-saju-edge); }

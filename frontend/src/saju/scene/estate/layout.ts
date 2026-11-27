@@ -170,6 +170,8 @@ export const footprintOf = (box: { min: readonly [number, number]; max: readonly
 const DOOR_X = 1;
 /** Where the house's middle stands on an estate of ESTATE_HALF: back from the island's middle, its yard in front. */
 const HOUSE_AT: V2 = [0, -3];
+/** Open space beside the front lawn for the adopted dog, its bowl and the owner's flowerpot. */
+export const CARE_YARD: V2 = [-2.5, 3.35];
 /** How far apart the guardian's keepsakes need it to stand from anything: the dog and the furthest-reaching of them. */
 const GUARDIAN_REACH = 1.55;
 const QUARTER = Math.PI / 2;
@@ -392,6 +394,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   const relative = (dx: number, dz: number): V2 => [houseAt[0] + dx, houseAt[1] + dz];
   const yard = relative(0.5, 5.6);
   const bare: Estate['bare'] = [{ x: yard[0], z: yard[1], rx: 4.6, rz: 2.7 }];
+  ground.take(...CARE_YARD, 1.15);
   const guardianAt = relative(3.3, 5.3);
   put({ id: 'day:guardian', kind: 'guardian', part: 'day', by: 'guardian', at: guardianAt, reach: GUARDIAN_REACH, facing: Math.PI / 4 });
   const emblemReach = profile.house.symbol === 'tree' ? 1.2 : 1.15;

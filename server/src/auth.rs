@@ -134,7 +134,7 @@ pub struct User {
 }
 
 impl User {
-    fn from_row(row: &PgRow) -> Self {
+    pub(crate) fn from_row(row: &PgRow) -> Self {
         Self {
             id: row.get("id"),
             username: row.get("username"),
@@ -145,7 +145,7 @@ impl User {
 }
 
 /// The value of the request's cookie `name`.
-fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -260,12 +260,14 @@ async fn with_permissions(state: &AppState, user: &User) -> ApiResult<Value> {
     let mut value = serde_json::to_value(user).map_err(internal)?;
     value["permissions"] = json!(held);
     // The member's profile picture, which every page shows for them (the bar's account button among them).
-    let avatar: Option<String> = sqlx::query_scalar("SELECT avatar_url FROM users WHERE id = $1")
-        .bind(user.id)
-        .fetch_optional(&state.db)
-        .await?
-        .flatten();
+    let (avatar, has_password): (Option<String>, bool) =
+        sqlx::query_as("SELECT avatar_url, password_hash <> $2 FROM users WHERE id = $1")
+            .bind(user.id)
+            .bind(crate::google_login::PASSWORDLESS)
+            .fetch_one(&state.db)
+            .await?;
     value["avatarUrl"] = json!(avatar);
+    value["hasPassword"] = json!(has_password);
     Ok(value)
 }
 
@@ -529,6 +531,17 @@ impl PasswordCheck {
 /// The account and its minihome in one transaction; false when the username is taken. It holds no permission yet.
 async fn create_account(db: &PgPool, user: &User, password_hash: &str, bootstrap: bool) -> Result<bool, sqlx::Error> {
     let mut tx = db.begin().await?;
+    let created = insert_account(&mut tx, user, password_hash, bootstrap).await?;
+    tx.commit().await?;
+    Ok(created)
+}
+
+pub(crate) async fn insert_account(
+    tx: &mut PgConnection,
+    user: &User,
+    password_hash: &str,
+    bootstrap: bool,
+) -> Result<bool, sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 7309003))")
         .bind(&user.username)
         .execute(&mut *tx)
@@ -555,7 +568,6 @@ async fn create_account(db: &PgPool, user: &User, password_hash: &str, bootstrap
         return Ok(false);
     }
     crate::homes::create(&mut *tx, user).await?;
-    tx.commit().await?;
     Ok(true)
 }
 
@@ -609,7 +621,7 @@ fn signed_device(state: &AppState, headers: &HeaderMap, name: &str) -> Option<St
 }
 
 /// 32 random bytes in hex: a session token.
-fn new_token() -> String {
+pub(crate) fn new_token() -> String {
     let mut random = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut random);
     hex::encode(random)
@@ -676,7 +688,7 @@ async fn remember_device(connection: &mut PgConnection, user: Uuid, device: &str
 
 /// A new session for `user`, whose password was just checked against `verified`; `device` is the id the device's
 /// cookie carries for the account, which becomes known to it. A password changed since the check admits nobody.
-async fn session(
+pub(crate) async fn session(
     state: &AppState,
     headers: &HeaderMap,
     user: User,
@@ -1198,7 +1210,8 @@ pub async fn verify_legacy_admin_before_migration(db: &PgPool, bootstrap: Option
 
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(600);
 /// Rows nothing reads any more: expired sessions, visit marks past any counter, and guestbook entries deleted a month ago.
-const CLEANUP: [&str; 3] = [
+const CLEANUP: [&str; 4] = [
+    "DELETE FROM google_login_attempts WHERE state IN (SELECT state FROM google_login_attempts WHERE expires_at < now() LIMIT 5000)",
     "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at < now() LIMIT 5000)",
     "DELETE FROM home_visits WHERE ctid IN (SELECT ctid FROM home_visits WHERE day < current_date - 120 LIMIT 5000)",
     "DELETE FROM guestbook_entries WHERE id IN (SELECT id FROM guestbook_entries WHERE deleted_at < now() - interval '30 days' LIMIT 5000)",

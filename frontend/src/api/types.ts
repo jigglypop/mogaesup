@@ -12,6 +12,8 @@ export type User = {
   role: Role;
   /** Sent with sign-in and `/auth/me`. */
   permissions?: PermissionName[];
+  /** Google-only accounts have no password to confirm for a password change or signing out other devices. */
+  hasPassword?: boolean;
   /** The member's profile picture (a stored square JPEG); null or missing until they choose one. */
   avatarUrl?: string | null;
 };
@@ -67,7 +69,7 @@ export type HomeView = {
   isOwner: boolean;
 };
 
-export type HomeSummary = Pick<HomeProfile, 'username' | 'ownerName' | 'title' | 'statusMessage' | 'emoji' | 'updatedAt'> & {
+export type HomeSummary = Pick<HomeProfile, 'username' | 'ownerName' | 'avatarUrl' | 'title' | 'statusMessage' | 'emoji' | 'updatedAt'> & {
   total: number;
   /** The owner's id, the next page's `beforeId`; missing from a server older than it. */
   ownerId?: string;
@@ -77,7 +79,7 @@ export type HomeSummary = Pick<HomeProfile, 'username' | 'ownerName' | 'title' |
  * The island list is newest first: `before` is the last island's `updatedAt` and `beforeId` its `ownerId`, which tells
  * islands saved at the same time apart; `q` a search in names and titles.
  */
-export type HomeListQuery = { limit?: number; before?: string; beforeId?: string; q?: string };
+export type HomeListQuery = { limit?: number; before?: string; beforeId?: string; q?: string; scope?: 'people' };
 
 export type ProfileChanges = Partial<
   Pick<HomeProfile, 'title' | 'statusMessage' | 'mood' | 'minime' | 'emoji' | 'visibility' | 'balloon'>

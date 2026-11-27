@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { problemText } from '../api/client';
+import { authApi } from '../api/endpoints';
 import { useAuth } from '../auth/AuthProvider';
 import { hasUnsavedWork } from '../auth/sessionWork';
 import { returnPath } from '../auth/signIn';
@@ -19,13 +20,26 @@ const OTHER_ACCOUNT_QUESTION = '저장하지 못한 변경이 있어요. 다른 
  * site the sign-in link came from) or else to their own island.
  */
 export function AuthPage() {
-  const { status, user, lapsed, login, register } = useAuth();
+  const { status, user, lapsed, login, register, announceSignIn } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = returnPath(params.get('next'));
   const [mode, setMode] = useState<Mode>('login');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => params.get('google') === 'failed' ? 'Google 로그인을 다시 시도해 주세요.' : '');
   const [busy, setBusy] = useState(false);
+  const [hasGoogle, setHasGoogle] = useState(false);
+  useEffect(() => {
+    if (user && params.get('google') === 'signed_in') announceSignIn();
+  }, [user, params, announceSignIn]);
+  useEffect(() => {
+    if (status === 'loading' || user) return;
+    let live = true;
+    authApi.googleAvailable().then(
+      ({ available }) => { if (live) setHasGoogle(available); },
+      () => { if (live) setHasGoogle(false); },
+    );
+    return () => { live = false; };
+  }, [status, user]);
   // The form is the panel of whichever tab is chosen. A sign-in error means nothing on the sign-up form, and the
   // other way round.
   const tabs = useTabs(
@@ -40,6 +54,19 @@ export function AuthPage() {
 
   if (status === 'loading') return <Loading />;
   if (user) return <Navigate to={next ?? `/@${user.username}`} replace />;
+
+  const google = async () => {
+    if (lapsed && hasUnsavedWork() && !window.confirm(OTHER_ACCOUNT_QUESTION)) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { url } = await authApi.googleStart(next);
+      window.location.assign(url);
+    } catch (problem) {
+      setError(problemText(problem));
+      setBusy(false);
+    }
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -130,6 +157,11 @@ export function AuthPage() {
             {mode === 'login' ? '로그인' : '가입하고 내 섬 만들기'}
           </button>
         </form>
+        {hasGoogle && (
+          <button className="mg-btn is-wide" type="button" disabled={busy} onClick={() => void google()}>
+            Google로 계속하기
+          </button>
+        )}
       </section>
     </main>
   );

@@ -1,6 +1,7 @@
 import type { Material } from 'three';
 
 import { MOTIFS } from '../../motifs';
+import { surfCamp } from '../surfBeach';
 import type { Season, TreeState } from '../../mulsang';
 import { bench, boat, clothesline, fence, jar, jetty, lantern, pot, stoneWall, well, woodpile } from '../arch';
 import { Builder, type Build, type Finish, type V3 } from '../build';
@@ -976,7 +977,12 @@ export function estateParts(estate: Estate, options: DrawOptions = {}): EstatePa
       drawPaths(b, estate, site);
       drawPlacements(b, estate, options, (placement) => placement.part === null);
     }),
-    part('water', (b) => drawWater(b, estate, site)),
+    part('water', (b) => {
+      drawWater(b, estate, site);
+      const bearing = estate.coast.feature('beach').bearing;
+      const [x, z] = estate.coast.at(bearing, 3.65);
+      surfCamp(b, [x, site.height(x, z), z], bearing);
+    }),
     part('month', (b) => {
       drawGarden(b, estate, site);
       drawPlacements(b, estate, options, (placement) => placement.part === 'month');

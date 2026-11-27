@@ -2,6 +2,7 @@ import { bench, boat, barrel, fence, jetty, lantern, parasol, pot, tableSet } fr
 import { Builder, type Build, type Finish, type V3 } from './build';
 import { WATER_LEVEL } from './mood';
 import { hash } from './noise';
+import { beachLanding, HARBOR_BEACH, surfCamp } from './surfBeach';
 import { bush, flowerBed, lilies, pine, rock, tree, type Palette } from './plants';
 import { dressShore, ground, Site, type GroundLook, type IslandShape } from './terrain';
 
@@ -207,16 +208,19 @@ export function buildHarbor(lush = true): Build {
   if (!lush) b.density = 0.62;
   const site = new Harbour();
   // The square, the café, the stalls and the quay are kept bare of what the ground would scatter.
-  ground(b, site, LOOK, 0.34);
+  const [beachX, , beachZ] = beachLanding(HARBOR_ISLAND, HARBOR_BEACH);
+  const sand = (x: number, z: number) => Math.max(0, Math.min(1, (6.7 - Math.hypot(x - beachX, z - beachZ)) / 2));
+  ground(b, site, LOOK, 0.34, sand);
   square(b);
   cafe(b);
   market(b);
   noticeBoard(b);
   way(b);
   harbour(b);
+  surfCamp(b, [beachX, site.height(beachX, beachZ), beachZ], HARBOR_BEACH);
   planting(b, site);
   b.life({ kind: 'fireflies', at: [SQUARE[0], 1.2, SQUARE[1]], reach: 3, count: 8 });
   b.life({ kind: 'butterfly', at: [9.5, 0.6, -2.5], color: '#fff3b0', phase: 0.4 });
-  dressShore(b, site, LOOK, atQuay);
+  dressShore(b, site, LOOK, (x, z) => atQuay(x, z) || sand(x, z) > 0.45);
   return b.finish();
 }

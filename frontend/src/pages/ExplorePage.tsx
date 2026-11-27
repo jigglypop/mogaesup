@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 
 import { homeApi } from '../api/endpoints';
 import type { HomeSummary } from '../api/types';
-import { PageShell } from '../shell/Shell';
+import { initialOf, PageShell, toneOf } from '../shell/Shell';
 import { Icon } from '../ui/icons';
 import { appendHomes, EXPLORE_PAGE, nextCursor, searchOf, type ExploreCursor } from './explore';
 
@@ -20,8 +20,7 @@ const since = (at: string) => {
   return new Date(at).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
 };
 
-/** Phones have no search in the top bar; this one narrows the list as you type. */
-function ExploreSearch({ query, onQuery }: { query: string; onQuery: (query: string) => void }) {
+function ExploreSearch({ query, people, onQuery }: { query: string; people: boolean; onQuery: (query: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [text, setText] = useState(query);
   // The address follows the typing a beat later; taking it back mid-typing would undo keystrokes and break Korean
@@ -37,8 +36,8 @@ function ExploreSearch({ query, onQuery }: { query: string; onQuery: (query: str
         type="search"
         value={text}
         maxLength={40}
-        placeholder="섬이나 사람 찾기"
-        aria-label="섬이나 사람 찾기"
+        placeholder={people ? '이름 또는 @아이디' : '섬이나 사람 찾기'}
+        aria-label={people ? '사람 찾기' : '섬이나 사람 찾기'}
         enterKeyHint="search"
         onChange={(event) => {
           setText(event.target.value);
@@ -65,6 +64,15 @@ function useRested<T>(value: T, ms: number): T {
 export function ExplorePage() {
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
+  const scope = params.get('scope');
+  const people = scope === 'people' || (scope === null && query.trimStart().startsWith('@'));
+  const changeScope = (next: 'all' | 'people') => setParams(query ? { scope: next, q: query } : { scope: next });
+  const changeQuery = (text: string) => {
+    const next = new URLSearchParams(params);
+    if (text) next.set('q', text);
+    else next.delete('q');
+    setParams(next, { replace: true });
+  };
   const search = useRested(searchOf(query), SEARCH_REST_MS);
   const [homes, setHomes] = useState<HomeSummary[] | null>(null);
   const [cursor, setCursor] = useState<ExploreCursor | null>(null);
@@ -86,7 +94,7 @@ export function ExplorePage() {
     setCursor(null);
     setError('');
     setLoadingMore(false);
-    homeApi.list({ limit: EXPLORE_PAGE, q: search }, controller.signal).then(
+    homeApi.list({ limit: EXPLORE_PAGE, q: search, ...(people && { scope: 'people' }) }, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         firstReady.current = true;
@@ -103,7 +111,7 @@ export function ExplorePage() {
       },
     );
     return () => controller.abort();
-  }, [search, attempt]);
+  }, [search, attempt, people]);
 
   const loadMore = () => {
     const controller = asking.current;
@@ -111,7 +119,7 @@ export function ExplorePage() {
     paging.current = true;
     setLoadingMore(true);
     setError('');
-    homeApi.list({ limit: EXPLORE_PAGE, q: search, ...cursor }, controller.signal).then(
+    homeApi.list({ limit: EXPLORE_PAGE, q: search, ...(people && { scope: 'people' }), ...cursor }, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) return;
         setHomes((current) => appendHomes(current ?? [], result.homes));
@@ -129,19 +137,15 @@ export function ExplorePage() {
   };
 
   return (
-    <PageShell title="둘러보기">
+    <PageShell title="둘러보기" search={false}>
       <section className="mg-glass mg-panel">
         <div className="mg-panel-head">
           <h1 className="mg-title">둘러보기</h1>
-          {query && (
-            <span className="mg-chip mg-explore-query">
-              &lsquo;{query}&rsquo; 찾는 중
-              <button className="mg-icon-btn is-quiet" aria-label="찾기 지우기" onClick={() => setParams({})}>
-                <Icon name="close" />
-              </button>
-            </span>
-          )}
-          <ExploreSearch query={query} onQuery={(text) => setParams(text ? { q: text } : {}, { replace: true })} />
+          <div className="mg-tabs is-fit" role="group" aria-label="검색 범위">
+            <button type="button" aria-pressed={!people} onClick={() => changeScope('all')}>전체</button>
+            <button type="button" aria-pressed={people} onClick={() => changeScope('people')}>사람</button>
+          </div>
+          <ExploreSearch query={query} people={people} onQuery={changeQuery} />
         </div>
         {error && (
           <div className="mg-explore-error">
@@ -157,21 +161,25 @@ export function ExplorePage() {
           </div>
         )}
         {!homes && !error && <p className="mg-empty" role="status">불러오는 중…</p>}
-        {homes?.length === 0 && <p className="mg-empty">{search ? '찾는 섬이 없어요' : '아직 공개된 섬이 없어요'}</p>}
+        {homes?.length === 0 && <p className="mg-empty">{people ? '검색 결과에 사람이 없어요' : search ? '찾는 섬이 없어요' : '아직 공개된 섬이 없어요'}</p>}
         <ul className="mg-islands">
           {homes?.map((home) => (
             <li key={home.username}>
-              <Link className="mg-island-card mg-card" to={`/@${home.username}`}>
-                <span className="mg-island-sky" data-sky={skyOf(home.username)} aria-hidden="true">
-                  <span>{home.emoji}</span>
-                </span>
+              <Link className={`mg-island-card mg-card${people ? ' is-person' : ''}`} to={`/@${home.username}`}>
+                {people ? (
+                  <span className="mg-avatar is-round" data-tone={toneOf(home.username)} aria-hidden="true">
+                    {home.avatarUrl ? <img src={home.avatarUrl} alt="" loading="lazy" /> : initialOf(home.ownerName)}
+                  </span>
+                ) : (
+                  <span className="mg-island-sky" data-sky={skyOf(home.username)} aria-hidden="true"><span>{home.emoji}</span></span>
+                )}
                 <span className="mg-island-info">
-                  <b>{home.ownerName}의 섬</b>
+                  <b>{people ? home.ownerName : `${home.ownerName}의 섬`}</b>
                   <small>@{home.username}</small>
-                  <span className="mg-island-meta">
+                  {!people && <span className="mg-island-meta">
                     <span>{since(home.updatedAt)}</span>
                     <span>방문 {home.total.toLocaleString()}</span>
-                  </span>
+                  </span>}
                 </span>
               </Link>
             </li>

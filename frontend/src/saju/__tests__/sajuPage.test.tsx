@@ -1,9 +1,11 @@
-import { act, useImperativeHandle, type ReactNode, type Ref } from 'react';
+import { act, Children, isValidElement, useImperativeHandle, type ReactNode, type Ref } from 'react';
 
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiRequestError } from '../../api/client';
+import { careApi, plantStage, type HomeCare } from '../care';
+import { CareGarden } from '../scene/CareGarden';
 import type { DecorItem, HomeView, Ilchon, IlchonStatus, SajuVillage, User } from '../../api/types';
 import { mount, type } from '../../__tests__/mount';
 import type { StageFlag } from '../scene/Flag';
@@ -12,10 +14,12 @@ import type { StageBridge, StageHandle, StageHome } from '../scene/Stage';
 import { FLAG_SPOT, PLOT_REACH } from '../village';
 import { personOf } from './people';
 
-type StageProps = { ref?: Ref<StageHandle>; homes: StageHome[]; bridges: StageBridge[]; frame: Frame; inset?: Inset; flag?: StageFlag | null; focus: string | null; onVisit: (id: string) => void; pins?: ReactNode };
+type StageProps = { ref?: Ref<StageHandle>; homes: StageHome[]; bridges: StageBridge[]; frame: Frame; inset?: Inset; flag?: StageFlag | null; focus: string | null; onVisit: (id: string) => void; pins?: ReactNode; decor?: ReactNode };
 const { stage, api } = vi.hoisted(() => ({
   stage: { props: null as StageProps | null, zooms: [] as number[] },
   api: {
+    breeds: vi.fn(),
+    adopt: vi.fn(),
     mine: vi.fn(),
     get: vi.fn(),
     visit: vi.fn(),
@@ -41,7 +45,7 @@ const { stage, api } = vi.hoisted(() => ({
 vi.mock('../scene/Stage', () => ({
   Stage: (props: StageProps) => {
     stage.props = props;
-    useImperativeHandle(props.ref, () => ({ zoomBy: (factor: number) => void stage.zooms.push(factor), focusItem: () => undefined }), []);
+    useImperativeHandle(props.ref, () => ({ zoomBy: (factor: number) => void stage.zooms.push(factor), focusItem: () => undefined, followSubject: () => undefined }), []);
     return <div className="stage">{props.pins}</div>;
   },
 }));
@@ -56,6 +60,7 @@ vi.mock('../../shell/Shell', () => ({
 }));
 vi.mock('../../minihome/Guestbook', () => ({ Guestbook: ({ username }: { username: string }) => <p className="guestbook">{username}</p> }));
 vi.mock('../../api/endpoints', () => ({
+  petApi: { breeds: api.breeds, adopt: api.adopt },
   homeApi: { mine: api.mine, get: api.get, visit: api.visit },
   sajuApi: { village: api.village, save: api.save, remove: api.remove, reading: api.reading, read: api.read, picture: api.picture, draw: api.draw, decor: api.decor, placeDecor: api.placeDecor, giveFlag: api.giveFlag, giveGift: api.giveGift, dropFlag: api.dropFlag },
   socialApi: { ilchons: api.ilchons, requests: api.requests, status: api.status, guestbook: () => Promise.resolve({ entries: [], total: 0, nextBefore: null }) },
@@ -99,6 +104,8 @@ describe('섬 화면', () => {
   let villages: Record<string, SajuVillage>;
 
   beforeEach(() => {
+    vi.spyOn(careApi, 'read').mockResolvedValue({ nextDayAt: new Date(Date.now() + 3600_000).toISOString(), pet: null, plant: null, lastHarvest: null });
+    api.breeds.mockResolvedValue({ breeds: [] });
     localStorage.clear();
     stage.props = null;
     stage.zooms = [];
@@ -146,6 +153,91 @@ describe('섬 화면', () => {
     [...container.querySelectorAll('.mg-saju-menu a')].map((anchor) => `${anchor.textContent}${anchor.getAttribute('aria-current') ? '*' : ''} ${anchor.getAttribute('href')}`);
   const pins = (container: HTMLElement) =>
     [...container.querySelectorAll<HTMLAnchorElement>('.mg-saju-pin')].map((pin) => `${pin.dataset['pin']} ${pin.getAttribute('href')} ${pin.textContent}`);
+
+  it('입양과 돌봄 결과가 마당과 패널에 같이 표시되고 손님은 바꿀 수 없다', async () => {
+    const nextDayAt = new Date(Date.now() + 3600_000).toISOString();
+    let saved: HomeCare = { nextDayAt, pet: null, plant: null, lastHarvest: null };
+    const breed = { id: 'shiba-inu', label: '시바견', emoji: '🐶', modelUrl: '/gltf/pets/shiba-inu.glb', thumbnailUrl: null };
+    vi.mocked(careApi.read).mockImplementation(async () => saved);
+    api.breeds.mockResolvedValue({ breeds: [breed] });
+    api.adopt.mockImplementation(async ({ name }: { name: string }) => {
+      saved = { ...saved, pet: { ...breed, id: 'pet-a', name, breed: breed.label, fedToday: false, pattedToday: false, careDays: 0 } };
+      return { pet: saved.pet };
+    });
+    const change = vi.spyOn(careApi, 'change').mockImplementation(async (_, action) => {
+      if (action.action === 'feed' || action.action === 'pat') {
+        saved = { ...saved, pet: { ...saved.pet!, fedToday: true, pattedToday: action.action === 'pat', careDays: 1 } };
+      } else if (action.action === 'plant') {
+        saved = { ...saved, plant: { id: 'crop-a', species: action.species, wateredDays: 0, wateredToday: false } };
+      } else if (action.action === 'water') {
+        saved = { ...saved, plant: { ...saved.plant!, wateredDays: 1, wateredToday: true } };
+      }
+      return saved;
+    });
+    const garden = () => {
+      const layer = stage.props?.decor;
+      if (!isValidElement<{ children: ReactNode }>(layer)) throw new Error('마당 레이어 없음');
+      for (const node of Children.toArray(layer.props.children)) {
+        if (isValidElement<{ care: HomeCare }>(node) && node.type === CareGarden) return node.props.care;
+      }
+      throw new Error('돌봄 마당 없음');
+    };
+    const own = await open('/@sol');
+    await type(own.container.querySelector<HTMLInputElement>('[aria-label="강아지 이름"]')!, '소금');
+    for (const label of ['입양하기', '먹이 주기', '쓰다듬기', '씨앗 심기', '물 주기']) {
+      await act(async () => button(own.container, label)!.click());
+      await settle();
+    }
+    expect(api.adopt).toHaveBeenCalledWith({ expectedOwnerId: sol.id, name: '소금', breedId: 'shiba-inu', home: { x: 0, z: 0 } });
+    expect(change).toHaveBeenCalledWith(sol.id, { action: 'feed', petId: 'pet-a' });
+    expect(change).toHaveBeenCalledWith(sol.id, { action: 'water', plantId: 'crop-a' });
+    expect(button(own.container, '먹이 주기')?.disabled).toBe(true);
+    expect(button(own.container, '물 주기')?.disabled).toBe(true);
+    expect(own.container.textContent).toContain('새싹');
+    expect(garden()).toEqual(saved);
+    await act(async () => own.container.querySelector<HTMLButtonElement>('.mg-saju-panel-close')!.click());
+    expect(garden().pet?.modelUrl).toBe(breed.modelUrl);
+    await own.unmount();
+    auth = { status: 'signedIn', user: noeul };
+    const guest = await open('/@sol');
+    expect(guest.container.querySelector('.mg-saju-care')?.textContent).toContain('소금');
+    expect(button(guest.container, '물 주기')).toBeUndefined();
+    expect(button(guest.container, '먹이 주기')).toBeUndefined();
+    expect(garden().plant?.wateredDays).toBe(1);
+    await guest.unmount();
+  });
+
+  it('물 준 날에 따라 싹, 본잎, 봉오리, 꽃이나 열매로 자란다', () => {
+    const stages = (species: 'sunflower' | 'tomato') => [0, 1, 2, 4, 7].map(wateredDays =>
+      plantStage({ species, wateredDays }));
+    expect(stages('sunflower')).toEqual(['씨앗', '새싹', '본잎', '꽃봉오리', '활짝 핀 해바라기']);
+    expect(stages('tomato')[4]).toBe('익은 열매');
+  });
+
+  it('다 자란 식물을 수확하면 수확 기록과 씨앗 선택이 남아 새 작물을 심는다', async () => {
+    let saved: HomeCare = { nextDayAt: new Date(Date.now() + 3600_000).toISOString(), pet: null, lastHarvest: null,
+      plant: { id: 'crop-ripe', species: 'sunflower', wateredDays: 7, wateredToday: true } };
+    vi.mocked(careApi.read).mockImplementation(async () => saved);
+    api.breeds.mockResolvedValue({ breeds: [] });
+    const change = vi.spyOn(careApi, 'change').mockImplementation(async (_, action) => {
+      if (action.action === 'harvest') saved = { ...saved, plant: null, lastHarvest: { species: 'sunflower', date: '2026-11-28', today: true } };
+      if (action.action === 'plant') saved = { ...saved, plant: { id: 'crop-next', species: action.species, wateredDays: 0, wateredToday: false } };
+      return saved;
+    });
+    const own = await open('/@sol');
+    expect(button(own.container, '물 주기')).toBeUndefined();
+    await act(async () => button(own.container, '수확하기')!.click());
+    expect(change).toHaveBeenCalledWith(sol.id, { action: 'harvest', plantId: 'crop-ripe' });
+    expect(own.container.textContent).toContain('오늘 수확 · 해바라기 씨');
+    const seeds = own.container.querySelector<HTMLSelectElement>('[aria-label="씨앗 종류"]')!;
+    await act(async () => { seeds.value = 'tomato'; seeds.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => button(own.container, '씨앗 심기')!.click());
+    expect(change).toHaveBeenCalledWith(sol.id, { action: 'plant', species: 'tomato' });
+    expect(own.container.textContent).toContain('방울토마토');
+    expect(button(own.container, '물 주기')?.disabled).toBe(false);
+    expect(own.container.textContent).toContain('오늘 수확 · 해바라기 씨');
+    await own.unmount();
+  });
 
   it('벤치 두 개 중 섬에서 고른 한 개만 염색하고 크기와 자리를 바꾼 뒤 삭제한다', async () => {
     const first: DecorItem = { id: 'bench-one', kind: 'prop', ref: 'bench', x: -2, z: 4, turn: 0 };

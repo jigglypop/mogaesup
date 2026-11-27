@@ -7,6 +7,7 @@ pub mod games;
 pub mod glb;
 mod glb_validation;
 mod gltf;
+mod google_login;
 pub mod homes;
 pub mod imports;
 pub mod look_bake;
@@ -20,6 +21,7 @@ pub mod residents;
 pub mod rooms;
 pub mod runtime;
 pub mod saju;
+mod saju_care;
 pub mod saju_decor;
 mod saju_gifts;
 mod saju_islands;
@@ -150,6 +152,8 @@ async fn deadline(State(state): State<AppState>, request: Request, next: Next) -
 
 pub fn router(state: AppState) -> Router {
     let auth = Router::new()
+        .route("/google", get(google_login::available).post(google_login::start))
+        .route("/google/callback", get(google_login::callback))
         .route("/register", post(auth::register))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))
@@ -172,6 +176,7 @@ pub fn router(state: AppState) -> Router {
         .merge(homes::router().layer(small()))
         .merge(social::router().layer(small()))
         .merge(saju::router().layer(small()))
+        .merge(saju_care::router().layer(small()))
         .merge(saju_decor::router().layer(small()))
         .merge(saju_gifts::router().layer(small()))
         .merge(saju_photo_board::router())
@@ -189,7 +194,9 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), deadline))
         .layer(middleware::from_fn_with_state(state.clone(), security::protect))
         .layer(compression)
-        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(tower_http::trace::TraceLayer::new_for_http().make_span_with(|request: &Request| {
+            tracing::debug_span!("request", method = %request.method(), path = request.uri().path())
+        }))
         .with_state(state.clone())
         // The link preview page is HTML with headers of its own, outside the JSON middleware above.
         .merge(share::router(state.clone()));

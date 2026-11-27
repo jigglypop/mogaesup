@@ -27,6 +27,8 @@ type AuthValue = {
   retry: () => void;
   login: (body: Credentials) => Promise<User>;
   register: (body: Registration) => Promise<User>;
+  /** The server set a session cookie on return from Google. Other tabs must follow the new cookie. */
+  announceSignIn: () => void;
   logout: () => Promise<void>;
   /** The name the account shows, after it was saved. */
   nameAs: (displayName: string) => void;
@@ -73,7 +75,7 @@ const changeMark = (renewed = false) => {
 
 const sameMember = (a: User, b: User) =>
   a.id === b.id && a.username === b.username && a.displayName === b.displayName && a.role === b.role
-  && (a.permissions ?? []).join() === (b.permissions ?? []).join();
+  && a.hasPassword === b.hasPassword && (a.permissions ?? []).join() === (b.permissions ?? []).join();
 
 /**
  * Asks the server who the session cookie belongs to, then follows sign-in and sign-out, in other tabs too. While the
@@ -341,6 +343,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const result = await change(() => authApi.register(body), (result) => result.user);
         return result.user;
       },
+      announceSignIn: () => { mark.current = changeMark(); },
       logout: async () => {
         await change(authApi.logout, () => null, true);
       },

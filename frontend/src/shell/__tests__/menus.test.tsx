@@ -68,6 +68,15 @@ describe('앱의 메뉴', () => {
     await unmount();
   });
 
+  it('Google 전용 회원의 메뉴에는 비밀번호 확인을 요구하는 작업이 없다', async () => {
+    auth.user = { ...admin, hasPassword: false };
+    const { container, unmount } = await mount(page());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="내 메뉴"]')!.click());
+    const items = [...container.querySelectorAll('[role=menuitem]')].map((item) => item.textContent?.trim());
+    expect(items).toEqual(['내 집', '로그아웃']);
+    await unmount();
+  });
+
   it('로그인하지 않으면 상표는 들어가는 곳으로 가고, 머리띠에는 로그인이 있다', async () => {
     auth.user = null;
     const { container, unmount } = await mount(page('/explore?q=x'));

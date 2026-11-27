@@ -615,6 +615,16 @@ OPENAI_KEY = 'sk-proj-' + 'A1b2C3d4_e-' * 8
 OPENAI_ARN = 'arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:openai-AbCdEf'
 
 
+def test_server_deploy_preserves_google_login_settings(bootstrap):
+    args = bootstrap.parse_args(BASE)
+    existing = {'GOOGLE_CLIENT_ID': 'test-client', 'GOOGLE_CLIENT_SECRET': 'test-secret',
+                'GOOGLE_REDIRECT_URI': 'https://example.org/api/auth/google/callback', 'IGNORED': 'value'}
+    lines = bootstrap.server_env_lines(args, 'postgres://app', 'test-ticket', {}, existing=existing)
+    assert [entry for entry in lines if entry.startswith('GOOGLE_')] == [
+        f'{key}={existing[key]}' for key in bootstrap.GOOGLE_LOGIN_KEYS]
+    assert 'IGNORED=value' not in lines
+
+
 @pytest.fixture
 def openai_env(bootstrap, tmp_path):
     """The OpenAI part of server.env as the bootstrap writes it: from the file already on the instance and what the

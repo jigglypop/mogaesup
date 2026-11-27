@@ -441,6 +441,7 @@ pub struct Page {
     #[serde(rename = "beforeId")]
     before_id: Option<Uuid>,
     q: Option<String>,
+    scope: Option<String>,
 }
 
 impl Page {
@@ -467,7 +468,8 @@ impl Page {
 /// every [`LISTED_EVERY`], ties by owner, so the pages a cursor (`before`, `beforeId`) walks stay put. Without
 /// `beforeId` the cursor stands before every owner of its time (the nil id is the least), so rows of that very time are
 /// not shown again.
-const LISTING_SELECT: &str = "SELECT h.owner_id, u.username, u.display_name AS owner_name, h.title, h.status_message,
+const LISTING_SELECT: &str =
+    "SELECT h.owner_id, u.username, u.display_name AS owner_name, u.avatar_url, h.title, h.status_message,
        h.emoji, h.updated_at, h.visits_total
      FROM homes h JOIN users u ON u.id = h.owner_id
      WHERE h.visibility = 'public' AND (h.updated_at, h.owner_id) < ($1, $2)";
@@ -483,18 +485,24 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(page): Qu
     let rows = match pattern {
         Some(pattern) => {
             rate_limit(&state, format!("home-search:{}", client_address(&headers)), SEARCHES_PER_ADDRESS)?;
-            sqlx::query(&format!(
-                "{LISTING_SELECT} AND h.owner_id IN (
-                   SELECT id FROM users WHERE username ILIKE $4 OR display_name ILIKE $4
-                   UNION SELECT owner_id FROM homes WHERE title ILIKE $4)
-                 {LISTING_ORDER}"
-            ))
-            .bind(page.before())
-            .bind(before_id)
-            .bind(page.limit())
-            .bind(pattern)
-            .fetch_all(&state.db)
-            .await?
+            let member_names = "SELECT id FROM users WHERE username ILIKE $4 OR display_name ILIKE $4";
+            let (matches, needle) = if page.scope.as_deref() == Some("people") {
+                match page.q.as_deref().unwrap_or_default().trim().strip_prefix('@') {
+                    Some(handle) => {
+                        ("SELECT id FROM users WHERE username = $4".to_owned(), handle.to_ascii_lowercase())
+                    }
+                    None => (member_names.to_owned(), pattern),
+                }
+            } else {
+                (format!("{member_names} UNION SELECT owner_id FROM homes WHERE title ILIKE $4"), pattern)
+            };
+            sqlx::query(&format!("{LISTING_SELECT} AND h.owner_id IN ({matches}) {LISTING_ORDER}"))
+                .bind(page.before())
+                .bind(before_id)
+                .bind(page.limit())
+                .bind(needle)
+                .fetch_all(&state.db)
+                .await?
         }
         None => {
             sqlx::query(&format!("{LISTING_SELECT} {LISTING_ORDER}"))
@@ -512,6 +520,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(page): Qu
                 "ownerId": row.get::<Uuid, _>("owner_id"),
                 "username": row.get::<String, _>("username"),
                 "ownerName": row.get::<String, _>("owner_name"),
+                "avatarUrl": row.get::<Option<String>, _>("avatar_url"),
                 "title": row.get::<String, _>("title"),
                 "statusMessage": row.get::<String, _>("status_message"),
                 "emoji": row.get::<String, _>("emoji"),

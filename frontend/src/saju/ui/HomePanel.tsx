@@ -143,7 +143,7 @@ function Doors({ visibility, consented, onChange, onConsent }: {
  * of its island, the balance of elements, the bridge to it and its guestbook. A home not built yet has its bridge and
  * guestbook all the same: a visitor finds them under the empty plot, the owner under the card that builds the home.
  */
-export function HomePanel({ view, viewer, profile, chartShared = true, picture, decor, neighbors, bridge, onVisibility, onProfile, onAvatar, onGuestbook }: {
+export function HomePanel({ view, viewer, profile, chartShared = true, picture, beach, decor, care, neighbors, bridge, onVisibility, onProfile, onAvatar, onGuestbook }: {
   view: HomeView;
   viewer: User | null;
   /** The home's chart, once its owner has built it. */
@@ -152,8 +152,10 @@ export function HomePanel({ view, viewer, profile, chartShared = true, picture, 
   chartShared?: boolean;
   /** The card with the picture of the built home's island. */
   picture?: ReactNode;
+  beach?: ReactNode;
   /** The card that decorates the built home's island (its owner's), or gives it a flag (a visitor's). */
   decor?: ReactNode;
+  care?: ReactNode;
   neighbors: Neighbors;
   bridge: Bridge;
   /** Changes who may see the home: its owner's. `consent` records the agreement to share the chart. */
@@ -195,6 +197,7 @@ export function HomePanel({ view, viewer, profile, chartShared = true, picture, 
             </div>
           </section>
           {picture}
+          {beach}
           {decor}
           {chartShared && (
             <section className="mg-saju-card" aria-label="오행 밸런스">
@@ -202,6 +205,7 @@ export function HomePanel({ view, viewer, profile, chartShared = true, picture, 
               <Gauge balance={profile.balance} />
             </section>
           )}
+          {care}
         </>
       ) : view.isOwner ? null : (
         <section className="mg-saju-card mg-saju-who" aria-label="빈 터">

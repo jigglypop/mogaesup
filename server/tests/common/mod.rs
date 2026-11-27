@@ -93,6 +93,7 @@ impl TestApp {
         let model_dir = std::env::temp_dir().join(&db.name);
         let config = Config {
             origins: vec![ORIGIN.into()],
+            google: None,
             cookie_secure: false,
             ticket_secret: TICKET_SECRET.to_vec(),
             models: Models::open(model_dir.to_str().unwrap()).unwrap(),

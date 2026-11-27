@@ -121,7 +121,15 @@ else
   bin="$root/server/data/local/bin"
   mkdir -p "$bin"
   cp "$root/server/target/debug/mogaesup-server" "$bin/mogaesup-server"
-  start server "$root/server" env "${server_env[@]}" "$bin/mogaesup-server"
+  (
+    for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_REDIRECT_URI; do
+      if [[ -z "${!key:-}" ]]; then
+        value="$(factory_env "$key")"
+        [[ -z "$value" ]] || export "$key=$value"
+      fi
+    done
+    start server "$root/server" env "${server_env[@]}" "$bin/mogaesup-server"
+  )
 fi
 
 if listening 5180; then

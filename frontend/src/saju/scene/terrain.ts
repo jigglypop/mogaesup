@@ -191,7 +191,7 @@ function faces(b: Builder, finish: Finish, corners: readonly (Corner | null)[], 
  * The ground of `site`, added to `b`: turf on the flat, broken stone and earth down the bank, sand and bed under the
  * water, cut in squares `step` metres across out to the site's reach.
  */
-export function ground(b: Builder, site: Site, look: GroundLook, step = STEP): void {
+export function ground(b: Builder, site: Site, look: GroundLook, step = STEP, beach?: (x: number, z: number) => number): void {
   const { reach } = site.shape;
   const side = Math.round((reach * 2) / step) + 1;
   const heights = new Float32Array(side * side);
@@ -235,6 +235,7 @@ export function ground(b: Builder, site: Site, look: GroundLook, step = STEP): v
       } else {
         color.copy(sand).multiplyScalar(0.62).lerp(bed, smooth(0, 0.5, WATER_LEVEL - height));
       }
+      if (beach && height >= WATER_LEVEL) color.lerp(sand, beach(x, z) * (0.91 + grain * 0.09));
       corners.push({ x, z, height, normal: [dx / length, (2 * step) / length, dz / length], tint: [color.r, color.g, color.b] });
     }
   }

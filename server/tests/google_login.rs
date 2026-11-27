@@ -1,0 +1,103 @@
+mod common;
+
+use axum::{
+    Form, Json, Router,
+    http::{StatusCode, header},
+    routing::post,
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use common::{ORIGIN, Reply, TestApp};
+use mogaesup_server::config::GoogleLogin;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, sync::Arc};
+
+async fn provider(Form(fields): Form<HashMap<String, String>>) -> Json<Value> {
+    assert_eq!(fields["redirect_uri"], format!("{ORIGIN}/api/auth/google/callback"));
+    assert_eq!(fields["client_secret"], "test-client-secret");
+    assert_eq!(fields["grant_type"], "authorization_code");
+    let nonce = hex::encode(Sha256::digest(format!("google-login-nonce:{}", fields["code_verifier"])));
+    let payload = json!({"sub":"stable-google-subject", "iss":"https://accounts.google.com", "aud":"test-client",
+        "nonce": if fields["code"] == "wrong-nonce" { "another-nonce" } else { &nonce },
+        "exp": chrono::Utc::now().timestamp() + 60});
+    Json(json!({"id_token": format!("header.{}.standin", URL_SAFE_NO_PAD.encode(payload.to_string()))}))
+}
+
+async fn start(app: &TestApp) -> (String, String) {
+    let reply = app.call("POST", "/api/auth/google", Some(json!({"next":"/explore?q=wood"})), None).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let url = reqwest::Url::parse(reply.body["url"].as_str().unwrap()).unwrap();
+    assert_eq!(url.host_str(), Some("accounts.google.com"));
+    let fields: HashMap<_, _> = url.query_pairs().collect();
+    assert_eq!(fields["code_challenge_method"], "S256");
+    assert!(!fields.contains_key("client_secret"));
+    let cookie = reply.cookie.unwrap();
+    let verifier = cookie.split_once('=').unwrap().1;
+    assert_eq!(fields["code_challenge"], URL_SAFE_NO_PAD.encode(Sha256::digest(verifier)));
+    assert!(reply.headers[header::SET_COOKIE].to_str().unwrap().contains("SameSite=Lax"));
+    (fields["state"].to_string(), cookie)
+}
+
+async fn callback(app: &TestApp, state: &str, cookie: &str, code: &str) -> Reply {
+    app.call("GET", &format!("/api/auth/google/callback?state={state}&code={code}"), None, Some(cookie)).await
+}
+
+async fn account(app: &TestApp, reply: &Reply) -> Value {
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    let target = reqwest::Url::parse(reply.headers[header::LOCATION].to_str().unwrap()).unwrap();
+    assert_eq!(target.query_pairs().find(|(key, _)| key == "next").unwrap().1, "/explore?q=wood");
+    assert_eq!(target.query_pairs().find(|(key, _)| key == "google").unwrap().1, "signed_in");
+    let (session, _) = reply.cookie.as_ref().unwrap().split_once('=').unwrap();
+    assert_eq!(session, "mogaesup_session");
+    app.call("GET", "/api/auth/me", None, reply.cookie.as_deref()).await.body["user"].clone()
+}
+
+#[tokio::test]
+async fn google_login_uses_one_account_across_browsers_and_consumes_only_the_matching_attempt() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
+    let fake = tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/token", post(provider))).await.unwrap();
+    });
+    let app = TestApp::tuned(None, |state| {
+        Arc::make_mut(&mut state.config).google = Some(GoogleLogin {
+            client_id: "test-client".into(),
+            client_secret: "test-client-secret".into(),
+            redirect_uri: format!("{ORIGIN}/api/auth/google/callback").parse().unwrap(),
+            token_endpoint: endpoint.parse().unwrap(),
+        })
+    })
+    .await;
+    let available = app.call("GET", "/api/auth/google?origin=http%3A%2F%2Ftest.local", None, None).await;
+    assert_eq!(available.body["available"], true);
+    let (one, first_cookie) = start(&app).await;
+    let (two, second_cookie) = start(&app).await;
+    let wrong_browser = callback(&app, &one, &second_cookie, "first").await;
+    assert_eq!(wrong_browser.headers[header::LOCATION], "/?google=failed");
+    let (first, second) =
+        tokio::join!(callback(&app, &one, &first_cookie, "first"), callback(&app, &two, &second_cookie, "second"));
+    let first_user = account(&app, &first).await;
+    assert_eq!(first_user["hasPassword"], false);
+    assert_eq!(first_user, account(&app, &second).await);
+    let count: (i64, i64) =
+        sqlx::query_as("SELECT (SELECT count(*) FROM google_accounts), (SELECT count(*) FROM homes)")
+            .fetch_one(&app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(count, (1, 1));
+    let replay = callback(&app, &one, &first_cookie, "first").await;
+    assert!(replay.cookie.is_none());
+    let (three, third_cookie) = start(&app).await;
+    let invalid = callback(&app, &three, &third_cookie, "wrong-nonce").await;
+    assert!(invalid.headers[header::LOCATION].to_str().unwrap().contains("google=failed"));
+    assert_eq!(invalid.cookie.unwrap(), "mogaesup_google=");
+    let (four, fourth_cookie) = start(&app).await;
+    sqlx::query("UPDATE google_login_attempts SET expires_at=now() - interval '1 second' WHERE state=$1")
+        .bind(uuid::Uuid::parse_str(&four).unwrap())
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    assert!(callback(&app, &four, &fourth_cookie, "expired").await.cookie.is_none());
+    app.cleanup().await;
+    fake.abort();
+}

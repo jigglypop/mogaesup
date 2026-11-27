@@ -9,8 +9,8 @@ import { dogModelUrl } from './scene/dogModel';
 // and what each says, goes to the others; what they say shows over their head for a while.
 
 /** What a walker is doing: standing, going (walking or running), or one of the moves played once. */
-export type Action = 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'cheer' | 'dance';
-const ACTIONS: readonly Action[] = ['idle', 'walk', 'run', 'jump', 'wave', 'cheer', 'dance'];
+export type Action = 'idle' | 'walk' | 'run' | 'jump' | 'wave' | 'cheer' | 'dance' | 'sail';
+const ACTIONS: readonly Action[] = ['idle', 'walk', 'run', 'jump', 'wave', 'cheer', 'dance', 'sail'];
 
 /** Someone in the room, as the page draws them: their dog, where they stand and face, and what they are doing. */
 export type Walker = {
@@ -187,7 +187,11 @@ export function useVillageRoom(username: string, viewerId: string | null, dog: s
               {
                 const was = others.get(id);
                 const next = walkerOf(id, message.state, was);
-                if (was) Object.assign(was, next);
+                if (was) {
+                  const changedBoat = (was.action === 'sail') !== (next.action === 'sail');
+                  Object.assign(was, next);
+                  if (changedBoat) roster();
+                }
                 else {
                   others.set(id, next);
                   roster();
@@ -275,7 +279,7 @@ export function useVillageRoom(username: string, viewerId: string | null, dog: s
 
   const move = useCallback((position: [number, number, number], facing: number, action: Action, moves: number) => {
     const me = here.current;
-    if (action !== me.action || moves !== me.moves || action === 'walk' || action === 'run' || action === 'jump') me.dirty = true;
+    if (action !== me.action || moves !== me.moves || action === 'walk' || action === 'run' || action === 'jump' || action === 'sail') me.dirty = true;
     me.position = position;
     me.facing = facing;
     me.action = action;

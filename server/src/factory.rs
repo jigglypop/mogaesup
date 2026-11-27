@@ -1251,6 +1251,7 @@ mod tests {
         let models = std::env::temp_dir().join(format!("models-{}", uuid::Uuid::new_v4().simple()));
         let config = crate::config::Config {
             origins: Vec::new(),
+            google: None,
             cookie_secure: false,
             ticket_secret: vec![0; 32],
             models: crate::models::Models::open(models.to_str().unwrap()).unwrap(),

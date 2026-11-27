@@ -42,7 +42,7 @@ const settle = () => act(async () => {});
 /** Lets the PDF's makings, which arrive with the first press, arrive. */
 const loaded = () =>
   act(async () => {
-    await import('../report/make');
+    await vi.dynamicImportSettled();
   });
 
 async function renderButton(pictureUrl: string | null) {

@@ -610,6 +610,7 @@ export type StageHandle = {
   /** Zooms in (a factor above 1) or out (below 1), within what the canvas allows. */
   zoomBy: (factor: number) => void;
   focusItem: (spot: Spot) => void;
+  followSubject: () => void;
 };
 
 /** Solid meshes under a world, kept for a short while so a press does not walk the whole tree again. */
@@ -640,6 +641,7 @@ function standingAt(world: World, camera: Camera, point: Vector2) {
 
 type StageProps = {
   ref?: Ref<StageHandle>;
+  onDrawn?: (id: string) => void;
   homes: readonly StageHome[];
   bridges: readonly StageBridge[];
   frame: Frame;
@@ -727,7 +729,7 @@ function groundAt(camera: Camera | null, box: DOMRect, x: number, y: number, hei
  * standing on the island in view brings the camera to it and in close; a double press on the water puts it back where
  * it began.
  */
-export function Stage({ ref, homes, bridges, frame, inset = NO_INSET, flag = null, focus, onVisit, pins, decor, terrain = 'default', tiles, onPlace, onPaint, onSelectItem, onOpenPhoto, notes, onBoard, onWalk, follow, overlay, guardianAway = false }: StageProps) {
+export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, flag = null, focus, onVisit, pins, decor, terrain = 'default', tiles, onPlace, onPaint, onSelectItem, onOpenPhoto, notes, onBoard, onWalk, follow, overlay, guardianAway = false }: StageProps) {
   const box = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const gaze = useRef<Gaze>({ ...UNMOVED, pan: { ...UNMOVED.pan } });
@@ -828,6 +830,11 @@ export function Stage({ ref, homes, bridges, frame, inset = NO_INSET, flag = nul
       focusItem: ({ x, z }) => {
         touched.current = performance.now();
         closeIn(new Vector3(x, 0.6, z), false);
+      },
+      followSubject: () => {
+        touched.current = performance.now();
+        gaze.current.zoom = Math.max(CLOSE_IN, gaze.current.zoom);
+        following.current = true;
       },
     }),
     [],
@@ -1174,7 +1181,7 @@ export function Stage({ ref, homes, bridges, frame, inset = NO_INSET, flag = nul
   const lush = first === 'high';
   const mood = useMood();
   const warmed = useCallback(() => setWarm(true), []);
-  const shown = useCallback((of: string) => setDrawnFor(of), []);
+  const shown = useCallback((of: string) => { setDrawnFor(of); onDrawn?.(of); }, [onDrawn]);
   useEffect(() => {
     const element = box.current;
     if (!element || typeof IntersectionObserver !== 'function') return undefined;

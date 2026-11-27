@@ -131,14 +131,18 @@ def describe_openai(settings, note):
     return f"OpenAI: OPENAI_API_KEY={'set' if settings.get('OPENAI_API_KEY') else 'not set'} ({note}){kept}"
 
 
-def server_env_lines(args, database_url, ticket_secret, settings, sweep='on', openai=None):
+GOOGLE_LOGIN_KEYS = ('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI')
+
+
+def server_env_lines(args, database_url, ticket_secret, settings, sweep='on', openai=None, existing=None):
     """server.env, with the model store's sweep as model_sweep() decided and the OpenAI entries openai_settings() found."""
     origins = [value.strip() for value in args.origin.split(',') if value.strip()]
     return [f'DATABASE_URL={database_url}', 'LISTEN_ADDR=0.0.0.0:8080', f"APP_ORIGIN={','.join(dict.fromkeys(origins))}",
             'COOKIE_SECURE=true', f'REALTIME_TICKET_SECRET={ticket_secret}', f'MODEL_STORE={args.model_store}',
             f'MODEL_SWEEP={sweep}', f'AWS_REGION={args.region}', 'RUST_LOG=info',
             *(f'{key}={value}' for key, value in settings.items()),
-            *(f'{key}={value}' for key, value in (openai or {}).items())]
+            *(f'{key}={value}' for key, value in (openai or {}).items()),
+            *(f'{key}={existing[key]}' for key in GOOGLE_LOGIN_KEYS if existing and existing.get(key))]
 
 
 def describe_factory(settings):
@@ -244,7 +248,7 @@ def main():
     sweep = model_sweep(existing)
     settings = factory_settings(existing, args, lambda: secret_value(args.factory_gateway_secret, args.region))
     openai, openai_note = openai_settings(existing, args, lambda: secret_value(args.openai_secret, args.region))
-    lines = server_env_lines(args, url, ticket_secret, settings, sweep, openai)
+    lines = server_env_lines(args, url, ticket_secret, settings, sweep, openai, existing)
     (config / 'server.env').write_text('\n'.join(lines) + '\n')
     (config / 'server.env').chmod(0o600)
     Path('/etc/systemd/system/mogaesup.service').write_text(SERVICE)

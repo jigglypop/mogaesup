@@ -87,7 +87,10 @@ export function VillagePanel({ owner, villagers, viewer }: {
           );
         })}
       </ul>
-      <Link className="mg-btn is-small" to="/islands">공용섬</Link>
+      <div className="mg-row">
+        <Link className="mg-btn is-small" to="/explore?scope=people"><Icon name="search" /> 사람 찾기</Link>
+        <Link className="mg-btn is-small" to="/islands">공용섬</Link>
+      </div>
     </section>
   );
 }

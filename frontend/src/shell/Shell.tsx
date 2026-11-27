@@ -395,12 +395,16 @@ function UserMenu() {
                 ))}
               </div>
             </div>
-            <button role="menuitem" aria-haspopup="dialog" onClick={() => ask('change')}>
-              <Icon name="edit" /> 비밀번호 바꾸기
-            </button>
-            <button role="menuitem" aria-haspopup="dialog" onClick={() => ask('others')}>
-              <Icon name="logout" /> 다른 기기에서 모두 로그아웃
-            </button>
+            {user.hasPassword !== false && (
+              <>
+                <button role="menuitem" aria-haspopup="dialog" onClick={() => ask('change')}>
+                  <Icon name="edit" /> 비밀번호 바꾸기
+                </button>
+                <button role="menuitem" aria-haspopup="dialog" onClick={() => ask('others')}>
+                  <Icon name="logout" /> 다른 기기에서 모두 로그아웃
+                </button>
+              </>
+            )}
             <button role="menuitem" aria-disabled={leaving || undefined} onClick={() => void signOut()}>
               <Icon name="logout" /> {leaving ? '로그아웃 중…' : '로그아웃'}
             </button>
@@ -427,7 +431,7 @@ export function TopActions({ search = true, children }: { search?: boolean; chil
 }
 
 /** Screens that are not the world: a top bar and one large glass panel. */
-export function PageShell({ title, children, wide = false }: { title: ReactNode; children: ReactNode; wide?: boolean }) {
+export function PageShell({ title, children, wide = false, search = true }: { title: ReactNode; children: ReactNode; wide?: boolean; search?: boolean }) {
   return (
     <div className="mg-app is-page">
       <header className="mg-topbar">
@@ -435,7 +439,7 @@ export function PageShell({ title, children, wide = false }: { title: ReactNode;
           <Brand />
           <span className="mg-pill mg-glass">{title}</span>
         </div>
-        <TopActions />
+        <TopActions search={search} />
       </header>
       <main className={`mg-page-main${wide ? ' is-wide' : ''}`}>{children}</main>
     </div>

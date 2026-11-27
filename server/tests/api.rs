@@ -1588,6 +1588,17 @@ async fn 탐색_목록은_아이디와_이름과_제목으로_찾고_와일드�
     assert_eq!(find("%").await, ["emu_q"]);
     assert_eq!(find("a\\b").await, ["gnu_q"]);
 
+    for (text, expected) in [("@ALICE_Q", Some("alice_q")), ("앨리", Some("alice_q")), ("바다", None), ("@alice", None)]
+    {
+        let reply = app.call("GET", &format!("/api/homes?scope=people&q={}", encoded(text)), None, None).await;
+        assert_eq!(reply.status, StatusCode::OK);
+        let result = reply.body["homes"].as_array().unwrap();
+        assert_eq!(result.len(), usize::from(expected.is_some()));
+        if let Some(username) = expected {
+            assert_eq!(result[0]["username"], username);
+        }
+    }
+
     // Only public islands are found, and the listing's paging goes on working.
     let hidden = app
         .call(
@@ -1599,6 +1610,8 @@ async fn 탐색_목록은_아이디와_이름과_제목으로_찾고_와일드�
         .await;
     assert_eq!(hidden.status, StatusCode::OK);
     assert_eq!(find("bob").await, Vec::<String>::new());
+    let private_person = app.call("GET", "/api/homes?scope=people&q=%40bob_q", None, None).await;
+    assert_eq!(private_person.body["homes"], json!([]));
     let first = app.call("GET", "/api/homes?q=_q&limit=3", None, None).await;
     let page: Vec<&str> =
         first.body["homes"].as_array().unwrap().iter().map(|home| home["username"].as_str().unwrap()).collect();

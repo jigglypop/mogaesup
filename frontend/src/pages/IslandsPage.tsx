@@ -8,7 +8,10 @@ import type { SharedIsland } from '../api/types';
 import { Brand, PageShell, TopActions } from '../shell/Shell';
 import { frameOf } from '../saju/scene/frames';
 import { HARBOR_ISLAND } from '../saju/scene/harbor';
-import { Stage } from '../saju/scene/Stage';
+import { Stage, type StageHandle } from '../saju/scene/Stage';
+import { BeachBoat, useBeachTrip } from '../saju/scene/BeachBoat';
+import { HARBOR_BEACH } from '../saju/scene/surfBeach';
+import { BeachControls } from '../saju/ui/BeachControls';
 import { Icon } from '../ui/icons';
 import '../saju/saju.css';
 
@@ -78,8 +81,14 @@ export function SharedIslandPage() {
   const { slug = '' } = useParams();
   const [island, setIsland] = useState<SharedIsland | null>(null);
   const [problem, setProblem] = useState('');
+  const stage = useRef<StageHandle>(null);
+  const [drawn, setDrawn] = useState('');
+  const trip = useBeachTrip(island?.slug === slug ? slug : null, HARBOR_ISLAND, HARBOR_BEACH);
   useEffect(() => {
     let live = true;
+    setProblem('');
+    setIsland(null);
+    setDrawn('');
     sajuApi.island(slug).then(
       (found) => { if (live) setIsland(found); },
       (error) => { if (live) setProblem(problemText(error)); },
@@ -112,7 +121,21 @@ export function SharedIslandPage() {
       {problem && <p className="mg-error mg-shared-problem" role="alert">{problem}</p>}
       {island && (
         <div className="mg-saju-stage" data-view="home">
-          <Stage homes={[{ id: island.slug, x: 0, z: 0, profile: null, place: 'harbor' }]} bridges={[]} frame={frame} focus={island.slug} />
+          <Stage
+            ref={stage}
+            onDrawn={setDrawn}
+            homes={[{ id: island.slug, x: 0, z: 0, profile: null, place: 'harbor' }]}
+            bridges={[]}
+            frame={frame}
+            focus={island.slug}
+            decor={<BeachBoat shape={HARBOR_ISLAND} bearing={HARBOR_BEACH} ride={trip.ride} />}
+            follow={trip.ride ? trip.position : undefined}
+          />
+        </div>
+      )}
+      {island && (
+        <div className="mg-saju-dock">
+          <BeachControls ready={drawn === slug} stage={stage} trip={trip} />
         </div>
       )}
     </div>

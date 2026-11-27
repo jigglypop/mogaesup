@@ -64,4 +64,21 @@ $bin = Join-Path $projectRoot 'data/local/bin'
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $exe = Join-Path $bin 'mogaesup-server.exe'
 Copy-Item -LiteralPath (Join-Path $projectRoot 'target/debug/mogaesup-server.exe') -Destination $exe -Force
-& $exe
+$googleEnv = Join-Path (Split-Path -Parent $projectRoot) 'backend\.env'
+$loaded = @()
+try {
+  if (Test-Path -LiteralPath $googleEnv) {
+    foreach ($line in Get-Content -Encoding utf8 -LiteralPath $googleEnv) {
+      if ($line -match '^\s*(GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|GOOGLE_REDIRECT_URI)\s*=\s*(.+)$') {
+        $key = $Matches[1]
+        if (-not [Environment]::GetEnvironmentVariable($key, 'Process')) {
+          [Environment]::SetEnvironmentVariable($key, $Matches[2].Trim().Trim('"').Trim("'"), 'Process')
+          $loaded += $key
+        }
+      }
+    }
+  }
+  & $exe
+} finally {
+  foreach ($key in $loaded) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
+}

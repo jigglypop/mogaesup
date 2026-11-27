@@ -5,17 +5,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Credentials, Registration, User } from '../../api/types';
 import { mount, type } from '../../__tests__/mount';
-import { AuthProvider } from '../../auth/AuthProvider';
+import { AuthProvider, SESSION_MARK } from '../../auth/AuthProvider';
 import { expireSession, setSessionOwner, trackUnsaved } from '../../auth/sessionWork';
 import { AuthPage } from '../AuthPage';
 
-const { me, login, register, logout } = vi.hoisted(() => ({
+const { me, login, register, logout, googleAvailable, googleStart } = vi.hoisted(() => ({
   me: vi.fn<() => Promise<{ user: User | null }>>(),
   login: vi.fn<(body: Credentials) => Promise<{ user: User }>>(),
   register: vi.fn<(body: Registration) => Promise<{ user: User }>>(),
   logout: vi.fn<() => Promise<void>>(),
+  googleAvailable: vi.fn(async () => ({ available: false })),
+  googleStart: vi.fn<(next: string | null) => Promise<{ url: string }>>(),
 }));
-vi.mock('../../api/endpoints', () => ({ authApi: { me, login, register, logout } }));
+vi.mock('../../api/endpoints', () => ({ authApi: { me, login, register, logout, googleAvailable, googleStart } }));
 
 const mogae: User = { id: 'u1', username: 'mogae', displayName: '모개', role: 'user' };
 
@@ -62,6 +64,29 @@ describe('로그인 화면에서 돌아가는 곳', () => {
     me.mockResolvedValueOnce({ user: mogae });
     const { container, unmount } = await open(`/?next=${encodeURIComponent('/character?look=1')}`);
     expect(where(container)).toBe('/character?look=1');
+    await unmount();
+  });
+
+  it('Google에서 로그인해 돌아오면 같은 브라우저의 다른 탭에도 새 세션을 알린다', async () => {
+    me.mockResolvedValueOnce({ user: mogae });
+    const before = localStorage.getItem(SESSION_MARK);
+    const { container, unmount } = await open('/?google=signed_in');
+    expect(where(container)).toBe('/@mogae');
+    expect(localStorage.getItem(SESSION_MARK)).not.toBe(before);
+    await unmount();
+  });
+
+  it('Google 로그인이 설정되면 돌아갈 곳을 넘기고 실패 뒤에는 다시 시도할 수 있다', async () => {
+    me.mockResolvedValueOnce({ user: null });
+    googleAvailable.mockResolvedValueOnce({ available: true });
+    googleStart.mockRejectedValueOnce(new Error('로그인 실패'));
+    const { container, unmount } = await open('/?next=%2F%40mogae');
+    const google = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Google로 계속하기');
+    expect(google).toBeDefined();
+    await act(async () => google!.click());
+    expect(googleStart).toHaveBeenCalledWith('/@mogae');
+    expect(google!.disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
     await unmount();
   });
 

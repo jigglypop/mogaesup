@@ -114,7 +114,7 @@ export class EstateSite extends Site {
     const beach = this.estate.coast.share(bearing, 'beach');
     if (beach <= 0) return 0;
     const { lawn } = this.estate.coast.bank(bearing);
-    return beach * smooth(lawn + 0.2, lawn - 0.6, this.shore(x, z));
+    return beach * smooth(lawn + 3, lawn - 0.6, this.shore(x, z));
   }
 
   override height(x: number, z: number): number {
