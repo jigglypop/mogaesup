@@ -1,15 +1,44 @@
 import { Matrix4, OrthographicCamera, PerspectiveCamera, Vector3, Vector4, WebGLCoordinateSystem, WebGPUCoordinateSystem, type CoordinateSystem } from 'three';
 import { describe, expect, it } from 'vitest';
 
+import { Coast, HOME_HALF } from '../scene/estate/coast';
+import { SquareCoast } from '../scene/estateHome';
 import { AZIMUTH } from '../scene/frames';
 import { WATER_LEVEL } from '../scene/mood';
 import { CASCADES } from '../scene/ocean/FFTWaves';
 import { clipNear, Mirror } from '../scene/ocean/mirror';
 import { COVER_MARGIN, onRing, placeRing, ringCorners, ringGeometry, ringPoint, SKIRT, type RingPlace } from '../scene/ocean/ring';
-import { BANK, bankHeight, BED, crestLimit, limitCrest, OPEN_CREST, outside, SHORE_CALM, SHORE_CREST, shoreAt, swellShare, WATERLINE, type OceanIsland } from '../scene/ocean/shore';
+import {
+  apron,
+  APRON,
+  BANK,
+  bankHeight,
+  BED,
+  bedHeight,
+  beyondAprons,
+  crestLimit,
+  DEEP,
+  KEEL,
+  limitCrest,
+  limitTrough,
+  LIT_REACH,
+  litBand,
+  OPEN_CREST,
+  outside,
+  SHELF,
+  SHOAL,
+  SHORE_CALM,
+  SHORE_CREST,
+  shoreAt,
+  swellShare,
+  troughRoom,
+  WATERLINE,
+  type OceanIsland,
+} from '../scene/ocean/shore';
 import { bandVariance, GRAVITY, peakWavelength } from '../scene/ocean/spectrum';
 import { heightScale, SHORTEST_WAVE, spectrumOf, SWELL_CUTOFF, SWELL_WAVES, VILLAGE_SEA, WAVE_COUNT, WaveField, WIND_WAVES } from '../scene/ocean/waves';
-import { ISLANDS, shoreAt as terrainShore } from '../scene/terrain';
+import { HOME_BEACH } from '../scene/surfBeach';
+import { ISLANDS, shoreAt as terrainShore, Site } from '../scene/terrain';
 
 const home: OceanIsland = { x: 0, z: 0, ...ISLANDS.home };
 /** A neighbour across a channel four metres wide from the home, whatever size the home is built. */
@@ -49,6 +78,32 @@ describe('바다가 아는 물가', () => {
     expect(shoreAt(islands, 0, 0).distance).toBeLessThan(-6);
     expect(shoreAt(islands, 0, ISLANDS.home.half + 20).depth).toBeCloseTo(WATER_LEVEL - BED, 9);
     expect(shoreAt([], 3, 3).distance).toBe(Infinity);
+  });
+});
+
+describe('가리킨 섬의 물가에 도는 빛', () => {
+  it('뭍과 못에는 없고, 물가 바로 밖에서 다 켜져 몇 미터 밖에서 사라진다', () => {
+    expect(litBand(-0.4)).toBe(0);
+    expect(litBand(-6)).toBe(0);
+    expect(litBand(0.5)).toBeCloseTo(1, 9);
+    expect(litBand(LIT_REACH)).toBe(0);
+    expect(litBand(LIT_REACH + 10)).toBe(0);
+    for (let distance = 0.5; distance < LIT_REACH; distance += 0.1) expect(litBand(distance + 0.1)).toBeLessThanOrEqual(litBand(distance));
+    // Narrower than the channel between the home and a neighbour: one island's light does not reach the other's shore.
+    expect(LIT_REACH).toBeLessThan(4);
+  });
+
+  it('섬의 둘레 어디서나 같다: 물결이 아니라 물가에서의 거리로만 정해진다', () => {
+    for (const island of [home, east]) {
+      const lit: number[] = [];
+      for (let step = 0; step < 24; step++) {
+        const bearing = (step / 24) * Math.PI * 2;
+        const reach = terrainShore(island, bearing) + WATERLINE + 1.2;
+        const [x, z] = [island.x + Math.cos(bearing) * reach, island.z + Math.sin(bearing) * reach];
+        lit.push(litBand(outside(island, x, z) - WATERLINE));
+      }
+      expect(Math.min(...lit)).toBeGreaterThan(0.5);
+    }
   });
 });
 
@@ -343,5 +398,69 @@ describe('거울', () => {
       expect(high!.y).toBeLessThan(low!.y);
     }
     mirror.dispose();
+  });
+});
+
+describe('맑은 바다의 바닥', () => {
+  /** An island's ground is drawn down to this height (terrain's and the estate's cut-off): below it nothing of it is seen. */
+  const CUT = -1.44;
+  const estate: OceanIsland = { ...home, beach: HOME_BEACH };
+
+  it('모래는 둑의 발치를 덮고, 섬에서 멀어질수록 깊어져 먼바다 바닥에 닿는다', () => {
+    expect(SHOAL).toBeGreaterThan(CUT + 0.04);
+    expect(SHOAL).toBeLessThan(WATER_LEVEL - 1);
+    expect(bedHeight(-4)).toBeCloseTo(SHOAL, 9);
+    expect(bedHeight(0)).toBeCloseTo(SHOAL, 9);
+    for (let beyond = -2; beyond < 60; beyond += 0.5) expect(bedHeight(beyond + 0.5)).toBeLessThanOrEqual(bedHeight(beyond) + 1e-12);
+    expect(bedHeight(1e3)).toBeCloseTo(DEEP, 9);
+    // Between the page's own island and a neighbour across its channel the sand lies level: the channel is all apron.
+    expect(beyondAprons([estate, east], ISLANDS.home.half + 2, 0)).toBeLessThan(0);
+    expect(beyondAprons([estate, east], 0, -(ISLANDS.home.half + 40))).toBeCloseTo(40 - APRON, 6);
+  });
+
+  it('둘레는 해변 쪽으로만 넓다', () => {
+    const toward = (bearing: number, far: number): [number, number] => [Math.cos(bearing) * far, Math.sin(bearing) * far];
+    expect(apron(estate, ...toward(HOME_BEACH, 40))).toBeCloseTo(APRON + SHELF, 9);
+    expect(apron(estate, ...toward(HOME_BEACH + Math.PI, 40))).toBeCloseTo(APRON, 9);
+    expect(apron(estate, ...toward(HOME_BEACH + 0.5, 40))).toBeCloseTo(APRON, 9);
+    expect(apron(east, EAST + 9, 2)).toBe(APRON);
+  });
+
+  it('섬의 땅은 어디서나 제 둘레 안에서 모래에 닿는다: 이웃의 둑도, 내 섬의 둑과 해변의 모래턱도', () => {
+    for (const seed of [1, 7, 23, 101, 211]) {
+      const site = new Site(seed, [], ISLANDS.neighbour);
+      const neighbour: OceanIsland = { x: 0, z: 0, ...ISLANDS.neighbour };
+      for (let step = 0; step < 180; step++) {
+        const bearing = (step / 180) * Math.PI * 2;
+        const square = terrainShore(ISLANDS.neighbour, bearing);
+        let last = 0;
+        for (let far = square - 1; far < square + 4; far += 0.05) if (site.height(Math.cos(bearing) * far, Math.sin(bearing) * far) > CUT) last = far;
+        expect(outside(neighbour, Math.cos(bearing) * last, Math.sin(bearing) * last)).toBeLessThan(apron(neighbour, Math.cos(bearing) * last, Math.sin(bearing) * last));
+      }
+    }
+    for (const seed of [1, 2, 3, 17, 64, 255, 1592]) {
+      const coast = new SquareCoast(new Coast(seed, HOME_HALF), ISLANDS.home);
+      for (let step = 0; step < 720; step++) {
+        const bearing = -Math.PI + (step / 720) * Math.PI * 2;
+        // Where the bank has come down to the bed: its waterline's line and as far out again as its bank runs.
+        const foot = coast.radius(bearing) + coast.bank(bearing).bed;
+        const [x, z] = [Math.cos(bearing) * foot, Math.sin(bearing) * foot];
+        expect(outside(estate, x, z)).toBeLessThan(apron(estate, x, z));
+      }
+    }
+  });
+
+  it('골은 바닥 위에서 멈추고, 마루는 그대로다', () => {
+    const room = troughRoom(0);
+    expect(room).toBeCloseTo(WATER_LEVEL - SHOAL - KEEL, 9);
+    expect(limitTrough(0.2, room)).toBe(0.2);
+    expect(limitTrough(-0.01, room)).toBeCloseTo(-0.01, 3);
+    for (const height of [-0.1, -0.5, -1, -3, -10]) {
+      const held = limitTrough(height, room);
+      expect(held).toBeGreaterThanOrEqual(height);
+      expect(WATER_LEVEL + held).toBeGreaterThan(SHOAL + KEEL - 1e-9);
+    }
+    // Out over the open sea's bed a swell's trough keeps nearly all of its depth.
+    expect(limitTrough(-1, troughRoom(1e3))).toBeLessThan(-0.9);
   });
 });

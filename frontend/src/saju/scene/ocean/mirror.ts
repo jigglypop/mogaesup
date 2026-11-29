@@ -17,6 +17,7 @@ import {
   type Scene,
   type Texture,
 } from 'three';
+import { uniform } from 'three/tsl';
 import type { WebGPURenderer } from 'three/webgpu';
 
 import { WATER_LEVEL } from '../mood';
@@ -56,6 +57,13 @@ export function clipNear(projection: Matrix4, plane: Vector4, system: Coordinate
   e[10] = row[2]!;
   e[14] = row[3]!;
 }
+
+/**
+ * 1 while the lake's mirror is drawn, 0 while the picture is. A lit screen writes it for its alpha (see PhotoBoard): no
+ * alpha in the picture, where the darkroom leaves it undeveloped, and a thing like any other in the mirror, which reads
+ * alpha as what stands over the water.
+ */
+export const mirrored = uniform(0);
 
 /** Only what stands above the water is mirrored in it. */
 const SURFACE = new Plane(new Vector3(0, 1, 0), -WATER_LEVEL);
@@ -158,7 +166,9 @@ export class Mirror {
     renderer.setRenderTarget(this.target);
     renderer.setClearColor(0x000000, 0);
     renderer.autoClear = true;
+    mirrored.value = 1;
     renderer.render(scene, mirror);
+    mirrored.value = 0;
     renderer.setRenderTarget(before.target);
     renderer.setClearColor(this.clear, before.alpha);
     renderer.autoClear = before.autoClear;

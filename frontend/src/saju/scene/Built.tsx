@@ -27,13 +27,13 @@ import {
   type PointLight,
   type Scene,
 } from 'three';
-import { abs, attribute, cameraProjectionMatrix, cos, dot, exp, float, Fn, fract, max, mix, modelViewMatrix, positionGeometry, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl';
+import { abs, attribute, cameraProjectionMatrix, cos, dot, exp, float, Fn, fract, max, mix, modelViewMatrix, positionGeometry, sin, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
 
 import type { Build, Lamp, Life } from './build';
 import { WATER_LEVEL } from './mood';
 import { hash } from './noise';
-import { useAnimation } from './parts';
+import { useAnimation, useStill } from './parts';
 import { pickBuiltMesh } from './pickMesh';
 import { sprigGeometry, sprigMaterial, wind } from './sprigs';
 import { MOVING } from './Static';
@@ -43,6 +43,9 @@ import { MOVING } from './Static';
 
 /** The layer flowers are drawn on: the camera sees it, the lake's mirror does not look for it. */
 export const GRASS_LAYER = 1;
+
+/** How much of their light the lamps' halos, the fires and the fireflies give: all of it after dark, a little by day (see look). */
+export const lampGlow = uniform(1);
 
 /** Turns the wind's clock; held still, every leaf and mote stops where a chosen moment left it. */
 export function Wind() {
@@ -116,7 +119,7 @@ function moteMaterial(glow: boolean): MeshBasicNodeMaterial {
   const cover = kind.greaterThan(5.5).select(flame, kind.greaterThan(3.5).and(kind.lessThan(4.5)).select(diamond, round)).mul(alpha.toVarying());
   material.fragmentNode = Fn(() => {
     cover.lessThan(0.004).discard();
-    return vec4(look.rgb.toVarying(), cover);
+    return vec4(glow ? look.rgb.toVarying().mul(lampGlow) : look.rgb.toVarying(), cover);
   })();
   return material;
 }
@@ -205,6 +208,7 @@ export function LampPool({ count, gain, children }: { count: number; gain: numbe
   const placed = useRef<({ lamp: Lamp; origin: Vector3 } | undefined)[]>([]);
   const tick = useRef(0);
   const focus = useMemo(() => new Vector3(), []);
+  const still = useStill();
   useFrame(({ camera, clock }) => {
     // Choosing again a few times a second is often enough for a camera that eases.
     if (tick.current++ % 12 === 0) {
@@ -238,7 +242,8 @@ export function LampPool({ count, gain, children }: { count: number; gain: numbe
         light.color.set(lamp.color);
         light.distance = lamp.reach;
       }
-      const flicker = lamp.flicker ? 0.86 + Math.sin(clock.elapsedTime * 11 + index) * 0.08 + Math.sin(clock.elapsedTime * 17.3) * 0.06 : 1;
+      // A flame's light flickers; in a scene held still it holds too.
+      const flicker = lamp.flicker && !still ? 0.86 + Math.sin(clock.elapsedTime * 11 + index) * 0.08 + Math.sin(clock.elapsedTime * 17.3) * 0.06 : 1;
       light.intensity = lamp.power * LAMP_CANDELA * gain * flicker;
     }
   });

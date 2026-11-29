@@ -4,10 +4,11 @@ import type { Builder, Finish } from './build';
 import { HOME_HALF } from './estate/coast';
 import { WATER_LEVEL } from './mood';
 import { noise2 } from './noise';
+import { BED_SAND } from './ocean/shore';
 import { reeds, rock, type Palette } from './plants';
 
-// An island's ground: a lawn at y = 0, a bank of earth and stones wandering down to the lake, and the bed going on
-// under the water until it is lost in the deep. A pond is a hollow in the lawn that reaches below the lake's level, so
+// An island's ground: a lawn at y = 0, a bank of earth and stones wandering down to the lake, and on under the water
+// until it goes into the sand of the lake's bed (see ocean/bed). A pond is a hollow in the lawn that reaches below the lake's level, so
 // the lake's own water stands in it.
 
 /** A pond: an oval hollow, `rx` by `rz` about (x, z). */
@@ -21,8 +22,6 @@ export type GroundLook = {
   /** The bank's stone, and the sand at its foot. */
   bank: string;
   sand?: string;
-  /** The lake's bed where it is last seen. */
-  bed?: string;
   /** Packed earth or gravel where a yard is kept bare. */
   yard?: string;
   /** Stones along the shore. */
@@ -203,7 +202,7 @@ export function ground(b: Builder, site: Site, look: GroundLook, step = STEP, be
   const dirt = new Color(look.dirt);
   const bank = new Color(look.bank);
   const sand = new Color(look.sand ?? '#c9b592');
-  const bed = new Color(look.bed ?? '#1c3140');
+  const bed = new Color(BED_SAND);
   const yard = new Color(look.yard ?? look.dirt);
   const color = new Color();
   const corners: (Corner | null)[] = [];
@@ -211,7 +210,7 @@ export function ground(b: Builder, site: Site, look: GroundLook, step = STEP, be
   for (let row = 0; row < side; row++) {
     for (let column = 0; column < side; column++) {
       const height = at(column, row);
-      // Corners far under the water are not drawn: the deep hides them.
+      // Corners far under the water are not drawn: the bed's sand lies over them.
       if (height < -1.44 && at(column - 1, row) < -1.44 && at(column + 1, row) < -1.44 && at(column, row - 1) < -1.44 && at(column, row + 1) < -1.44) {
         corners.push(null);
         continue;
@@ -233,7 +232,8 @@ export function ground(b: Builder, site: Site, look: GroundLook, step = STEP, be
         const stony = smooth(0.35, 0.65, noise2(x * 1.1 + site.seed * 5, z * 1.1 + 3));
         color.copy(dirt).lerp(bank, Math.max(stony, 1 - smooth(0.5, 0.95, dry))).multiplyScalar((0.55 + smooth(0, 0.4, dry) * 0.45) * (0.78 + grain * 0.44));
       } else {
-        color.copy(sand).multiplyScalar(0.62).lerp(bed, smooth(0, 0.5, WATER_LEVEL - height));
+        // Wet sand under the waterline, paling to the bed's own as the bank goes down into it: the water over it does the tinting.
+        color.copy(sand).multiplyScalar(0.9).lerp(bed, smooth(0.4, 1.05, WATER_LEVEL - height));
       }
       if (beach && height >= WATER_LEVEL) color.lerp(sand, beach(x, z) * (0.91 + grain * 0.09));
       corners.push({ x, z, height, normal: [dx / length, (2 * step) / length, dz / length], tint: [color.r, color.g, color.b] });

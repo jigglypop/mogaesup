@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { AdditiveBlending, BoxGeometry, CanvasTexture, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from 'three';
+import { texture as sampled, vec4 } from 'three/tsl';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
 
 import type { BoardPicture } from '../ui/PhotoBoardCard';
 import { containedSize } from './contain';
+import { mirrored } from './ocean/mirror';
 import { usePhotoAsset } from './works';
 
 // A lit sign whose frame is cut to its photo: a wide photo makes a wide board, an upright one a tall one, the rim the same
-// share of either. Light spills round it as from a lit screen at dusk.
+// share of either. Light spills round it as from a lit screen at dusk. The photo itself is shown as it is: the darkroom
+// (see look) develops the scene as film does, which greys a photo's whites, lifts its middle tones and washes its
+// colours; a lit screen writes its own colour and no alpha, and the darkroom leaves such a pixel as it was drawn.
 
 /** The largest the photo is shown, in metres: a wide one as wide as this, an upright one as tall. */
 const MOST = { w: 3.4, h: 2.4 };
@@ -93,10 +98,17 @@ export function PhotoBoard({ photo, tint }: { photo: BoardPicture; tint?: string
   );
   const spill = useMemo(() => spillTexture(frame.w, frame.h), [frame.w, frame.h]);
   const glow = useMemo(
-    () => new MeshBasicMaterial({ map: spill, transparent: true, depthWrite: false, blending: AdditiveBlending, toneMapped: false, opacity: 0.85 }),
+    () => new MeshBasicMaterial({ map: spill, transparent: true, depthWrite: false, blending: AdditiveBlending, opacity: 0.85 }),
     [spill],
   );
-  const picture = useMemo(() => (texture ? new MeshBasicMaterial({ map: texture, toneMapped: false }) : null), [texture]);
+  const picture = useMemo(() => {
+    if (!texture) return null;
+    const screen = new MeshBasicNodeMaterial();
+    // Neither the air's haze nor the film: the photo's own colours.
+    screen.fog = false;
+    screen.fragmentNode = vec4(sampled(texture).rgb, mirrored);
+    return screen;
+  }, [texture]);
   useEffect(() => () => frameMaterial.dispose(), [frameMaterial]);
   useEffect(
     () => () => {

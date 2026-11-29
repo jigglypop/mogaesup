@@ -8,6 +8,7 @@ import { DecorLayer, type IslandDecor } from './Decor';
 import { frameOf } from './frames';
 import { HomeEstate } from './HomeEstate';
 import { createRenderer, Scene, SHADOWS, type StageIsland } from './Stage';
+import { HOME_BEACH } from './surfBeach';
 import { ISLANDS } from './terrain';
 import { PhotoAssets, useMood } from './works';
 
@@ -15,7 +16,7 @@ import { PhotoAssets, useMood } from './works';
 const SETTLE_FRAMES = 3;
 const FRAME = frameOf([{ x: 0, z: 0, kind: 'home' }]);
 const ORIGIN = [0, 0, 0] as const;
-const ISLAND: readonly StageIsland[] = [{ x: 0, z: 0, ...ISLANDS.home }];
+const ISLAND: readonly StageIsland[] = [{ x: 0, z: 0, ...ISLANDS.home, beach: HOME_BEACH }];
 
 /**
  * Copies what the canvas has just drawn into a picture of its own. A WebGPU canvas gives back what it drew only in the

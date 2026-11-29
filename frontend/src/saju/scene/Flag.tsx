@@ -187,7 +187,7 @@ export const FlagIsland = memo(function FlagIsland({ flag, lush, turn }: { flag:
     <group position={[flag.x, 0, flag.z]}>
       <group ref={island}>
         <Built build={build} origin={origin} />
-        <Cloth element={flag.element} field={colors.field} glow={CLOTH_GLOW * (mood.lamps - 1)} />
+        <Cloth element={flag.element} field={colors.field} glow={CLOTH_GLOW * Math.max(0, mood.lamps - 1)} />
         <Bunting colors={colors.pennants} />
         <Hull />
       </group>

@@ -8,14 +8,14 @@ import { color as tone, distance, float, mix, orthographicDepthToViewZ, pass, po
 import { PMREMGenerator, RenderPipeline, type Node, type WebGPURenderer } from 'three/webgpu';
 
 import { setLampGain } from './build';
-import { GRASS_LAYER } from './Built';
+import { GRASS_LAYER, lampGlow } from './Built';
 import { AZIMUTH, cameraRange, ELEVATION, NO_INSET, openArea, stand, turnedExtent, zoomOf, type Frame, type Inset, type Spot } from './frames';
 import { Ocean, type OceanIsland } from './Ocean';
 import { skyTexture, WATER_LEVEL, type Mood } from './mood';
 import { WorksContext } from './works';
 
 // How the village is photographed: one isometric camera that moves between frames and that the viewer turns, tilts,
-// moves and zooms about what it looks at, the low sun and its shadows, the sky that lights what the sun does not, the
+// moves and zooms about what it looks at, the sun and its shadows, the sky that lights what the sun does not, the
 // lake, and the darkroom after (shade in the corners things meet in, the glow of what is bright, film's roll-off), all
 // drawn by WebGPU (or WebGL 2 where a browser has no WebGPU) through node materials. Everything in view is drawn
 // sharp, to the picture's edges.
@@ -62,8 +62,8 @@ const SHADE = { radius: 1.3, thickness: 3, power: 2.4, color: new Color('#241538
 const GLOW = { strength: 0.3, radius: 0.35, threshold: 1.05, soft: 0.3 } as const;
 /** A little more colour after the film's roll-off: each colour moves from the grey of the three this share further away. */
 const SATURATE = 1 / (1.001 - 0.14) - 1;
-/** The corners darkened: from how far out, and how much. */
-const VIGNETTE = { offset: 0.26, darkness: 0.46 } as const;
+/** The corners darkened: from how far out, and how much (lightly: a clear sea runs bright to the picture's edges). */
+const VIGNETTE = { offset: 0.3, darkness: 0.26 } as const;
 
 export function initialQuality(): Quality {
   if (typeof matchMedia !== 'function') return 'high';
@@ -157,9 +157,13 @@ function darkroom(renderer: WebGPURenderer, scene: Scene, camera: OrthographicCa
   const film = toneMapping(ACESFilmicToneMapping, dials.exposure, vec4(light, 1)).rgb;
   const grey = film.r.add(film.g).add(film.b).div(3);
   const vivid = film.add(film.sub(grey).mul(SATURATE)).min(1);
+  // A lit screen (the photo board's picture) wrote its own colour and no alpha: it is shown as it is, not developed.
+  // Everything else is drawn with alpha, or over what was.
+  const screen = color.a.oneMinus().clamp(0, 1);
+  const shown = mix(vivid, color.rgb.min(1), screen);
   // Turned round, not with its edges given the other way about: Metal leaves a smoothstep from high to low undefined.
   const corners = float(1).sub(smoothstep(VIGNETTE.offset * 0.799, 0.8, distance(screenUV, vec2(0.5)).mul(VIGNETTE.darkness + VIGNETTE.offset)));
-  const pipeline = new RenderPipeline(renderer, vec4(vivid.mul(corners), 1));
+  const pipeline = new RenderPipeline(renderer, vec4(shown.mul(corners), 1));
   return {
     pipeline,
     shot,
@@ -351,6 +355,7 @@ export function Look({ frame, snap = false, gaze = UNTOUCHED, inset = UNCOVERED,
     renderer.setClearColor(mood.deep, 1);
     dials.exposure.value = mood.exposure;
     setLampGain(mood.lamps);
+    lampGlow.value = Math.min(1, mood.lamps);
     camera.layers.enable(GRASS_LAYER);
     return () => {
       scene.environment = null;

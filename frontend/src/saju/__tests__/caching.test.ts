@@ -4,8 +4,8 @@ import type { DataTexture } from 'three';
 
 import { Builder, materialFor, mergeBuilds } from '../scene/build';
 import { keepEstate, keptBuild, keptEstate } from '../scene/kept';
-import { detailTexture, foamTexture } from '../scene/ocean/detailNormals';
-import { detailData, foamData, SEA_TILE } from '../scene/ocean/seaTiles';
+import { causticsTexture, detailTexture, foamTexture } from '../scene/ocean/detailNormals';
+import { causticsData, detailData, foamData, SEA_TILE } from '../scene/ocean/seaTiles';
 import { paint, paintsPending } from '../scene/painter';
 import { nameOf, shelving } from '../scene/shelf';
 import { sprigGeometry, sprigMaterial } from '../scene/sprigs';
@@ -77,6 +77,22 @@ describe('타일 칠하기', () => {
     expect(foamTexture().image.data).toEqual(foamData());
     expect(detailTexture(0.4).image.data).toEqual(detailData(0.4));
     expect(foamData()).toHaveLength(SEA_TILE * SEA_TILE * 4);
+  });
+
+  it('물결이 모으는 빛의 판도 받은 그대로 들어가고, 고른 빛의 네 배까지 밝다', () => {
+    const data = causticsData();
+    expect(causticsTexture().image.data).toEqual(data);
+    expect(data).toHaveLength(SEA_TILE * SEA_TILE * 4);
+    let sum = 0;
+    let most = 0;
+    for (let at = 0; at < data.length; at += 4) {
+      sum += data[at]!;
+      most = Math.max(most, data[at]!);
+    }
+    // Every ray lands somewhere: the tile holds as much light as went in, a quarter of full a texel, gathered into lines.
+    expect(sum / (SEA_TILE * SEA_TILE) / 255).toBeGreaterThan(0.2);
+    expect(sum / (SEA_TILE * SEA_TILE) / 255).toBeLessThan(0.26);
+    expect(most).toBeGreaterThan(200);
   });
 });
 

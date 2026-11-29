@@ -8,7 +8,7 @@
 import { SURFACES, type Surface } from './surfaceRecipes';
 
 /** What a worker is asked to paint. */
-export type PaintRequest = { kind: 'surface'; surface: Exclude<Surface, 'plain'> } | { kind: 'foam' } | { kind: 'detail'; windAngle: number };
+export type PaintRequest = { kind: 'surface'; surface: Exclude<Surface, 'plain'> } | { kind: 'foam' } | { kind: 'caustics' } | { kind: 'detail'; windAngle: number };
 /** A worker's job: the tile, and the key its arrays are sent back under. */
 export type PaintJob = { key: string; request: PaintRequest };
 /** What a worker sends back: the tile's arrays, or why it could not paint them. */
@@ -81,6 +81,7 @@ function start(): void {
   }
   for (const surface of SURFACES) send({ kind: 'surface', surface });
   send({ kind: 'foam' });
+  send({ kind: 'caustics' });
 }
 
 start();

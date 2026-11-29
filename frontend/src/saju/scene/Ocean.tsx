@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useContext, useEffect, useMemo, useRef } from 'react';
 
 import { useFrame, useThree } from '@react-three/fiber';
 import { Color, Matrix4, Vector3, type Mesh, type OrthographicCamera, type Texture } from 'three';
 import type { WebGPURenderer } from 'three/webgpu';
 
+import { GRASS_LAYER } from './Built';
 import type { Quality } from './look';
 import type { Mood } from './mood';
-import { detailTexture, foamTexture } from './ocean/detailNormals';
+import { Bed } from './ocean/bed';
+import { causticsTexture, detailTexture, foamTexture } from './ocean/detailNormals';
 import { FFTWaves } from './ocean/FFTWaves';
 import { Mirror } from './ocean/mirror';
 import { placeRing, ringGeometry, type RingPlace } from './ocean/ring';
@@ -14,13 +16,14 @@ import type { OceanIsland } from './ocean/shore';
 import { Surface, type SurfaceLight } from './ocean/surface';
 import { heightScale, spectrumOf, VILLAGE_SEA, WaveField } from './ocean/waves';
 import { useStill } from './parts';
+import { WorksContext } from './works';
 
 export type { OceanIsland } from './ocean/shore';
 
-// The lake the islands stand in, as a sea: a swell and wind waves running under a breeze, breaking white along every
-// island's shore and drawing back, the sky and the islands mirrored in it and bent by the waves, the low sun glittering
-// where the waves face it, and the water lightening and greening over the banks. It reaches past every edge of the
-// picture, however the camera turns, tilts or zooms.
+// The lake the islands stand in, as a clear summer sea: a swell and wind waves running under a breeze, breaking white
+// along every island's shore and drawing back; under them the bed, pale sand in a shoal about the islands falling away
+// to the open sea's blue, seen through as much water as stands over it; the sky and the islands mirrored in it where it
+// is seen aslant. It reaches past every edge of the picture, however the camera turns, tilts or zooms.
 
 /** Rings in the surface's disc: as fine a grain as a laptop draws smoothly; coarser on a phone. */
 const RINGS: Record<Quality, number> = { high: 128, low: 72 };
@@ -46,6 +49,16 @@ const MIRROR_FULL = 0.09;
 /** How far a reflection moves, in metres of the picture, for each unit of the water's slope; and how far up it is drawn out. */
 const BEND_METRES = 1.4;
 const SMEAR_METRES = 0.3;
+/**
+ * The light on the water about the island under the pointer: the colour the water turns towards under the summer sun
+ * (the pale of its own shallows, under what the glow spreads) and after dark (a lamp's warmth, as dim as the night
+ * sea), how far it turns, and how many seconds that takes (it goes twice as fast).
+ */
+const LIT = { day: [0.78, 0.93, 0.9], night: [0.17, 0.129, 0.074], share: 0.5 } as const;
+const LIT_SECONDS = 0.3;
+
+/** How much daylight there is in `mood`: 1 under the summer sun, 0 after dark. */
+const dayOf = (mood: Mood) => Math.min(1, Math.max(0, (mood.sunPower - 0.85) / (3.2 - 0.85)));
 
 /** The light of `mood` as the water sees it. */
 function lightOf(mood: Mood): SurfaceLight {
@@ -56,19 +69,29 @@ function lightOf(mood: Mood): SurfaceLight {
     (mood.zenith[1] * 2 + mood.toward[1] + mood.away[1]) / 4,
     (mood.zenith[2] * 2 + mood.toward[2] + mood.away[2]) / 4,
   ).multiplyScalar(mood.skyPower);
-  // The sea's own colours, imjin's turned a shade bluer for the village's pink evening: what the deep water gives back of
-  // the light it takes in (a dark blue-teal), and what a crest's thin top lets through (a lighter teal). The hour changes
-  // the light, not the water.
-  const deep = new Color().setRGB(0.0045, 0.02, 0.037);
-  const scatter = new Color().setRGB(0.016, 0.072, 0.082);
-  // How much daylight is left: the shallows' green and the foam's white fade with it.
-  const day = Math.min(1, Math.max(0, (mood.sunPower - 0.85) / (3.3 - 0.85)));
-  const shallow = new Color('#58b09e').multiplyScalar(0.04 + 0.16 * day);
-  const foam = new Color(0.62, 0.68, 0.76).lerp(new Color(0.93, 0.95, 0.96), day);
-  return { toSun: mood.toSun.clone().normalize(), sun, sky, deep, scatter, shallow, foam };
+  // A clear summer sea's own colours: what the water gives back out of its depth of the light it takes in (a clean
+  // blue), what a crest's thin top lets through (a lighter aqua), and what a metre of it takes from the light that goes
+  // down to the bed and comes back: nearly all the red, some of the green, little of the blue. The hour changes the
+  // light, not the water.
+  const deep = new Color().setRGB(WATER.deep[0], WATER.deep[1], WATER.deep[2]);
+  const scatter = new Color().setRGB(WATER.scatter[0], WATER.scatter[1], WATER.scatter[2]);
+  const absorb = new Color().setRGB(WATER.absorb[0], WATER.absorb[1], WATER.absorb[2]);
+  // How much daylight there is: the foam's white and the play of light on the bed fade with it.
+  const day = dayOf(mood);
+  const foam = new Color(0.62, 0.68, 0.76).lerp(new Color(0.95, 0.97, 0.98), day);
+  return { toSun: mood.toSun.clone().normalize(), sun, sky, deep, scatter, absorb, foam, caustics: 0.35 + 0.65 * day };
 }
 
-type Made = { surface: Surface; mirror: Mirror; fft: FFTWaves | null; rings: number };
+/** The water itself (see lightOf), as light's own red, green and blue. */
+const WATER = { deep: [0.0042, 0.04, 0.09], scatter: [0.014, 0.085, 0.1], absorb: [2.5, 0.5, 0.27] } as const;
+/**
+ * The bed's disc against the surface's: as much wider, and laid about the point seen at the picture's middle this many
+ * metres under the water (what lies deeper is seen further off).
+ */
+const BED_WIDER = 1.3;
+const BED_UNDER = 3.6;
+
+type Made = { surface: Surface; bed: Bed; mirror: Mirror; fft: FFTWaves | null; rings: number };
 
 const place: RingPlace = { centre: new Vector3(), across: new Vector3(), along: new Vector3() };
 const ahead = new Vector3();
@@ -85,6 +108,9 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
   const size = useThree((state) => state.size);
   const dpr = useThree((state) => state.viewport.dpr);
   const still = useStill();
+  const works = useContext(WorksContext);
+  /** The island whose water is lit now, and how far its light has come up (0 to 1). */
+  const lit = useRef<{ island: OceanIsland | null; share: number }>({ island: null, share: 0 });
   const lake = useRef<Mesh>(null);
   const seen = useRef({ frames: 0, view: new Matrix4(), projection: new Matrix4() });
   const geometry = useMemo(() => ringGeometry(RINGS[quality]), [quality]);
@@ -104,12 +130,16 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
       mirror: mirror.texture,
       sky,
       mirrorTaps: MIRROR[quality].taps,
+      caustics: causticsTexture(),
     });
-    return { surface, mirror, fft, rings: RINGS[quality] };
+    // The bed is lit as ground is, and shaded by what stands over it, where the look is drawn in full.
+    const bed = new Bed(surface.shapeNodes, surface.apronNodes, foamTexture(), VILLAGE_SEA.swell.angle, quality === 'high');
+    return { surface, bed, mirror, fft, rings: RINGS[quality] };
   }, [gl, quality]);
   useEffect(
     () => () => {
       made.surface.dispose();
+      made.bed.dispose();
       made.mirror.dispose();
       made.fft?.dispose();
     },
@@ -120,7 +150,11 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
   // are put together then, not in the first frame shown.
   useEffect(() => made.fft?.update(gl, STILL_AT), [made, gl]);
   useEffect(() => {
-    made.surface.setLight(lightOf(mood));
+    const light = lightOf(mood);
+    made.surface.setLight(light);
+    const day = dayOf(mood);
+    made.surface.litTone.value.set(LIT.night[0] + (LIT.day[0] - LIT.night[0]) * day, LIT.night[1] + (LIT.day[1] - LIT.night[1]) * day, LIT.night[2] + (LIT.day[2] - LIT.night[2]) * day);
+    made.bed.setLight(light.sun, light.toSun.y, light.sky);
     made.surface.setSky(sky);
   }, [made, mood, sky]);
   useEffect(() => made.surface.setIslands(islands), [made, islands]);
@@ -129,11 +163,23 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
     made.mirror.setSize(size.width * dpr * scale, size.height * dpr * scale);
   }, [made, quality, size, dpr]);
 
-  useFrame(({ scene, camera, clock }) => {
+  useFrame(({ scene, camera, clock }, delta) => {
     const mesh = lake.current;
     if (!mesh) return;
     const view = camera as OrthographicCamera;
-    const { surface, mirror, fft, rings } = made;
+    const { surface, bed, mirror, fft, rings } = made;
+    // The water about the island under the pointer: its light comes up, and goes before another island's does.
+    const wanted = works?.lit ?? null;
+    const shown = lit.current;
+    const step = Math.min(0.1, Math.max(0, delta)) / LIT_SECONDS;
+    if (wanted !== shown.island) {
+      shown.share = Math.max(0, shown.share - step * 2);
+      if (shown.share === 0) {
+        shown.island = wanted;
+        surface.setLit(wanted);
+      }
+    } else if (wanted) shown.share = Math.min(1, shown.share + step);
+    surface.litGlow.value = shown.share * shown.share * (3 - 2 * shown.share) * LIT.share;
     if (!placeRing(view, size.width, size.height, place)) return;
     surface.centre.value.set(place.centre.x, place.centre.z);
     surface.across.value.set(place.across.x, place.across.z);
@@ -149,6 +195,16 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
     // A wave bends what it mirrors by the same stretch of water whatever the zoom.
     surface.bend.value.set((BEND_METRES * view.zoom) / size.width, (BEND_METRES * view.zoom) / size.height);
     surface.smear.value = (SMEAR_METRES * view.zoom) / size.height;
+    // The picture's own right and up on the water, and how much of the canvas a metre takes: what is seen through the
+    // water is bent by them.
+    surface.perMetre.value.set(view.zoom / size.width, view.zoom / size.height);
+    surface.pictureRight.value.set(right.x, right.z);
+    surface.pictureUp.value.set(upward.x, upward.z);
+    // The bed's disc, about the point seen at the picture's middle on it.
+    const further = BED_UNDER / Math.max(0.2, Math.tan(Math.asin(Math.min(1, Math.max(0.05, -ahead.y)))));
+    bed.centre.value.set(place.centre.x + upward.x * further, place.centre.z + upward.z * further);
+    bed.across.value.set(place.across.x * BED_WIDER, place.across.z * BED_WIDER);
+    bed.along.value.set(place.along.x * BED_WIDER, place.along.z * BED_WIDER);
 
     const time = still ? STILL_AT : clock.elapsedTime;
     surface.time.value = time;
@@ -176,5 +232,11 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
     surface.mirrorMatrix.value.copy(mirror.matrix);
   }, PRIORITY);
 
-  return <mesh ref={lake} name="lake" geometry={geometry} material={made.surface.material} frustumCulled={false} renderOrder={-1} />;
+  return (
+    <>
+      {/* The bed: on the layer the camera sees and the lake's mirror does not look for, and drawn after the islands, so only what they leave open of it is shaded. A press goes through it as through the water (Stage's standingAt). */}
+      <mesh name="lake" geometry={geometry} material={made.bed.material} frustumCulled={false} renderOrder={1} receiveShadow onUpdate={(mesh) => mesh.layers.set(GRASS_LAYER)} />
+      <mesh ref={lake} name="lake" geometry={geometry} material={made.surface.material} frustumCulled={false} renderOrder={-1} />
+    </>
+  );
 }

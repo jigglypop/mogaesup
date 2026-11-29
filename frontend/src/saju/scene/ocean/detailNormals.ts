@@ -1,9 +1,9 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three';
 
 import { paint } from '../painter';
-import { detailData, foamData, SEA_TILE } from './seaTiles';
+import { causticsData, detailData, foamData, SEA_TILE } from './seaTiles';
 
-// The lake's two tiles (see seaTiles), handed out at once and filled when the painter has painted them, off the main
+// The lake's three tiles (see seaTiles), handed out at once and filled when the painter has painted them, off the main
 // thread (see ../painter).
 
 function tile(data: Uint8Array, size: number) {
@@ -32,6 +32,7 @@ function painted(texture: DataTexture, [data]: Uint8Array[]): void {
 
 let detail: DataTexture | null = null;
 let foam: DataTexture | null = null;
+let caustics: DataTexture | null = null;
 
 /** The ripple tile, made once for the village's wind. */
 export function detailTexture(windAngle: number): DataTexture {
@@ -46,5 +47,13 @@ export function foamTexture(): DataTexture {
   if (foam) return foam;
   const texture = (foam = calm());
   paint({ kind: 'foam' }, () => [foamData()], (data) => painted(texture, data));
+  return texture;
+}
+
+/** The tile of light the waves gather on what lies under them, made once. */
+export function causticsTexture(): DataTexture {
+  if (caustics) return caustics;
+  const texture = (caustics = calm());
+  paint({ kind: 'caustics' }, () => [causticsData()], (data) => painted(texture, data));
   return texture;
 }

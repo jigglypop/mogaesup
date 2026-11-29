@@ -1,8 +1,8 @@
 import { mulberry32 } from './spectrum';
 
-// Two tiles the lake is painted with: ripples (their slopes, and their height) for a device that cannot compute the
-// wave cascades, and the pattern foam breaks into. Painted off the main thread (see ../painter): this file is what the
-// painter runs, and has nothing of the graphics card in it.
+// Three tiles the lake is painted with: ripples (their slopes, and their height) for a device that cannot compute the
+// wave cascades, the pattern foam breaks into, and the light the waves gather on what lies under them. Painted off the
+// main thread (see ../painter): this file is what the painter runs, and has nothing of the graphics card in it.
 
 /** Texels a tile is across and down. */
 export const SEA_TILE = 256;
@@ -168,6 +168,83 @@ export function foamData(seed = 11): Uint8Array {
   for (let i = 0; i < size * size; i += 1) {
     data[i * 4] = data[i * 4 + 2] = Math.round(((raw[i]! - lo) / Math.max(1e-6, hi - lo)) * 255);
     data[i * 4 + 1] = Math.round(((field[i]! - fieldLo) / Math.max(1e-6, fieldHi - fieldLo)) * 255);
+    data[i * 4 + 3] = 255;
+  }
+  return data;
+}
+
+/** Ripples the light is sent down through, and how many texels a ray lands from where it went in, at the most. */
+const CAUSTIC_WAVES = 48;
+const CAUSTIC_REACH = 15;
+/** Rays sent through a texel, each way across it. */
+const CAUSTIC_RAYS = 2;
+
+/**
+ * The light the waves gather on what lies under them: a field of ripples is laid out, a ray of light sent down through
+ * every point of it, bent by the ripple's slope there, and counted where it lands. Where the rays crowd together the
+ * bed is bright, in the thin lines seen on the floor of clear shallow water. Even light is a quarter of full, so the
+ * lines have room above it; the same in red, green and blue.
+ */
+export function causticsData(seed = 23): Uint8Array {
+  const rand = mulberry32(seed);
+  const fx = new Float32Array(CAUSTIC_WAVES);
+  const fz = new Float32Array(CAUSTIC_WAVES);
+  const amp = new Float32Array(CAUSTIC_WAVES);
+  const phase = new Float32Array(CAUSTIC_WAVES);
+  for (let i = 0; i < CAUSTIC_WAVES; i += 1) {
+    let x = 0;
+    let z = 0;
+    while (x === 0 && z === 0) {
+      const r = 2 + Math.floor(Math.pow(rand(), 1.3) * 7);
+      const a = rand() * Math.PI * 2;
+      x = Math.round(Math.cos(a) * r);
+      z = Math.round(Math.sin(a) * r);
+    }
+    fx[i] = x;
+    fz[i] = z;
+    amp[i] = 1 / Math.pow(Math.hypot(x, z), 1.9);
+    phase[i] = rand() * Math.PI * 2;
+  }
+  const twoPi = Math.PI * 2;
+  const sx = new Float32Array(SIZE * SIZE);
+  const sz = new Float32Array(SIZE * SIZE);
+  let steepest = 1e-6;
+  for (let y = 0; y < SIZE; y += 1) {
+    for (let x = 0; x < SIZE; x += 1) {
+      let dx = 0;
+      let dz = 0;
+      for (let i = 0; i < CAUSTIC_WAVES; i += 1) {
+        const c = amp[i]! * Math.cos(twoPi * (fx[i]! * (x / SIZE) + fz[i]! * (y / SIZE)) + phase[i]!);
+        dx += c * fx[i]!;
+        dz += c * fz[i]!;
+      }
+      sx[y * SIZE + x] = dx;
+      sz[y * SIZE + x] = dz;
+      steepest = Math.max(steepest, Math.abs(dx), Math.abs(dz));
+    }
+  }
+  const wrap = (value: number) => ((value % SIZE) + SIZE) % SIZE;
+  const light = new Float32Array(SIZE * SIZE);
+  for (let y = 0; y < SIZE * CAUSTIC_RAYS; y += 1) {
+    for (let x = 0; x < SIZE * CAUSTIC_RAYS; x += 1) {
+      const u = x / CAUSTIC_RAYS;
+      const v = y / CAUSTIC_RAYS;
+      const at = (Math.floor(v) % SIZE) * SIZE + (Math.floor(u) % SIZE);
+      const lx = u - (sx[at]! / steepest) * CAUSTIC_REACH;
+      const lz = v - (sz[at]! / steepest) * CAUSTIC_REACH;
+      const ix = Math.floor(lx);
+      const iz = Math.floor(lz);
+      const tx = lx - ix;
+      const tz = lz - iz;
+      light[wrap(iz) * SIZE + wrap(ix)]! += (1 - tx) * (1 - tz);
+      light[wrap(iz) * SIZE + wrap(ix + 1)]! += tx * (1 - tz);
+      light[wrap(iz + 1) * SIZE + wrap(ix)]! += (1 - tx) * tz;
+      light[wrap(iz + 1) * SIZE + wrap(ix + 1)]! += tx * tz;
+    }
+  }
+  const data = new Uint8Array(SIZE * SIZE * 4);
+  for (let i = 0; i < SIZE * SIZE; i += 1) {
+    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = Math.round(255 * Math.min(1, light[i]! / (CAUSTIC_RAYS * CAUSTIC_RAYS) / 4));
     data[i * 4 + 3] = 255;
   }
   return data;

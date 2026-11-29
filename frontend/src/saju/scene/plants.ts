@@ -101,8 +101,10 @@ export function tree(b: Builder, at: V3, look: TreeLook): void {
       const radii: V3 = [radius, radius * flat, radius];
       const elbow: V3 = [(top[0] + centre[0]) / 2 + b.between(-0.1, 0.1), (top[1] + centre[1]) / 2 + tall * 0.07, (top[2] + centre[2]) / 2 + b.between(-0.1, 0.1)];
       b.limb([top, elbow, centre], [girth * 0.62, girth * 0.4, girth * 0.14], bark, { ...BARK, sides: 6 });
-      // What shows between the leaves is the crown's own dark, not the sky.
-      b.ball(radius * 0.66, centre, heart, { scale: [1, flat, 1], rough: 1, detail: 9 });
+      // What shows between the leaves is the crown's own dark, not the sky. A crown less than half full (bare twigs in
+      // the snow months, buds in early spring, a fruit tree before its leaves) has no such heart: what shows between its
+      // twigs is the sky, and a dark ball under so few of them read as a charred lump.
+      if (density >= 0.5) b.ball(radius * 0.66, centre, heart, { scale: [1, flat, 1], rough: 1, detail: 9 });
       const count = Math.round(radius * radius * 290 * density);
       crown(b, centre, radii, kind, leaves, count, leaf);
       if (look.blooms) crown(b, centre, [radii[0] * 1.04, radii[1] * 1.04, radii[2] * 1.04], 'bloom', look.blooms.colors, Math.round(count * look.blooms.share), look.blooms.size ?? leaf * 0.5, -0.15);

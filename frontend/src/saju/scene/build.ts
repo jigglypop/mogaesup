@@ -139,10 +139,17 @@ const materials = new Map<string, MeshStandardMaterial>();
 const glowing = new Map<MeshStandardMaterial, number>();
 let lampGain = 1;
 
+/**
+ * How bright a glowing thing of `power` is drawn. The film (look's darkroom) turns whatever is much brighter than a
+ * sunlit white wall to plain white, its colour and whatever is drawn on it gone: a paper window's lattice, a lantern's
+ * amber. Faint glows are drawn as asked; brighter ones are pressed under that, in the order they were asked.
+ */
+export const glowOf = (power: number): number => Math.min(power, 0.75 * Math.sqrt(power));
+
 /** Turns every lit thing up or down: `gain` 1 at sunset, more after dark. */
 export function setLampGain(gain: number): void {
   lampGain = gain;
-  for (const [material, power] of glowing) material.emissiveIntensity = power * gain;
+  for (const [material, power] of glowing) material.emissiveIntensity = glowOf(power) * gain;
 }
 
 function materialOf(finish: Finish): { material: MeshStandardMaterial; key: string; look: Finishing } {
@@ -159,7 +166,7 @@ function materialOf(finish: Finish): { material: MeshStandardMaterial; key: stri
     }
     if (glow) {
       material.emissive.set(glow);
-      material.emissiveIntensity = power * lampGain;
+      material.emissiveIntensity = glowOf(power) * lampGain;
       glowing.set(material, power);
     }
     if (opacity < 1) {
@@ -254,7 +261,7 @@ function paneMaterial(style: PaneStyle, power: number): MeshStandardMaterial {
   let material = panes.get(key);
   if (!material) {
     const texture = paneTexture(style);
-    material = new MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: power * lampGain, roughness: 0.25, vertexColors: true });
+    material = new MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: glowOf(power) * lampGain, roughness: 0.25, vertexColors: true });
     glowing.set(material, power);
     panes.set(key, material);
   }

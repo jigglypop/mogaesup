@@ -1,6 +1,8 @@
-import { Color, Matrix4, Vector2, Vector3, Vector4, type Texture } from 'three';
+import { Color, DepthTexture, FramebufferTexture, LinearFilter, Matrix4, NearestFilter, Vector2, Vector3, Vector4, type Texture } from 'three';
 import {
   abs,
+  cameraFar,
+  cameraNear,
   clamp,
   cos,
   dot,
@@ -16,13 +18,17 @@ import {
   max,
   min,
   mix,
+  nodeObject,
   normalize,
+  orthographicDepthToViewZ,
   pmremTexture,
   positionGeometry,
+  positionView,
   positionWorld,
   pow,
   reflect,
   saturate,
+  screenUV,
   select,
   sin,
   smoothstep,
@@ -34,20 +40,23 @@ import {
   vec2,
   vec3,
   vec4,
+  viewportTexture,
 } from 'three/tsl';
-import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
+import { MeshBasicNodeMaterial, ViewportDepthTextureNode, type Node, type UniformArrayNode } from 'three/webgpu';
 
 import { WATER_LEVEL } from '../mood';
+import { bedHeight, shores } from './bed';
 import { CASCADES, DISPLACED, type FFTWaves } from './FFTWaves';
 import { SKIRT } from './ring';
 import { SeaFields } from './seaFields';
-import { BANK, BED, MAX_ISLANDS, OPEN_CREST, SHORE_CALM, SHORE_CREST, WATERLINE, type OceanIsland } from './shore';
+import { APRON, KEEL, LIT_REACH, MAX_ISLANDS, OPEN_CREST, SHELF, SHORE_CALM, SHORE_CREST, WATERLINE, type OceanIsland } from './shore';
 import { WAVE_COUNT, type WaveField } from './waves';
 
 // The lake's surface as the graphics card draws it. Its corners are laid on the water about the picture's middle and
-// moved by the swell and the longest wind waves; every pixel is then shaded from the slopes of all of them: the sky and
-// the islands mirrored in it, bent by the waves, the low sun's glitter, the water's own colour lightening and greening
-// over the islands' banks, whitecaps where the crests fold, and the waves breaking white along every shore.
+// moved by the swell and the longest wind waves; every pixel is then shaded from the slopes of all of them: what lies
+// under the water (the bed, the banks, a hull) seen through as much of it as stands over it there, bent by the waves
+// and lit by the light they gather; the sky and the islands mirrored in it where it is seen aslant; the sun's glitter,
+// whitecaps where the crests fold, and the waves breaking white along every shore.
 
 type Float = Node<'float'>;
 type Vec4 = Node<'vec4'>;
@@ -81,14 +90,34 @@ const GLITTER = { share: 0.3, most: 1.15 } as const;
  */
 const WHITECAPS = { share: 0.35, lace: 0.55 } as const;
 
+/**
+ * How the waves bend the look of what lies under them: how many metres it moves for each unit of the water's slope and
+ * each metre of depth (to `deepest`), and how much of that follows the ripples rather than the long waves alone.
+ */
+const REFRACT = { share: 0.34, deepest: 2.4, fine: 0.45 } as const;
+/** How much brighter than evenly lit the light the waves gather may make what lies under them, at the most. */
+const CAUSTICS_MOST = 1;
+/** How much of what Fresnel gives the water mirrors, and at most: clear water seen from above shows what is under it. */
+const REFLECT = { share: 1, most: 0.62 } as const;
+/** How much of the ripple tile's lean the sea mirrors with, where the tile shades it in place of the cascades. */
+const TILED_LEAN = 0.5;
+
 const smoothRange = (from: number, to: number, value: Float) => smoothstep(from, to, value);
 
-/**
- * What changes with the hour: the light the water sees and the colours it shows. `deep` is how much of each colour the
- * water gives back of the light it takes in, `scatter` what a crest's thin top lets through; `shallow` is the colour over
- * the banks as it is seen.
- */
-export type SurfaceLight = { toSun: Vector3; sun: Color; sky: Color; deep: Color; scatter: Color; shallow: Color; foam: Color };
+/** What changes with the hour: the light the water sees. The water's own colours are the same at every hour. */
+export type SurfaceLight = {
+  toSun: Vector3;
+  sun: Color;
+  sky: Color;
+  /** What the water gives back, out of its depth, of the light it takes in. */
+  deep: Color;
+  scatter: Color;
+  /** How much of red, green and blue a metre of depth takes from what lies under it (down and back up together). */
+  absorb: Color;
+  foam: Color;
+  /** How strongly the sun's light, gathered by the waves, plays over what lies under the shallows. */
+  caustics: number;
+};
 
 export type SurfaceParts = {
   waves: WaveField;
@@ -100,6 +129,8 @@ export type SurfaceParts = {
   sky: Texture;
   /** Taps the mirror is read with: four draw a reflection out toward the viewer, one leaves it sharp and cheap. */
   mirrorTaps: 1 | 4;
+  /** The light the waves gather on what lies under them, as a tile (see seaTiles' causticsData). */
+  caustics: Texture;
 };
 
 export class Surface {
@@ -129,16 +160,35 @@ export class Surface {
   readonly skyLight = uniform(new Vector3());
   readonly deep = uniform(new Vector3());
   readonly scatterPaint = uniform(new Vector3());
-  readonly shallow = uniform(new Vector3());
+  readonly absorb = uniform(new Vector3(2.6, 0.5, 0.28));
+  readonly causticsPower = uniform(1);
+  /** How much of the canvas a metre takes, across and up. */
+  readonly perMetre = uniform(new Vector2(0.01, 0.01));
+  /** The picture's right and the way up it, as they lie on the water (not mirrored). */
+  readonly pictureRight = uniform(new Vector2(1, 0));
+  readonly pictureUp = uniform(new Vector2(0, -1));
   readonly foamPaint = uniform(new Vector3());
   readonly whitecaps = uniform(0.5);
   readonly detailStrength = uniform(1);
   /** cos and sin of twice the wind's angle: the mirror across the wind that makes the second copy of a wave tile. */
   readonly mirrorWind = uniform(new Vector2(1, 0));
+  /** The island whose water is lit (the one under the pointer), as `shapes` holds one; far out of the way for none. */
+  readonly lit = uniform(new Vector4(1e5, 1e5, 0, 0.1));
+  /** How much of that light shows, from none at 0, and the colour the water there turns towards (see Ocean's LIT). */
+  readonly litGlow = uniform(0);
+  readonly litTone = uniform(new Vector3(0.12, 0.091, 0.052));
   private readonly waveA: Vector4[];
   private readonly waveB: Vector4[];
   /** Per island: its middle, the straight half of its waterline's side and its corners' radius. */
   private readonly shapes: Vector4[];
+  /** Per island: its apron (see shore.apron): how wide all round, how much wider toward its beach, and the way its beach lies. */
+  private readonly aprons: Vector4[];
+  /** The same, as the shaders read them: the bed is laid from them too (see bed). */
+  readonly shapeNodes: UniformArrayNode<'vec4'>;
+  readonly apronNodes: UniformArrayNode<'vec4'>;
+  private readonly backdropTexture = new FramebufferTexture(1, 1);
+  private readonly depthTexture = new DepthTexture(1, 1);
+  private copies: { value: Texture }[] = [];
   /** Every reading of the sky the surface was built with: a new hour's sky is swapped into each. */
   private readonly skyNodes: ReturnType<typeof pmremTexture>[] = [];
   private sky: Texture;
@@ -149,10 +199,24 @@ export class Surface {
     this.waveA = Array.from({ length: WAVE_COUNT }, () => new Vector4());
     this.waveB = Array.from({ length: WAVE_COUNT }, () => new Vector4());
     this.shapes = Array.from({ length: MAX_ISLANDS }, () => new Vector4(1e5, 1e5, 0, 0.1));
+    this.aprons = Array.from({ length: MAX_ISLANDS }, () => new Vector4(APRON, 0, 1, 0));
     this.syncWaves(waves);
     const waveA = uniformArray<'vec4'>(this.waveA, 'vec4');
     const waveB = uniformArray<'vec4'>(this.waveB, 'vec4');
     const shapes = uniformArray<'vec4'>(this.shapes, 'vec4');
+    const aprons = uniformArray<'vec4'>(this.aprons, 'vec4');
+    this.shapeNodes = shapes;
+    this.apronNodes = aprons;
+    const caustics = parts.caustics;
+    // What was drawn before the water, and how deep it lies, copied once a frame as the water is first drawn (see
+    // three's ViewportTextureNode): one copy of each, read at as many places as the shading needs. They are this
+    // surface's own, not three's shared ones, which a second canvas of another size (a picture being taken) would
+    // have made again every frame.
+    this.backdropTexture.minFilter = this.backdropTexture.magFilter = LinearFilter;
+    this.depthTexture.minFilter = this.depthTexture.magFilter = NearestFilter;
+    const backdrop = viewportTexture(screenUV, null, this.backdropTexture);
+    const depthCopy = nodeObject(new ViewportDepthTextureNode(screenUV, null, this.depthTexture));
+    this.copies = [backdrop, depthCopy];
     const fields = new SeaFields(foam, this.time, waves.state.windAngle);
     const t = this.time;
 
@@ -224,12 +288,8 @@ export class Surface {
       // The skirt past the disc lies still: it is only ever seen far off the canvas's edge.
       const held = float(1).sub(smoothstep(1, SKIRT[0], r));
       // How far outside the nearest island's waterline square, and so from its waterline.
-      const out = float(1e4).toVar();
-      Loop(MAX_ISLANDS, ({ i }) => {
-        const shape = shapes.element(i);
-        const q = abs(p0.sub(shape.xy)).sub(shape.z);
-        out.assign(min(out, length(max(q, vec2(0))).add(min(max(q.x, q.y), 0)).sub(shape.w)));
-      });
+      // And how far past the nearest island's apron: where the bed begins to fall away (see shore.bedHeight).
+      const { out, beyond } = shores(p0, shapes, aprons);
       const nearest = out.sub(WATERLINE);
       const share = swellShare(nearest).mul(held);
       const groups = fields.groups(p0, float(0));
@@ -292,7 +352,10 @@ export class Surface {
       // The crest is held under what the shore allows (see shore.crestLimit and limitCrest).
       const limit = smoothRange(0, SHORE_CALM, nearest).mul(OPEN_CREST - SHORE_CREST).add(SHORE_CREST);
       const rise = dy.mul(share).add(surge).toVar();
-      const height = select(rise.greaterThan(0), limit.mul(float(1).sub(exp(rise.negate().div(limit)))), rise);
+      // A trough is held over the bed as a crest is held under the lawns (see shore.troughRoom and limitTrough): the
+      // water never runs dry over the shoal.
+      const room = max(float(WATER_LEVEL).sub(bedHeight(beyond)).sub(KEEL), 0.05);
+      const height = select(rise.greaterThan(0), limit.mul(float(1).sub(exp(rise.negate().div(limit)))), room.negate().mul(float(1).sub(exp(rise.div(room)))));
       vPlace.assign(vec4(p0, out, wobble));
       vFields.assign(vec4(gust, groups, fields.tint(p0), late));
       vPicks.assign(vec4(fields.patch(p0, 0.83, CASCADES[0]!.size * 4.1), fields.patch(p0, -0.47, CASCADES[1]!.size * 5.3), strength, fields.clouds(p0)));
@@ -307,8 +370,6 @@ export class Surface {
       const footprint = max(max(fw.x, fw.y), 0.0001);
       const out = vPlace.z;
       const fromWater = out.sub(WATERLINE);
-      // The bank as the islands are built: the lawn inside the waterline's square, the bed outside it (see shore.bankHeight).
-      const depth = float(WATER_LEVEL - BED).add(smoothstep(-BANK.bed, -BANK.lawn, out.negate()).mul(BED));
       const share = swellShare(fromWater);
       const gust = vFields.x;
       const groups = vFields.y;
@@ -412,13 +473,30 @@ export class Surface {
       const breaking = breakX.mul(breakZ).sub(dxz.mul(dxz));
 
       const NoV = saturate(dot(N, V));
-      // How shallow the water is over the bank: the sand under it shows, and the water's own colour with it.
-      const shallowness = float(1).sub(smoothstep(0.02, 0.8, depth)).mul(0.8);
+      // What lies under the water here, drawn before it (the bed, a bank, a pile, a hull): how far behind the surface it
+      // lies along the camera's way, which draws without perspective, so depth is a straight share of near to far.
+      const behind = (depthThere: Node<'vec4'>): Float => positionView.z.sub(orthographicDepthToViewZ(depthThere.r, cameraNear, cameraFar));
+      const straight = max(behind(depthCopy), 0);
+      // The waves bend the look of it, the further the deeper it lies: toward the way each wave leans. A look bent onto
+      // something standing in front of the water (a bank, a boat) is left straight.
+      const slope = vec2(dyx, dyz).mul(REFRACT.fine).add(broad.mul(calm).mul(1 - REFRACT.fine));
+      const shift = slope.mul(min(straight.mul(V.y), REFRACT.deepest)).mul(-REFRACT.share);
+      const bentUV = screenUV.add(vec2(dot(shift, this.pictureRight), dot(shift, this.pictureUp).mul(V.y).negate()).mul(this.perMetre));
+      const bent = behind(depthCopy.sample(bentUV));
+      const lies = bent.greaterThan(0);
+      const underUV = select(lies, bentUV, screenUV);
+      const through = select(lies, bent, straight);
+      // The water over it, straight down.
+      const column = through.mul(V.y);
+      const under = backdrop.sample(underUV).rgb;
       // Water gives light back as glass does (Schlick's Fresnel): a few hundredths of the sky where it faces the eye, all of
       // it seen edge on. From the village's slant the sea mostly shows its own deep colour, and every wave face turned
       // away from the eye catches the sky: that is what makes the waves read, as they do at sea.
-      const reflectance = float(0.02).add(float(0.98).mul(pow(float(1).sub(NoV), 5)));
-      const R = reflect(V.negate(), N);
+      // Where the ripple tile shades the surface, its steep faces lie in clumps a metre or two across: the sea mirrors
+      // with half their lean, or the clumps stand on it as pale blots of sky.
+      const mirroring = fft ? N : normalize(vec3(N.x.mul(TILED_LEAN), N.y, N.z.mul(TILED_LEAN)));
+      const reflectance = float(0.02).add(float(0.98).mul(pow(float(1).sub(saturate(dot(mirroring, V))), 5)));
+      const R = reflect(V.negate(), mirroring);
       const Rc = normalize(vec3(R.x, max(R.y, 0.03), R.z));
       // The sky is read as blurred as the waves too small for the pixel make it (their slopes, lost to filtering, spread
       // the reflection over more of the sky), and a little more for the swell's own slopes lost between the corners.
@@ -463,7 +541,6 @@ export class Surface {
       const L = this.toSun;
       const sunLight = this.sunLight;
       const skyLight = this.skyLight;
-      const shallow = this.shallow;
       const H = normalize(L.add(V));
       const NoH = saturate(dot(N, H));
       const NoL = saturate(dot(N, L));
@@ -488,11 +565,34 @@ export class Surface {
         .mul(crest.mul(backLit).mul(thin).mul(2.6).add(pow(NoV, 2).mul(0.25)))
         .mul(0.18)
         .add(scatterPaint.mul(skyLight).mul(crest.mul(0.8)));
-      const tint = mix(vec3(1.1, 0.9, 0.94), vec3(0.9, 1.08, 1.04), vFields.z);
+      const tint = mix(vec3(1.06, 0.95, 0.97), vec3(0.94, 1.05, 1.02), vFields.z);
       const deepLit = this.deep.mul(tint).mul(skyLight.mul(4.2).add(sunLight.mul(NoL.mul(1.2).add(0.06))));
-      const body = mix(deepLit, shallow, shallowness).add(scatter);
+      // The sun's light gathered by the waves into moving lines over what lies under the shallows: two layers of the
+      // tile drifting across each other, sharp just under the surface and spread out with depth.
+      const bedAt = positionWorld.xz.sub(V.xz.mul(through));
+      const spread = column.mul(0.9);
+      const lineA = texture(caustics, bedAt.mul(1 / 2.9).add(vec2(t.mul(0.034), t.mul(0.019)))).bias(spread).r;
+      const lineB = texture(caustics, vec2(bedAt.x.mul(0.956).sub(bedAt.y.mul(0.292)), bedAt.x.mul(0.292).add(bedAt.y.mul(0.956))).mul(1 / 2.5).sub(vec2(t.mul(0.027), t.mul(-0.031)))).bias(spread).r;
+      // Where the two layers' lines cross the light is gathered twice over; between them the bed is a little dimmer.
+      const gathered = min(lineA, lineB).mul(2.6).add(lineA.add(lineB).mul(0.3)).sub(0.4);
+      // At most as much light again as falls there evenly: a line of it on pale sand stays under the glow's threshold.
+      const play = gathered.mul(this.causticsPower).mul(exp(column.mul(-0.55))).mul(smoothstep(0.02, 0.25, column)).min(CAUSTICS_MOST);
+      // Water takes red first, then green, and gives back its own blue out of the depth: what lies under a hand of water
+      // keeps its colours, a metre down it is turquoise, and where the bed falls away the sea is blue.
+      const kept = exp(this.absorb.negate().mul(column));
+      const body = under.mul(play.add(1)).mul(kept).add(deepLit.mul(vec3(1).sub(kept))).add(scatter.mul(smoothstep(0, 0.6, column)));
+      // Right at the waterline the water is a film: it mirrors nothing yet.
+      const film = smoothstep(0, 0.07, column);
 
-      const color = mix(body, reflection, reflectance).add(glitter).toVar();
+      const color = mix(body, reflection, reflectance.mul(film).mul(REFLECT.share).min(REFLECT.most)).add(glitter.mul(film)).toVar();
+
+      // The water about the island under the pointer, lit from its waterline out (see shore.litBand): on the waves
+      // themselves, so no wave hides it. The water turns towards the light's colour and no further, so a sea that is
+      // bright already is never lifted over what the glow spreads (see look's GLOW).
+      const toLit = abs(p0.sub(this.lit.xy)).sub(this.lit.z);
+      const fromLit = length(max(toLit, vec2(0))).add(min(max(toLit.x, toLit.y), 0)).sub(this.lit.w).sub(WATERLINE);
+      const band = smoothRange(-0.4, 0.5, fromLit).mul(float(1).sub(smoothRange(0.5, LIT_REACH, fromLit)));
+      color.assign(mix(color, max(color, this.litTone), band.mul(this.litGlow)));
 
       // Foam: whitecaps where the crests fold, gathered where the gusts blow; and the breakers along the shores.
       const foamUV = p0.mul(1 / 2.4).add(N.xz.mul(0.18)).add(vec2(t.mul(0.03), t.mul(-0.022)));
@@ -508,8 +608,9 @@ export class Surface {
       const folded = saturate(float(0.86).sub(breaking).mul(2.4));
       // Without the cascades the swell alone never folds that far: the ripple tile's highest crests riding high on the
       // swell whiten instead, now and then.
-      const caps = fft ? folded : max(folded, smoothstep(0.8, 0.96, ripple).mul(smoothstep(0.55, 0.95, crest)).mul(0.55));
-      const whitecap = caps.mul(WHITECAPS.share).mul(this.whitecaps).mul(mix(float(0.4), float(1.6), gust)).mul(share);
+      const caps = fft ? folded : max(folded, smoothstep(0.88, 0.99, ripple).mul(smoothstep(0.6, 0.95, crest)).mul(0.16));
+      // Crests whiten out where the sea is deep; over the shoal the water is too calm and too clear for them.
+      const whitecap = caps.mul(WHITECAPS.share).mul(this.whitecaps).mul(mix(float(0.4), float(1.6), gust)).mul(share).mul(smoothstep(1.4, 3.4, column));
       const surf = breakers(fromWater.add(vPlace.w), vFields.w, vPicks.z);
       // Foam is lace, not paint: a soft edge into the lattice of the pattern, and bubbles that let the water show through.
       // A whitecap's lace is broad; the churn a breaker leaves is finer and more broken, and its breaking line nearly whole.
@@ -524,11 +625,8 @@ export class Surface {
       const foamLight = skyLight.mul(1.4).add(sunLight.mul(NoL.mul(0.6).add(0.25)).mul(1.5 / Math.PI));
       color.assign(mix(color, this.foamPaint.mul(foamLight), lace.mul(0.94)));
 
-      // A little see-through over the banks, so the stones and sand under the shallows show; opaque out in the deep.
-      const pond = float(1).sub(smoothRange(-0.9, -0.3, fromWater));
-      const clear = mix(float(0.58), float(1), smoothstep(0.02, 0.85, depth));
-      const alpha = max(mix(clear, float(0.82), pond), lace);
-      return vec4(clamp(color, vec3(0), vec3(40)), alpha);
+      // What lies under the water is in its colour already: it covers what it is drawn over.
+      return vec4(clamp(color, vec3(0), vec3(40)), 1);
     });
 
     const material = new MeshBasicNodeMaterial();
@@ -558,11 +656,24 @@ export class Surface {
       const island = islands[index];
       if (!island) {
         this.shapes[index]!.set(1e5, 1e5, 0, 0.1);
+        this.aprons[index]!.set(APRON, 0, 1, 0);
         continue;
       }
       const corner = Math.min(island.corner, island.half);
       this.shapes[index]!.set(island.x, island.z, island.half - corner, corner);
+      if (island.beach === undefined) this.aprons[index]!.set(APRON, 0, 1, 0);
+      else this.aprons[index]!.set(APRON, SHELF, Math.cos(island.beach), Math.sin(island.beach));
     }
+  }
+
+  /** Which island's water is lit (see `lit`), or none. */
+  setLit(island: OceanIsland | null) {
+    if (!island) {
+      this.lit.value.set(1e5, 1e5, 0, 0.1);
+      return;
+    }
+    const corner = Math.min(island.corner, island.half);
+    this.lit.value.set(island.x, island.z, island.half - corner, corner);
   }
 
   setLight(light: SurfaceLight) {
@@ -572,7 +683,8 @@ export class Surface {
     rgb(this.skyLight.value, light.sky);
     rgb(this.deep.value, light.deep);
     rgb(this.scatterPaint.value, light.scatter);
-    rgb(this.shallow.value, light.shallow);
+    rgb(this.absorb.value, light.absorb);
+    this.causticsPower.value = light.caustics;
     rgb(this.foamPaint.value, light.foam);
   }
 
@@ -583,5 +695,9 @@ export class Surface {
 
   dispose() {
     this.material.dispose();
+    // The copies made for the picture the water was last drawn into, and the textures they were made from.
+    for (const copy of this.copies) copy.value.dispose();
+    this.backdropTexture.dispose();
+    this.depthTexture.dispose();
   }
 }

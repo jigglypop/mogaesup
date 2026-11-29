@@ -1,4 +1,4 @@
-import { detailData, foamData } from './ocean/seaTiles';
+import { causticsData, detailData, foamData } from './ocean/seaTiles';
 import type { PaintJob, PaintReply } from './painter';
 import { paintSurface } from './surfaceRecipes';
 
@@ -15,6 +15,8 @@ scope.onmessage = ({ data: { key, request } }: MessageEvent<PaintJob>) => {
       reply = { key, data: [colors, normals] };
     } else if (request.kind === 'foam') {
       reply = { key, data: [foamData()] };
+    } else if (request.kind === 'caustics') {
+      reply = { key, data: [causticsData()] };
     } else {
       reply = { key, data: [detailData(request.windAngle)] };
     }

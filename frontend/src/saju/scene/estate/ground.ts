@@ -3,10 +3,11 @@ import { Color } from 'three';
 import type { Builder, Finish } from '../build';
 import { WATER_LEVEL } from '../mood';
 import { noise2 } from '../noise';
+import { BED_SAND } from '../ocean/shore';
 import type { EstateSite } from './site';
 
 // An estate's ground as one mesh: turf on the flat, the yard and the paths trodden bare, sand on the beach, stone and
-// earth down the bank, and the bed going on under the water until it is lost in the deep. It is a stand-in for the
+// earth down the bank, and on under the water until it goes into the sand of the lake's bed (see ocean/bed). It is a stand-in for the
 // lawn builder's ground and reads the same site. Most of an estate is flat lawn, which a cell a metre across draws as
 // well as a fine one: only where the ground bends or is painted (the bank, the beach, the stream, the ponds, the paths,
 // the yard) is it cut a quarter of a metre fine. Where the two meet the ground is flat, so the finer cells' corners
@@ -23,10 +24,9 @@ export type GroundPaint = {
   path: string;
   /** Stepping stones' ground: the stones themselves are laid on it. */
   stones: string;
-  /** The bank's stone, the beach's dry sand, the bed under the water. */
+  /** The bank's stone, and the beach's dry sand. */
   bank: string;
   sand: string;
-  bed: string;
   /** What lies white over the lawn in winter, and how much of it (0 none). */
   cover: number;
 };
@@ -35,7 +35,7 @@ export type GroundPaint = {
 const COARSE = 1;
 const SPLIT = 4;
 const FINE = COARSE / SPLIT;
-/** Corners deeper than this under the water, with every neighbour as deep, are not drawn: the deep hides them. */
+/** Corners deeper than this under the water, with every neighbour as deep, are not drawn: the bed's sand lies over them. */
 const LOST = -1.44;
 
 const smooth = (from: number, to: number, value: number) => {
@@ -58,7 +58,7 @@ export function groundColor(site: EstateSite, paint: GroundPaint): (x: number, z
   const bank = new Color(paint.bank);
   const sand = new Color(paint.sand);
   const wetSand = new Color(paint.sand);
-  const bed = new Color(paint.bed);
+  const bed = new Color(BED_SAND);
   const snow = new Color('#eef2f6');
   const seed = site.estate.seed % 1000;
   return (x, z, height, color) => {
@@ -82,7 +82,8 @@ export function groundColor(site: EstateSite, paint: GroundPaint): (x: number, z
       const dry = site.sand(x, z);
       if (dry > 0) color.lerp(wetSand.copy(sand).multiplyScalar(0.8 + 0.2 * smooth(0, 0.6, wet)), Math.min(1, dry * 1.4));
     } else {
-      color.copy(sand).multiplyScalar(0.62).lerp(bed, smooth(0, 0.5, WATER_LEVEL - height));
+      // Wet sand under the waterline, paling to the bed's own as the bank goes down into it: the water over it does the tinting.
+      color.copy(sand).multiplyScalar(0.9).lerp(bed, smooth(0.4, 1.05, WATER_LEVEL - height));
     }
     return color;
   };
@@ -135,6 +136,8 @@ export function estateGround(b: Builder, site: EstateSite, paint: GroundPaint, s
   const pack = (): Pack => ({ positions: [], normals: [], uvs: [], tints: [], faces: [], slot: new Map() });
   const turf = pack();
   const banks = pack();
+  /** The beach, from its dry sand down its shelf under the water: sand's own grain, not the bank's stone. */
+  const sands = pack();
   /** The normal at a corner from the heights `step` fine cells to either side: what the light reads the ground's lean by. */
   const normalAt = (i: number, j: number, step: number): [number, number, number] => {
     const here = cornerAt(i, j).height;
@@ -169,7 +172,8 @@ export function estateGround(b: Builder, site: EstateSite, paint: GroundPaint, s
     const d = cornerAt(i0, j0 + size);
     const e = cornerAt(i0 + size, j0 + size);
     if (Math.max(a.height, c.height, d.height, e.height) < LOST) return;
-    const into = a.lawn && c.lawn && d.lawn && e.lawn ? turf : banks;
+    const sandy = site.sand(place(i0) + (size * FINE) / 2, place(j0) + (size * FINE) / 2) > 0.5;
+    const into = sandy ? sands : a.lawn && c.lawn && d.lawn && e.lawn ? turf : banks;
     const step = size === SPLIT ? SPLIT : 1;
     const ia = use(into, i0, j0, step);
     const ic = use(into, i0 + size, j0, step);
@@ -193,6 +197,7 @@ export function estateGround(b: Builder, site: EstateSite, paint: GroundPaint, s
   // The ground takes shadows and throws none worth drawing.
   const lawnFinish: Finish = { surface: paint.surface ?? 'ground', rough: 0.96, shadowless: true };
   const bankFinish: Finish = { surface: 'rock', rough: 0.94, shadowless: true };
-  for (const [into, finish] of [[turf, lawnFinish], [banks, bankFinish]] as const) b.raw(finish, into.positions, into.normals, into.uvs, into.tints, into.faces);
-  return { corners: (turf.positions.length + banks.positions.length) / 3, triangles: (turf.faces.length + banks.faces.length) / 3 };
+  const sandFinish: Finish = { surface: 'desert', rough: 0.97, shadowless: true };
+  for (const [into, finish] of [[turf, lawnFinish], [banks, bankFinish], [sands, sandFinish]] as const) if (into.faces.length > 0) b.raw(finish, into.positions, into.normals, into.uvs, into.tints, into.faces);
+  return { corners: (turf.positions.length + banks.positions.length + sands.positions.length) / 3, triangles: (turf.faces.length + banks.faces.length + sands.faces.length) / 3 };
 }

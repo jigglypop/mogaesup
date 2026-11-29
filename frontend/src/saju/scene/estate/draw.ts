@@ -72,7 +72,6 @@ export function seasonPaint(estate: Estate): GroundPaint {
     stones: '#a49a88',
     bank: '#9a907e',
     sand: '#dcc79c',
-    bed: '#1c3140',
     cover: season.cover === 'snow' ? 0.6 : season.cover === 'frost' ? 0.12 : 0,
   };
 }

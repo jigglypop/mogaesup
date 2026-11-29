@@ -209,23 +209,23 @@ const KEEP_GREEN: Record<Season['key'], number> = { spring: 0.3, summer: 0.25, a
 export const TERRAIN_GROUND: Readonly<Record<Exclude<Terrain, 'default'>, GroundPaint>> = {
   snow: {
     surface: 'snow', lawn: ['#d6e7f2', '#f1f7fc', '#c6daeb'], dirt: '#abc1cc', yard: '#cdd7d9', path: '#8f9fad',
-    stones: '#9fadc0', bank: '#929ca8', sand: '#d2dce0', bed: '#253e50', cover: 0,
+    stones: '#9fadc0', bank: '#929ca8', sand: '#d2dce0', cover: 0,
   },
   desert: {
     surface: 'desert', lawn: ['#e4b777', '#f8d49a', '#c8955d'], dirt: '#bf8c55', yard: '#ca945e', path: '#ac7149',
-    stones: '#b28e68', bank: '#bb8d67', sand: '#f2d399', bed: '#4d483c', cover: 0,
+    stones: '#b28e68', bank: '#bb8d67', sand: '#f2d399', cover: 0,
   },
   moss: {
     surface: 'moss', lawn: ['#447158', '#729147', '#9dba63'], dirt: '#5e6241', yard: '#979164', path: '#8d8468',
-    stones: '#889382', bank: '#6b756b', sand: '#b9b18e', bed: '#244238', cover: 0,
+    stones: '#889382', bank: '#6b756b', sand: '#b9b18e', cover: 0,
   },
   gravel: {
     surface: 'gravel', lawn: ['#aaa497', '#c2bcae', '#8e887d'], dirt: '#8c8475', yard: '#a39b8c', path: '#7d766a',
-    stones: '#9a9488', bank: '#8e8a80', sand: '#cfc6b3', bed: '#3b3a36', cover: 0,
+    stones: '#9a9488', bank: '#8e8a80', sand: '#cfc6b3', cover: 0,
   },
   soil: {
     surface: 'soil', lawn: ['#93694a', '#ab8259', '#7b573c'], dirt: '#7f5e42', yard: '#a07a55', path: '#6e5038',
-    stones: '#8f7a63', bank: '#8d7660', sand: '#d0b48c', bed: '#3d3228', cover: 0,
+    stones: '#8f7a63', bank: '#8d7660', sand: '#d0b48c', cover: 0,
   },
 };
 

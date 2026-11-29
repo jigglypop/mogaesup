@@ -1,7 +1,7 @@
 import { Component, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 
 import { Canvas, useFrame, useThree, type Renderer } from '@react-three/fiber';
-import { AdditiveBlending, CylinderGeometry, Matrix4, MeshBasicMaterial, PCFShadowMap, Plane, Raycaster, RingGeometry, Vector2, Vector3, type BufferGeometry, type Camera, type InstancedBufferGeometry, type Mesh, type Object3D, type Scene as World } from 'three';
+import { CylinderGeometry, Matrix4, PCFShadowMap, Plane, Raycaster, Vector2, Vector3, type BufferGeometry, type Camera, type InstancedBufferGeometry, type Mesh, type Object3D, type Scene as World } from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 
 import type { Terrain, TerrainCell } from '../../api/types';
@@ -13,6 +13,7 @@ import { Built, LampPool, Wind } from './Built';
 import { FlagIsland, type StageFlag } from './Flag';
 import { FLAG_ISLAND } from './flagIsland';
 import { buildHarbor, HARBOR_ISLAND } from './harbor';
+import { HOME_BEACH } from './surfBeach';
 import { AZIMUTH, clampTilt, clampZoom, dragShift, ELEVATION, NO_INSET, wheelZoom, zoomShift, type Frame, type Inset, type Spot } from './frames';
 import { loadDogModel, type DogModel } from './dogModel';
 import { landingsOf } from './estateHome';
@@ -24,7 +25,7 @@ import { buildHome, buildLot, GUARDIAN_AT, type IslandKind } from './homes';
 import { BOX } from './kit';
 import { keptBuild } from './kept';
 import { initialQuality, Look, UNMOVED, type Gaze, type Quality } from './look';
-import { DUSK, WATER_LEVEL, type Mood } from './mood';
+import { NIGHT, WATER_LEVEL, type Mood } from './mood';
 import { Stillness } from './parts';
 import { ISLANDS, type IslandShape } from './terrain';
 import { keepGlimpse, readGlimpse, takeGlimpse } from './glimpse';
@@ -33,7 +34,7 @@ import { paintsPending } from './painter';
 import { countWork, newWorks, useBuild, useMood, WorksContext, type Works } from './works';
 import { BrandMark } from '../../ui/BrandMark';
 
-// The village: every home on its own island in one lake at the day's last light, seen by one isometric camera that
+// The village: every home on its own island in one clear sea, seen by one isometric camera that
 // moves between a single home, two homes with their bridge, and the whole village, and that the viewer turns, tilts,
 // moves and zooms about them. It is drawn with WebGPU, or with WebGL 2 where the browser has no WebGPU.
 
@@ -45,8 +46,8 @@ import { BrandMark } from '../../ui/BrandMark';
 export type StageHome = { id: string; x: number; z: number; profile: Profile | null; closed?: boolean; place?: 'harbor' };
 /** A bridge the viewer built, from their own home to a neighbour's. */
 export type StageBridge = { from: StageHome; to: StageHome; compat: Compat; colors: [string, string] };
-/** An island's ground as the lake meets it: where its middle is, and its shape (see terrain). */
-export type StageIsland = IslandShape & { x: number; z: number };
+/** An island's ground as the lake meets it: where its middle is, its shape (see terrain), and the bearing of its beach's shelf if it has one (see ocean/shore). */
+export type StageIsland = IslandShape & { x: number; z: number; beach?: number };
 
 /** The guardian stands a little smaller than it was drawn, beside a house whose door is a metre high. */
 const GUARDIAN_SCALE = 0.8;
@@ -209,8 +210,6 @@ function EmptyLot({ origin, lush, turn, kind }: { origin: readonly [number, numb
   return build && <Built build={build} origin={origin} />;
 }
 
-/** The water about a neighbour's island that lights up under the pointer; a larger island's ring is as much larger. */
-const HALO = new RingGeometry(6.3, 8.2, 72);
 /**
  * What the pointer meets over the page's own island: an estate as round as its coast, which a box as wide would carry
  * out past its corners over the corner neighbours' islands.
@@ -218,17 +217,17 @@ const HALO = new RingGeometry(6.3, 8.2, 72);
 const DRUM = new CylinderGeometry(1, 1, 1, 48);
 
 /**
- * A home's island in its place. The water about it lights up under the pointer when it can be visited. Memoized: the
+ * A home's island in its place. The water about it (`island`, as the lake knows it) lights up under the pointer when it
+ * can be visited: the lake lights its own waves (see the Ocean), since a ring laid over them showed only between them. Memoized: the
  * page around the canvas renders again for every line in a guestbook, and a home is a great deal to go over.
  */
-const Plot = memo(function Plot({ home, kind, turn, focused, lush, onVisit, terrain = 'default', tiles, landings, notes, onBoard, guardianAway = false }: { home: StageHome; kind: IslandKind; turn: number; focused: boolean; lush: boolean; onVisit: ((id: string) => void) | undefined; terrain?: Terrain; tiles?: readonly TerrainCell[]; landings?: readonly number[]; notes?: readonly GuestNote[]; onBoard?: (() => void) | undefined; guardianAway?: boolean }) {
+const Plot = memo(function Plot({ home, island, kind, turn, focused, lush, onVisit, terrain = 'default', tiles, landings, notes, onBoard, guardianAway = false }: { home: StageHome; island: StageIsland; kind: IslandKind; turn: number; focused: boolean; lush: boolean; onVisit: ((id: string) => void) | undefined; terrain?: Terrain; tiles?: readonly TerrainCell[]; landings?: readonly number[]; notes?: readonly GuestNote[]; onBoard?: (() => void) | undefined; guardianAway?: boolean }) {
   const [hovered, setHovered] = useState(false);
   const canvas = useThree((state) => state.gl.domElement);
-  const glow = useMemo(() => new MeshBasicMaterial({ color: '#ffe2b0', transparent: true, opacity: 0, depthWrite: false, blending: AdditiveBlending }), []);
+  const works = useContext(WorksContext);
   const origin = useMemo(() => [home.x, 0, home.z] as const, [home.x, home.z]);
   const visitable = !!onVisit && !focused && !home.closed;
-  const { half, reach } = ISLANDS[kind];
-  useEffect(() => () => glow.dispose(), [glow]);
+  const { half } = ISLANDS[kind];
   // Over an island that can be visited the canvas shows the hand that visits, in place of the one that turns it.
   useEffect(() => {
     if (!hovered) return undefined;
@@ -240,9 +239,13 @@ const Plot = memo(function Plot({ home, kind, turn, focused, lush, onVisit, terr
   useEffect(() => {
     if (!visitable) setHovered(false);
   }, [visitable]);
-  useFrame(() => {
-    glow.opacity += ((hovered ? 0.2 : 0) - glow.opacity) * 0.16;
-  });
+  useEffect(() => {
+    if (!works || !hovered) return undefined;
+    works.lit = island;
+    return () => {
+      if (works.lit === island) works.lit = null;
+    };
+  }, [works, hovered, island]);
   return (
     <group position={[home.x, 0, home.z]}>
       {/* The pointer meets one plain box about the island, not the thousands of shapes on it. */}
@@ -265,7 +268,6 @@ const Plot = memo(function Plot({ home, kind, turn, focused, lush, onVisit, terr
           onPointerOut={() => setHovered(false)}
         />
       )}
-      <mesh geometry={HALO} material={glow} position={[0, WATER_LEVEL + 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={reach / ISLANDS.neighbour.reach} renderOrder={1} />
       {home.place === 'harbor' ? (
         <Harbor origin={origin} lush={lush} turn={turn} />
       ) : home.profile ? (
@@ -478,7 +480,7 @@ function Keepsake({ glimpse, touched }: { glimpse: string; touched: RefObject<nu
 function glimpseKey(village: string, frame: Frame, inset: Inset, area: { width: number; height: number }, mood: Mood, quality: Quality): string {
   const view = [...frame.target, frame.halfWidth, frame.halfHeight].map((value) => value.toFixed(1)).join(',');
   const cover = [inset.top, inset.right, inset.bottom, inset.left].map((value) => Math.round(value)).join(',');
-  return [village, view, cover, `${Math.round(area.width)}x${Math.round(area.height)}`, mood === DUSK ? 'dusk' : 'day', quality].join('|');
+  return [village, view, cover, `${Math.round(area.width)}x${Math.round(area.height)}`, mood === NIGHT ? 'night' : 'day', quality].join('|');
 }
 
 /**
@@ -502,6 +504,8 @@ const MOVING_FOR_MS = 1200;
 function Cadence({ running, still, touched }: { running: boolean; still: boolean; touched: RefObject<number> }) {
   const advance = useThree((state) => state.advance);
   const works = useContext(WorksContext);
+  /** When the canvas drew its first frame: the scene's clock counts from there, not from when the page opened. */
+  const began = useRef<number | null>(null);
   useEffect(() => {
     if (!running) return undefined;
     let frame = 0;
@@ -515,8 +519,10 @@ function Cadence({ running, still, touched }: { running: boolean; still: boolean
       // A few milliseconds early still counts: a screen's refresh does not fall on the interval.
       if (now - last < 1000 / fps - 3) return;
       last = now;
-      // R3F's clock reads the seconds it is given.
-      advance(now / 1000);
+      // R3F's clock reads the seconds it is given: the scene's own, counted from its first frame. The graphics card works
+      // the waves' phases out from them in single precision, and a clock of days leaves the fine waves none.
+      began.current ??= now;
+      advance((now - began.current) / 1000);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
@@ -750,7 +756,8 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
   // Where the bridges land on the page's own island: its estate lays a way to each.
   const landings = useMemo(() => landingsOf(bridges.map((bridge) => bridge.to)), [bridges]);
   const islands = useMemo<StageIsland[]>(
-    () => [...homes.map((home, index) => ({ x: home.x, z: home.z, ...(home.place === 'harbor' ? HARBOR_ISLAND : ISLANDS[kindAt(index)]) })), ...(flag ? [{ x: flag.x, z: flag.z, ...FLAG_ISLAND }] : [])],
+    // The page's own island is an estate, whose beach runs a shelf of sand out under the water.
+    () => [...homes.map((home, index) => ({ x: home.x, z: home.z, ...(home.place === 'harbor' ? HARBOR_ISLAND : { ...ISLANDS[kindAt(index)], ...(kindAt(index) === 'home' ? { beach: HOME_BEACH } : {}) }) })), ...(flag ? [{ x: flag.x, z: flag.z, ...FLAG_ISLAND }] : [])],
     [homes, flag],
   );
   const bounds = useRef({ minX: 0, maxX: 0, minZ: 0, maxZ: 0 });
@@ -1248,7 +1255,7 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
         >
           <Scene frame={frame} snap={still} gaze={gaze} inset={cover} islands={islands} mood={mood} quality={quality} still={still} onWarm={warmed} onReady={shown} village={village}>
             {homes.map((home, index) => (
-              <Plot key={`${home.id}:${home.profile ? 'home' : 'lot'}`} home={home} kind={kindAt(index)} turn={index} focused={home.id === focus} lush={lush} onVisit={onVisit} {...(index === 0 ? { terrain, ...(tiles ? { tiles } : {}), landings, ...(notes ? { notes } : {}), onBoard, guardianAway } : {})} />
+              <Plot key={`${home.id}:${home.profile ? 'home' : 'lot'}`} home={home} island={islands[index]!} kind={kindAt(index)} turn={index} focused={home.id === focus} lush={lush} onVisit={onVisit} {...(index === 0 ? { terrain, ...(tiles ? { tiles } : {}), landings, ...(notes ? { notes } : {}), onBoard, guardianAway } : {})} />
             ))}
             {bridges.map((bridge) => (
               <Bridge key={`${bridge.to.id}:${bridge.colors.join()}`} from={[bridge.from.x, bridge.from.z]} to={[bridge.to.x, bridge.to.z]} colors={bridge.colors} tone={bridge.compat.tone} />

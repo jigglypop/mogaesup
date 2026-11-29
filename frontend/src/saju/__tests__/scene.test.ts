@@ -4,7 +4,7 @@ import type { Material } from 'three';
 
 import { ELEMENTS } from '../elements';
 import type { YardSymbol } from '../profile';
-import { Builder, type Build } from '../scene/build';
+import { Builder, glowOf, type Build } from '../scene/build';
 import { buildHome, buildHouse, buildLot, EMBLEM_AT, GUARDIAN_AT, KEEPSAKE_AT, type IslandKind } from '../scene/homes';
 import { WATER_LEVEL } from '../scene/mood';
 import { fbm, hash, rng, tileNoise, worley } from '../scene/noise';
@@ -134,6 +134,18 @@ describe('짓는 이', () => {
     const b = new Builder(1);
     b.box([1, 1, 1], [0, 0, 0], '#ffffff', { glow: '#ffcc88', power: 3 }).box([1, 1, 1], [0, 0, 0], '#ffffff', { opacity: 0.5 }).box([1, 1, 1], [0, 0, 0], '#ffffff', { shadowless: true });
     expect(b.finish().meshes.map((mesh) => mesh.cast)).toEqual([false, false, false]);
+  });
+
+  it('빛나는 것은 필름이 하얗게 날리는 밝기 아래로 눌린다: 옅은 빛은 그대로, 밝은 빛은 차례를 지켜 낮게', () => {
+    for (const power of [0.22, 0.5]) expect(glowOf(power)).toBe(power);
+    // A paper window, a room's, a transom's: about as bright as a sunlit wall, so the lattice shows.
+    for (const power of [2.1, 2.3, 2.4]) {
+      expect(glowOf(power)).toBeGreaterThan(1);
+      expect(glowOf(power)).toBeLessThan(1.2);
+    }
+    // A lantern's head, a string's bulbs: under twice that.
+    for (const power of [4.2, 5, 6]) expect(glowOf(power)).toBeLessThan(2);
+    for (let power = 0.1; power < 6; power += 0.1) expect(glowOf(power + 0.1)).toBeGreaterThan(glowOf(power));
   });
 
   it('흩뿌린 것, 등불, 움직이는 것의 자리도 무리를 따른다', () => {

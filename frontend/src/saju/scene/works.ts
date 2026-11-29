@@ -1,15 +1,16 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import type { Build } from './build';
-import { DUSK, GOLDEN, type Mood } from './mood';
+import { NIGHT, SUMMER, type Mood } from './mood';
+import type { OceanIsland } from './ocean/shore';
 
 // What the pieces of a canvas share while it comes up: the hour it is seen at, and the count of what is still to be
 // built, which the first frame waits for.
 
 
-/** The hour the village is seen at: sunset under the light theme, dusk under the dark one. */
+/** The hour the village is seen at: a midsummer day under the light theme, a summer night under the dark one. */
 export function useMood(): Mood {
-  const read = () => (typeof document !== 'undefined' && document.documentElement.dataset['theme'] === 'dark' ? DUSK : GOLDEN);
+  const read = () => (typeof document !== 'undefined' && document.documentElement.dataset['theme'] === 'dark' ? NIGHT : SUMMER);
   const [mood, setMood] = useState(read);
   useEffect(() => {
     const observer = new MutationObserver(() => setMood(read()));
@@ -23,12 +24,13 @@ export function useMood(): Mood {
  * How many islands are still to be built: the canvas waits for them before it draws its first frame. `total` is how
  * many were asked for since the canvas last began making a village ready (see Stage's Meter). `warm` says it has
  * stopped waiting and is drawing, `shown` that it has drawn what it asked for and shows; `activeAt` is when the camera
- * last moved (performance.now()), `interval` how many milliseconds apart frames are meant to be drawn now.
+ * last moved (performance.now()), `interval` how many milliseconds apart frames are meant to be drawn now. `lit` is the
+ * island whose water is lit, the one under the pointer (see Stage's Plot and the Ocean), or null.
  */
-export type Works = { pending: number; total: number; warm: boolean; shown: boolean; activeAt: number; interval: number };
+export type Works = { pending: number; total: number; warm: boolean; shown: boolean; activeAt: number; interval: number; lit: OceanIsland | null };
 
 /** A canvas's works before anything is built. */
-export const newWorks = (): Works => ({ pending: 0, total: 0, warm: false, shown: false, activeAt: 0, interval: 1000 / 60 });
+export const newWorks = (): Works => ({ pending: 0, total: 0, warm: false, shown: false, activeAt: 0, interval: 1000 / 60, lit: null });
 
 /** Counts `count` more things to be built before the canvas shows. */
 export function countWork(works: Works | null, count: number): void {

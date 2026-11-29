@@ -1,6 +1,6 @@
 import { Color, DataTexture, DataUtils, EquirectangularReflectionMapping, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector3 } from 'three';
 
-// The hour the village is seen at: where the sun stands, what colour its light and the sky's are, and how the lake
+// The hour the village is seen at: where the sun stands, what colour its light and the sky's are, and how the sea
 // answers them. The sun's lamp, the sky the scene is lit by, the haze and the water all read the same mood, so they agree.
 
 /** The lake's surface, below the lawns at y = 0. */
@@ -24,9 +24,9 @@ export type Mood = {
   skyPower: number;
   /** The air's colour in the distance. */
   haze: string;
-  /** The lake where it is deep. */
+  /** The sea where nothing is drawn. */
   deep: string;
-  /** Lamps and lit windows: 1 by day's last light, more as it gets dark. */
+  /** Lamps and lit windows: a little by day, more as it gets dark. */
   lamps: number;
   /** How bright the picture is developed. */
   exposure: number;
@@ -38,38 +38,38 @@ function light(hex: string, gain = 1): Rgb {
   return [color.r * gain, color.g * gain, color.b * gain];
 }
 
-/** 해 질 녘: the sun low at the viewer's left, peach light, violet shade. */
-export const GOLDEN: Mood = {
-  toSun: new Vector3(-0.4, 0.44, 0.8).normalize(),
-  sun: '#ffb983',
-  sunPower: 3.3,
-  zenith: light('#7d8cdc', 1.05),
-  toward: light('#ffc89a', 2.3),
-  away: light('#f2a9c6', 1.3),
-  ground: light('#7a6652', 0.5),
-  glow: light('#ff9b58', 1.5),
-  skyPower: 0.62,
-  haze: '#f3bfa6',
-  deep: '#1b2a44',
-  lamps: 1,
-  exposure: 1.06,
+/** 한여름 낮: the sun high over the viewer's left shoulder, white light, a clear blue sky paling to its horizon. */
+export const SUMMER: Mood = {
+  toSun: new Vector3(-0.4, 1.02, 0.8).normalize(),
+  sun: '#fff1dc',
+  sunPower: 3.2,
+  zenith: light('#3c86e6', 1.0),
+  toward: light('#e2f1ff', 1.45),
+  away: light('#b2d9f8', 1.2),
+  ground: light('#8f9a80', 0.5),
+  glow: light('#fff4d8', 1.1),
+  skyPower: 0.72,
+  haze: '#b9e3ff',
+  deep: '#2a7fb0',
+  lamps: 0.3,
+  exposure: 0.92,
 };
 
-/** 어스름: after sunset, the sky's last blue, lamps and windows carrying the picture. */
-export const DUSK: Mood = {
-  toSun: new Vector3(-0.4, 0.4, 0.82).normalize(),
-  sun: '#9db4ff',
-  sunPower: 0.85,
-  zenith: light('#27356f', 0.9),
-  toward: light('#d9809a', 0.9),
-  away: light('#55508f', 0.8),
-  ground: light('#2a2a3a', 0.4),
-  glow: light('#ff8f6a', 0.5),
-  skyPower: 0.75,
-  haze: '#4a4a78',
-  deep: '#0f1a33',
+/** 여름밤: a high moon, the sky's deep blue, lamps and windows carrying the picture, the shallows still seen. */
+export const NIGHT: Mood = {
+  toSun: new Vector3(-0.4, 0.9, 0.82).normalize(),
+  sun: '#bcd2ff',
+  sunPower: 1.05,
+  zenith: light('#101d4d', 0.9),
+  toward: light('#44609f', 0.85),
+  away: light('#2a427e', 0.75),
+  ground: light('#1c2436', 0.4),
+  glow: light('#a9c0ff', 0.45),
+  skyPower: 0.8,
+  haze: '#1c2b55',
+  deep: '#0b1c40',
   lamps: 1.7,
-  exposure: 1.15,
+  exposure: 1.22,
 };
 
 const smooth = (from: number, to: number, value: number) => {

@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef } from 'react';
 
+import { useFrame } from '@react-three/fiber';
 import { AdditiveBlending, CanvasTexture, Color, MeshStandardMaterial, SpriteMaterial, type Group, type Mesh, type Sprite } from 'three';
 
 import type { CompatTone } from '../compat';
 import { bridgeSpan } from '../village';
 import type { Lamp } from './build';
-import { useLamps } from './Built';
+import { lampGlow, useLamps } from './Built';
 import { BOX, Box, seeded } from './kit';
 import { useAnimation } from './parts';
 import { MOVING, Static } from './Static';
 
 // 궁합 다리: the bridge of light over the water between the viewer's island and a neighbour's. An arch of planks that
 // take the two homes' colours from end to end and glow with them, a light running along it, lanterns on its posts and
-// lights crossing both ways.
+// lights crossing both ways. Its lights are kept under what the film turns to plain white (see build's glowOf): the
+// planks keep their colours under the light that runs along them.
 
 const PLANKS = 15;
 const ARCH = 0.72;
@@ -77,15 +79,13 @@ export function Bridge({ from, to, colors, tone }: { from: [number, number]; to:
       material.emissive.copy(color);
       return material;
     });
-    const light = new SpriteMaterial({ map: glowTexture(), color: new Color(ORB_COLOR[tone]).multiplyScalar(2.6), transparent: true, depthWrite: false, blending: AdditiveBlending });
-    const halo = new SpriteMaterial({ map: glowTexture(), color: start.clone().lerp(end, 0.5).multiplyScalar(1.5), transparent: true, opacity: 0.4, depthWrite: false, blending: AdditiveBlending });
-    return { deck, light, halo };
+    const light = new SpriteMaterial({ map: glowTexture(), color: new Color(ORB_COLOR[tone]).multiplyScalar(1.05), transparent: true, depthWrite: false, blending: AdditiveBlending });
+    return { deck, light };
   }, [colors, tone]);
   useEffect(
     () => () => {
       for (const material of made.deck) material.dispose();
       made.light.dispose();
-      made.halo.dispose();
     },
     [made],
   );
@@ -102,6 +102,11 @@ export function Bridge({ from, to, colors, tone }: { from: [number, number]; to:
     ];
   }, [colors, length, turn]);
   useLamps(lamps, middle);
+  // The lights that cross it are as bright as the hour's lamps, at whatever hour the page turns to (a scene held still
+  // draws its animation once, so this is not left to it).
+  useFrame(() => {
+    made.light.opacity = lampGlow.value;
+  });
   useAnimation((time, still) => {
     born.current ??= time;
     const age = still ? Infinity : time - born.current;
@@ -112,7 +117,7 @@ export function Bridge({ from, to, colors, tone }: { from: [number, number]; to:
       plank.visible = shown > 0;
       // A light runs along the planks from the viewer's home to the neighbour's.
       const wave = Math.max(0, Math.sin(time * 2.2 - index * 0.5));
-      made.deck[index]!.emissiveIntensity = 0.7 + wave ** 3 * 3.4;
+      made.deck[index]!.emissiveIntensity = 0.28 + wave ** 3 * 1.36;
     });
     const decked = age - (PLANKS * PLANK_EVERY + PLANK_SETTLE * 0.5);
     if (rails.current) {
@@ -152,7 +157,7 @@ export function Bridge({ from, to, colors, tone }: { from: [number, number]; to:
                     {post && <Box size={[0.07, 0.6, 0.07]} position={[0, 0.3, 0]} color={TIMBER} />}
                     <Box size={[(length / PLANKS) * 1.06, 0.05, 0.06]} position={[0, 0.56, 0]} color={TIMBER} />
                     <Box size={[(length / PLANKS) * 1.06, 0.03, 0.03]} position={[0, 0.3, 0]} color={TIMBER} />
-                    {post && index % 4 === 0 && <Box size={[0.11, 0.14, 0.11]} position={[0, 0.7, 0]} color="#fff3dc" emissive={colors[t < 0.5 ? 0 : 1]} glow={5} />}
+                    {post && index % 4 === 0 && <Box size={[0.11, 0.14, 0.11]} position={[0, 0.7, 0]} color="#fff3dc" emissive={colors[t < 0.5 ? 0 : 1]} glow={2} />}
                     {post && index % 4 === 0 && <Box size={[0.15, 0.03, 0.15]} position={[0, 0.79, 0]} color="#3a2e28" />}
                   </group>
                 ))}
@@ -168,7 +173,6 @@ export function Bridge({ from, to, colors, tone }: { from: [number, number]; to:
         const [x, y] = at(seeded(index + 7));
         return <sprite key={index} ref={(sprite) => void (glints.current[index] = sprite)} material={made.light} position={[x, y + 0.9 + seeded(index + 19) * 1.3, (seeded(index + 31) - 0.5) * WIDTH * 1.4]} visible={false} />;
       })}
-      <sprite material={made.halo} position={[0, ARCH + 0.3, 0]} scale={[length * 1.7, 3.2, 1]} />
     </group>
   );
 }
