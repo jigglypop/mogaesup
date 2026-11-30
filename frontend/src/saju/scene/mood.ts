@@ -38,21 +38,21 @@ function light(hex: string, gain = 1): Rgb {
   return [color.r * gain, color.g * gain, color.b * gain];
 }
 
-/** 한여름 낮: the sun high over the viewer's left shoulder, white light, a clear blue sky paling to its horizon. */
+/** 한여름 낮: the sun high over the viewer's left shoulder, warm balanced daylight that keeps highlights clean. */
 export const SUMMER: Mood = {
   toSun: new Vector3(-0.4, 1.02, 0.8).normalize(),
-  sun: '#fff1dc',
-  sunPower: 3.2,
-  zenith: light('#3c86e6', 1.0),
-  toward: light('#e2f1ff', 1.45),
-  away: light('#b2d9f8', 1.2),
-  ground: light('#8f9a80', 0.5),
-  glow: light('#fff4d8', 1.1),
-  skyPower: 0.72,
-  haze: '#b9e3ff',
+  sun: '#fff2df',
+  sunPower: 2.45,
+  zenith: light('#3c86e6', 0.95),
+  toward: light('#dceeff', 1.18),
+  away: light('#a8d2f4', 1.02),
+  ground: light('#8f9a80', 0.48),
+  glow: light('#fff2d6', 0.85),
+  skyPower: 0.6,
+  haze: '#8bc6ea',
   deep: '#2a7fb0',
   lamps: 0.3,
-  exposure: 0.92,
+  exposure: 0.86,
 };
 
 /** 여름밤: a high moon, the sky's deep blue, lamps and windows carrying the picture, the shallows still seen. */
@@ -66,7 +66,7 @@ export const NIGHT: Mood = {
   ground: light('#1c2436', 0.4),
   glow: light('#a9c0ff', 0.45),
   skyPower: 0.8,
-  haze: '#1c2b55',
+  haze: '#132248',
   deep: '#0b1c40',
   lamps: 1.7,
   exposure: 1.22,

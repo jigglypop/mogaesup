@@ -18,9 +18,9 @@
   --mg-primary-hover: #5a3dcf;
   --mg-primary-ink: #ffffff;
   --mg-primary-soft: rgba(106, 77, 224, 0.12);
-  --mg-accent: #ff7a59;
-  --mg-accent-ink: #1d1830;
-  --mg-accent-soft: rgba(255, 122, 89, 0.18);
+  --mg-accent: #5b7cfa;
+  --mg-accent-ink: #ffffff;
+  --mg-accent-soft: rgba(91, 124, 250, 0.14);
   --mg-good: #13764f;
   --mg-good-soft: rgba(19, 118, 79, 0.12);
   --mg-warn: #8a5a12;
@@ -235,9 +235,9 @@
   --mg-primary-hover: #c9bbf5;
   --mg-primary-ink: #1f173c;
   --mg-primary-soft: rgba(183, 165, 237, 0.16);
-  --mg-accent: #ff9a7a;
-  --mg-accent-ink: #1f173c;
-  --mg-accent-soft: rgba(255, 154, 122, 0.16);
+  --mg-accent: #91a7ff;
+  --mg-accent-ink: #161830;
+  --mg-accent-soft: rgba(145, 167, 255, 0.16);
   --mg-good: #7fd8b1;
   --mg-good-soft: rgba(127, 216, 177, 0.14);
   --mg-warn: #e6bd8e;

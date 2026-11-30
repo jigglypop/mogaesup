@@ -81,33 +81,49 @@ export function ProfileCard({ profile, onSave, onAvatar }: {
       .finally(() => setBusy(false));
   };
   return (
-    <section className="mg-saju-card" aria-label="프로필">
+    <section className="mg-saju-card mg-saju-profile" aria-label="프로필">
       <h2 className="mg-heading">프로필</h2>
-      {onAvatar && (
-        <div className="mg-saju-avatar-edit" aria-busy={picturing}>
-          {profile.avatarUrl ? <img className="mg-saju-avatar" src={profile.avatarUrl} alt="프로필 사진" width={64} height={64} /> : <span className="mg-saju-avatar is-empty" aria-hidden="true" />}
-          <input
-            ref={picker}
-            type="file"
-            hidden
-            aria-label="프로필 사진 파일"
-            accept="image/jpeg,image/png,image/webp"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (file) changePicture(file);
-            }}
-          />
-          <button className="mg-btn is-small" type="button" disabled={picturing} onClick={() => picker.current?.click()}>
-            {profile.avatarUrl ? '사진 바꾸기' : '사진 올리기'}
-          </button>
-          {profile.avatarUrl && (
-            <button className="mg-btn is-small" type="button" disabled={picturing} onClick={() => changePicture(null)}>
-              사진 내리기
-            </button>
+      <div className="mg-saju-profile-hero" aria-busy={picturing}>
+        <span className="mg-saju-profile-avatar-frame">
+          {profile.avatarUrl ? (
+            <img className="mg-saju-avatar" src={profile.avatarUrl} alt="프로필 사진" width={64} height={64} />
+          ) : (
+            <span className="mg-saju-avatar is-empty" aria-hidden="true">
+              {(name.trim() || profile.ownerName).slice(0, 1)}
+            </span>
+          )}
+        </span>
+        <div className="mg-saju-avatar-edit">
+          <div className="mg-saju-profile-identity">
+            <strong>{name.trim() || profile.ownerName}</strong>
+            <span>@{profile.username}</span>
+          </div>
+          {onAvatar && (
+            <div className="mg-saju-profile-photo-actions">
+              <input
+                ref={picker}
+                type="file"
+                hidden
+                aria-label="프로필 사진 파일"
+                accept="image/jpeg,image/png,image/webp"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (file) changePicture(file);
+                }}
+              />
+              <button className="mg-btn is-small" type="button" disabled={picturing} onClick={() => picker.current?.click()}>
+                {profile.avatarUrl ? '사진 바꾸기' : '사진 올리기'}
+              </button>
+              {profile.avatarUrl && (
+                <button className="mg-btn is-small" type="button" disabled={picturing} onClick={() => changePicture(null)}>
+                  사진 내리기
+                </button>
+              )}
+            </div>
           )}
         </div>
-      )}
+      </div>
       <label className="mg-label">
         이름
         <input className="mg-field" aria-label="이름" maxLength={20} value={name} onChange={(event) => setName(event.target.value)} />
@@ -134,7 +150,7 @@ export function ProfileCard({ profile, onSave, onAvatar }: {
         말풍선
         <BalloonPicker value={profile.balloon} onPick={(balloon) => void onSave({ balloon }).catch((error: unknown) => setProblem(problemText(error)))} />
       </div>
-      <button className="mg-btn is-small" type="button" disabled={busy} onClick={save}>
+      <button className="mg-btn is-primary is-wide" type="button" disabled={busy} onClick={save}>
         저장
       </button>
       {problem && (

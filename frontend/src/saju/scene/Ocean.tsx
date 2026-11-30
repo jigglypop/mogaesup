@@ -25,13 +25,15 @@ export type { OceanIsland } from './ocean/shore';
 // to the open sea's blue, seen through as much water as stands over it; the sky and the islands mirrored in it where it
 // is seen aslant. It reaches past every edge of the picture, however the camera turns, tilts or zooms.
 
-/** Rings in the surface's disc: as fine a grain as a laptop draws smoothly; coarser on a phone. */
-const RINGS: Record<Quality, number> = { high: 128, low: 72 };
+/** Rings in the surface's disc: fine enough for smooth swells while keeping vertex work light. */
+const RINGS: Record<Quality, number> = { high: 84, low: 56 };
 /**
  * The mirror's size against the canvas, how many frames apart it is drawn while the camera holds still (what stands
  * still is mirrored the same from one frame to the next), and how many taps it is read with.
  */
-const MIRROR: Record<Quality, { scale: number; every: number; taps: 1 | 4 }> = { high: { scale: 0.5, every: 2, taps: 4 }, low: { scale: 0.35, every: 3, taps: 1 } };
+const MIRROR: Record<Quality, { scale: number; every: number; taps: 1 | 4 }> = { high: { scale: 0.38, every: 4, taps: 1 }, low: { scale: 0.3, every: 5, taps: 1 } };
+/** Minimum seconds between FFT wave compute dispatches (caps compute to ~30Hz even during 60fps camera moves). */
+const FFT_INTERVAL = 1 / 30;
 /** After the camera has moved (the look's own frame callback) and before the frame is drawn (the darkroom's, at 1). */
 const PRIORITY = 0.5;
 /** The moment a still lake shows: breakers rolling in along most shores. */
@@ -58,7 +60,7 @@ const LIT = { day: [0.78, 0.93, 0.9], night: [0.17, 0.129, 0.074], share: 0.5 } 
 const LIT_SECONDS = 0.3;
 
 /** How much daylight there is in `mood`: 1 under the summer sun, 0 after dark. */
-const dayOf = (mood: Mood) => Math.min(1, Math.max(0, (mood.sunPower - 0.85) / (3.2 - 0.85)));
+const dayOf = (mood: Mood) => Math.min(1, Math.max(0, (mood.sunPower - 0.85) / (2.45 - 0.85)));
 
 /** The light of `mood` as the water sees it. */
 function lightOf(mood: Mood): SurfaceLight {
@@ -112,14 +114,14 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
   /** The island whose water is lit now, and how far its light has come up (0 to 1). */
   const lit = useRef<{ island: OceanIsland | null; share: number }>({ island: null, share: 0 });
   const lake = useRef<Mesh>(null);
-  const seen = useRef({ frames: 0, view: new Matrix4(), projection: new Matrix4() });
+  const seen = useRef({ frames: 0, fftAt: -Infinity, view: new Matrix4(), projection: new Matrix4() });
   const geometry = useMemo(() => ringGeometry(RINGS[quality]), [quality]);
   // Built once for a quality; the sky is swapped into the surface as the hour changes (below).
   const made = useMemo<Made>(() => {
     const waves = new WaveField(VILLAGE_SEA);
     // The cascades are computed where the graphics card can: not under WebGL, and not on a phone.
     const computes = quality === 'high' && (gl.backend as { isWebGPUBackend?: boolean } | undefined)?.isWebGPUBackend === true;
-    const fft = computes ? new FFTWaves(spectrumOf(VILLAGE_SEA), heightScale(VILLAGE_SEA), 128) : null;
+    const fft = computes ? new FFTWaves(spectrumOf(VILLAGE_SEA), heightScale(VILLAGE_SEA), 64) : null;
     if (fft) fft.choppiness.value = VILLAGE_SEA.choppiness;
     const mirror = new Mirror();
     const surface = new Surface({
@@ -209,15 +211,18 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
     const time = still ? STILL_AT : clock.elapsedTime;
     surface.time.value = time;
     // A held-still lake keeps the cascades painted at STILL_AT (see the effect above); recomputing them every frame does nothing visible.
-    if (!still) fft?.update(gl, time);
+    const last = seen.current;
+    if (!still && fft && Math.abs(time - last.fftAt) >= FFT_INTERVAL) {
+      last.fftAt = time;
+      fft.update(gl, time);
+    }
 
     // Schlick's Fresnel for flat water seen from the camera's slant: whether the islands' reflection shows at all.
     const flat = 0.02 + 0.98 * (1 + ahead.y) ** 5;
     const share = Math.min(1, Math.max(0, (flat - MIRROR_FROM) / (MIRROR_FULL - MIRROR_FROM)));
     surface.mirrorShare.value = share * share * (3 - 2 * share);
-    // The mirror is drawn afresh every frame the camera moves, and otherwise only now and then: in a still scene, where
+    // The mirror is drawn afresh every other frame the camera moves, and otherwise only now and then: in a still scene, where
     // nothing it mirrors moves, seldom (an island may yet be raised).
-    const last = seen.current;
     last.frames += 1;
     const moved = !last.view.equals(view.matrixWorld) || !last.projection.equals(view.projectionMatrix);
     last.view.copy(view.matrixWorld);
@@ -227,7 +232,8 @@ export function Ocean({ mood, sky, islands, quality }: { mood: Mood; sky: Textur
       last.frames = 0;
       return;
     }
-    if (last.frames > 2 && !moved && last.frames % (still ? STILL_EVERY : MIRROR[quality].every) !== 0) return;
+    const mirrorEvery = still ? STILL_EVERY : moved ? 2 : MIRROR[quality].every;
+    if (last.frames > 2 && last.frames % mirrorEvery !== 0) return;
     mirror.draw(gl, scene, view, mesh);
     surface.mirrorMatrix.value.copy(mirror.matrix);
   }, PRIORITY);

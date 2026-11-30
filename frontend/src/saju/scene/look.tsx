@@ -1,10 +1,11 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { useFrame, useThree } from '@react-three/fiber';
-import { ACESFilmicToneMapping, Color, Fog, Matrix4, Vector3, type DirectionalLight, type Object3D, type OrthographicCamera, type Scene } from 'three';
+import { ACESFilmicToneMapping, Color, Fog, Matrix4, NoToneMapping, Vector3, type DirectionalLight, type Object3D, type OrthographicCamera, type Scene } from 'three';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { color as tone, distance, float, mix, orthographicDepthToViewZ, pass, pow, screenUV, smoothstep, toneMapping, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { color as tone, distance, float, mix, orthographicDepthToViewZ, pass, pow, renderOutput, screenUV, smoothstep, toneMapping, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { PMREMGenerator, RenderPipeline, type Node, type WebGPURenderer } from 'three/webgpu';
 
 import { setLampGain } from './build';
@@ -41,27 +42,25 @@ const TURN_SETTLED = 0.0005;
 const ZOOM_FOLLOW = 12;
 const ZOOM_SETTLED = 0.001;
 const PAN_SETTLED = 0.002;
-/** The haze begins past the middle of the view and thickens toward the far water: metres beyond the point the camera looks at. */
-const HAZE_NEAR = 4;
-const HAZE_FAR = 95;
+/** The haze begins far beyond the islands in view and softens only the distant sea horizon. */
+const HAZE_NEAR = 52;
+const HAZE_FAR = 220;
 /** Shadows are cast over this many metres more than the picture shows, for what stands outside it and shades what is in it. */
 const SHADOW_MARGIN = 9;
 /** Frames apart the sun's shadows are cast again while neither the view nor the sun moves. */
-const SHADOW_STILL_EVERY = 4;
+const SHADOW_STILL_EVERY = 12;
 
 /**
- * Shade where things meet (N8AO's look): how far it reaches, how deep in front of a surface something still shades it
- * (a wall over the lawn at its foot), how strongly it darkens, toward what colour.
+ * Soft contact shade where surfaces meet: tighter radius and gentler power so close-ups never turn muddy or scorched.
  */
-const SHADE = { radius: 1.3, thickness: 3, power: 2.4, color: new Color('#241538') } as const;
+const SHADE = { radius: 0.72, thickness: 1.6, power: 1.4, color: new Color('#2d384c') } as const;
 /**
- * The glow of what is brighter than white: how much, how wide, from what brightness and how softly it begins. Three's
- * glow adds five blurred sizes of the bright part, each nearly whole, where the composer's spread one over its sizes:
- * less of it, and weighted toward the smaller sizes, gives a lamp's halo the size it had.
+ * The glow of what is truly emissive (lamps, windows, fire): threshold kept well above sunlit walls and foliage so
+ * daylight highlights never blow out.
  */
-const GLOW = { strength: 0.3, radius: 0.35, threshold: 1.05, soft: 0.3 } as const;
-/** A little more colour after the film's roll-off: each colour moves from the grey of the three this share further away. */
-const SATURATE = 1 / (1.001 - 0.14) - 1;
+const GLOW = { strength: 0.2, radius: 0.32, threshold: 1.45, soft: 0.18 } as const;
+/** Subtle post-film colour lift without clipping sunlit highlights. */
+const SATURATE = 1 / (1.001 - 0.05) - 1;
 /** The corners darkened: from how far out, and how much (lightly: a clear sea runs bright to the picture's edges). */
 const VIGNETTE = { offset: 0.3, darkness: 0.26 } as const;
 
@@ -163,7 +162,12 @@ function darkroom(renderer: WebGPURenderer, scene: Scene, camera: OrthographicCa
   const shown = mix(vivid, color.rgb.min(1), screen);
   // Turned round, not with its edges given the other way about: Metal leaves a smoothstep from high to low undefined.
   const corners = float(1).sub(smoothstep(VIGNETTE.offset * 0.799, 0.8, distance(screenUV, vec2(0.5)).mul(VIGNETTE.darkness + VIGNETTE.offset)));
-  const pipeline = new RenderPipeline(renderer, vec4(shown.mul(corners), 1));
+  // Convert to sRGB once before FXAA (FXAA expects sRGB input) and disable pipeline's automatic output conversion.
+  const srgb = renderOutput(vec4(shown.mul(corners), 1), NoToneMapping);
+  const smoothed = fxaa(srgb);
+  parts.push(srgb, smoothed);
+  const pipeline = new RenderPipeline(renderer, smoothed);
+  pipeline.outputColorTransform = false;
   return {
     pipeline,
     shot,
@@ -451,7 +455,7 @@ export function Look({ frame, snap = false, gaze = UNTOUCHED, inset = UNCOVERED,
     stood.sun.copy(light.position);
     stood.reach = reach;
     light.shadow.autoUpdate = false;
-    if (frames.current < 4 || frames.current % (sunMoved ? 2 : SHADOW_STILL_EVERY) === 1) light.shadow.needsUpdate = true;
+    if (frames.current < 4 || frames.current % (sunMoved ? 3 : SHADOW_STILL_EVERY) === 1) light.shadow.needsUpdate = true;
   });
 
   // The picture is developed after everything in it has moved for the frame, in place of R3F's own drawing.
@@ -459,10 +463,10 @@ export function Look({ frame, snap = false, gaze = UNTOUCHED, inset = UNCOVERED,
 
   // The shadow map keeps the size the canvas began with: a slower look taken up later does not make it again (three
   // would let go of the old one while a frame still drew with it).
-  const [map] = useState(() => (fine ? 4096 : 2048));
+  const [map] = useState(() => (fine ? 2048 : 1024));
   return (
     <>
-      <directionalLight ref={sun} castShadow intensity={mood.sunPower} color={mood.sun} shadow-mapSize={[map, map]} shadow-bias={-0.0004} shadow-normalBias={0.05} shadow-radius={2.2}>
+      <directionalLight ref={sun} castShadow intensity={mood.sunPower} color={mood.sun} shadow-mapSize={[map, map]} shadow-bias={-0.00025} shadow-normalBias={0.035} shadow-radius={2.4}>
         <orthographicCamera attach="shadow-camera" args={[-12, 12, 12, -12, 1, SUN_DISTANCE * 2 + 40]} />
       </directionalLight>
       <Ocean mood={mood} sky={sky} islands={islands} quality={quality} />

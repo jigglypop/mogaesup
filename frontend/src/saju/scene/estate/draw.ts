@@ -101,36 +101,59 @@ function leavesOf(species: Species, season: Season): { leaves: Palette; density:
 }
 
 /**
- * A fir as plants.conifer draws it, its boughs as many as the Builder's density allows and as much larger: the same
- * cone of needles from afar for a fraction of the sprays.
+ * A soft sculpted evergreen as plants.conifer draws it, its puffs scaled to the Builder's density for afar woods.
  */
 function leanConifer(b: Builder, at: V3, look: { height: number; radius: number; needles: Palette; tiers?: number }): void {
-  const { height, radius, needles, tiers = 6 } = look;
+  const { height, radius, needles, tiers = 4 } = look;
   const thin = Math.min(1, b.density);
+  const grow = 1 / Math.sqrt(Math.max(0.25, thin));
+  const levels = Math.max(3, Math.min(4, Math.round(tiers * 0.72)));
   b.group(at, () => {
-    const girth = height * 0.03;
-    b.limb([[0, -0.15, 0], [0, height * 0.5, 0], [0, height * 0.98, 0]], [girth * 1.7, girth * 0.8, girth * 0.12], '#5f4332', { surface: 'bark', rough: 0.95 });
-    const foot = height * 0.16;
-    b.cone(radius * 0.72, height - foot, [0, foot + (height - foot) / 2, 0], toned(needles[0]!, 0.4), { rough: 1, sides: 10 });
-    const count = Math.round(radius * height * 150 * thin);
-    const grow = 1 / Math.sqrt(thin);
-    for (let index = 0; index < count; index++) {
-      const up = 1 - Math.sqrt(1 - b.random() * 0.98);
-      const tier = (up * tiers) % 1;
-      const ring = radius * (1 - up) * (1.12 - tier * 0.4) * b.between(0.72, 1.02) + 0.04;
-      const angle = b.between(0, TAU);
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-      const shade = (0.66 + (1 - tier) * 0.34) * b.between(0.88, 1.08);
-      const lean = Math.hypot(cos, -0.2 + up * 0.9, sin);
-      const outLength = Math.hypot(cos, 0.5, sin);
-      b.sprig('needle', [cos * ring, foot + (height - foot) * up, sin * ring], b.between(0.3, 0.44) * grow, b.pick(needles), [cos / lean, (-0.2 + up * 0.9) / lean, sin / lean], b.between(0, TAU), [cos / outLength, 0.5 / outLength, sin / outLength], shade);
+    const girth = height * 0.034;
+    const foot = height * 0.22;
+    const span = height - foot;
+    b.limb([[0, -0.15, 0], [0, foot + span * 0.45, 0], [0, foot + span * 0.82, 0]], [girth * 1.75, girth * 0.85, girth * 0.24], '#5f4332', { surface: 'bark', rough: 0.95 });
+    const total = Math.round(radius * height * 28 * thin);
+    for (let level = 0; level < levels; level++) {
+      const frac = level / Math.max(1, levels - 1);
+      const y = foot + span * (0.18 + frac * 0.68);
+      const r = radius * (0.84 - frac * 0.44);
+      const flat = 0.62 + frac * 0.22;
+      b.ball(r * 0.84, [0, y, 0], toned(needles[0]!, 0.56 + frac * 0.12), { scale: [1, flat, 1], rough: 0.95, detail: 14 });
+      const weight = (1.35 - frac * 0.7) / levels;
+      const tufts = Math.max(5, Math.round(total * weight));
+      for (let index = 0; index < tufts; index++) {
+        const dy = b.between(-1, 1);
+        const ny = dy < -0.3 ? -0.3 + (-0.3 - dy) * 0.5 : dy;
+        const turn = b.between(0, TAU);
+        const horiz = Math.sqrt(Math.max(0, 1 - ny * ny));
+        const wx = Math.cos(turn) * horiz;
+        const wz = Math.sin(turn) * horiz;
+        const depth = Math.sqrt(b.random());
+        const shell = 0.66 + depth * 0.28;
+        const outLen = Math.hypot(wx, ny / flat, wz) || 1;
+        const ox = wx / outLen;
+        const oy = ny / flat / outLen;
+        const oz = wz / outLen;
+        const upLen = Math.hypot(ox, oy + 0.45, oz) || 1;
+        const shade = (0.74 + depth * 0.26) * (0.84 + (ny * 0.5 + 0.5) * 0.24);
+        b.sprig(
+          'needle',
+          [wx * r * shell, y + ny * r * flat * shell, wz * r * shell],
+          b.between(0.56, 0.78) * grow,
+          b.pick(needles),
+          [ox / upLen, (oy + 0.45) / upLen, oz / upLen],
+          b.between(0, TAU),
+          [ox, oy, oz],
+          shade,
+        );
+      }
     }
   });
 }
 
 /**
- * A tree of its species in the season. `thin` below 1 draws its crown with fewer, larger sprays that cover it about as
+ * A tree of its species in the season. `thin` below 1 draws its crown with fewer, larger puffs that cover it about as
  * fully: for a wood seen mostly from afar, at a fraction of the leaves.
  */
 function plantTree(b: Builder, at: V3, spec: { species: Species; height: number; spread: number }, season: Season, thin = 1): void {
@@ -139,12 +162,12 @@ function plantTree(b: Builder, at: V3, spec: { species: Species; height: number;
   const before = b.density;
   b.density = before * thin;
   if (species === 'fir') leanConifer(b, at, { height, radius: spread / 2, needles: leaves });
-  else if (species === 'cypress') leanConifer(b, at, { height, radius: spread / 2, needles: leaves, tiers: 8 });
+  else if (species === 'cypress') leanConifer(b, at, { height, radius: spread / 2, needles: leaves, tiers: 5 });
   else if (species === 'pine') pine(b, at, { height, spread, needles: leaves });
   else if (species === 'birch') birch(b, at, { height, leaves });
   else if (species === 'willow') willow(b, at, { height, spread, leaves });
   else if (species === 'bamboo') bamboo(b, at, { canes: 11, height, reach: spread / 2 });
-  else tree(b, at, { height, spread, bark: species === 'persimmon' ? '#4f4036' : '#5a4636', leaves, lobes: 5, density, leaf: 0.27 / Math.sqrt(thin), ...(species === 'persimmon' && season.key === 'autumn' ? { fruit: '#f08a2a' } : {}) });
+  else tree(b, at, { height, spread, bark: species === 'persimmon' ? '#4f4036' : '#5a4636', leaves, lobes: 5, density, leaf: 0.56 / Math.sqrt(thin), ...(species === 'persimmon' && season.key === 'autumn' ? { fruit: '#f08a2a' } : {}) });
   b.density = before;
 }
 
@@ -184,8 +207,8 @@ function fruitTree(b: Builder, at: V3, kind: FruitKind, state: TreeState | undef
     bark: '#5a4636',
     leaves,
     lobes: 4,
-    flat: 0.72,
-    leaf: 0.24,
+    flat: 0.78,
+    leaf: 0.46,
     density: bare ? 0.35 : Math.max(0.5, season.foliage),
     ...(state === 'blossom' ? { blooms: { colors: look.blossom, share: 0.85, size: 0.18 } } : {}),
     ...(state === 'bud' ? { blooms: { colors: look.blossom, share: 0.5, size: 0.07 } } : {}),

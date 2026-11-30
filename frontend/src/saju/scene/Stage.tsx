@@ -128,11 +128,10 @@ export async function createRenderer({ canvas }: { canvas?: unknown }): Promise<
 }
 
 /**
- * The most device pixels the canvas draws to a CSS pixel. On a screen of twice the pixels the darkroom's passes (shade,
- * glow) and every leaf would be drawn four times over; at one and a half the picture reads as sharp for a little more
- * than half of that.
+ * The most device pixels the canvas draws to a CSS pixel. Capped at 1.25 to keep full-screen post-processing (GTAO,
+ * bloom) and ocean shading cool on high-DPI displays while remaining crisp.
  */
-const MOST_DPR = 1.5;
+const MOST_DPR = 1.25;
 
 /** Shadows from the sun, softened by sampling about each point (see the sun's `shadow-radius`). */
 export const SHADOWS = { enabled: true, type: PCFShadowMap } as const;
@@ -489,10 +488,10 @@ function glimpseKey(village: string, frame: Frame, inset: Inset, area: { width: 
  * when nothing moves but what the page changes (another home built, a frame to go to).
  */
 const MOVING_FPS = 60;
-const LIVING_FPS = 30;
+const LIVING_FPS = 20;
 const STILL_FPS = 4;
 /** How long after the camera last moved, or the viewer's hand was on the picture, the canvas keeps the moving pace. */
-const MOVING_FOR_MS = 1200;
+const MOVING_FOR_MS = 800;
 
 /**
  * Draws the canvas (its frame loop is R3F's `never`, each frame drawn with `advance`) as the screen refreshes, up to
@@ -512,6 +511,7 @@ function Cadence({ running, still, touched }: { running: boolean; still: boolean
     let last = -Infinity;
     const tick = (now: number) => {
       frame = requestAnimationFrame(tick);
+      if (document.hidden) return;
       const moved = Math.max(works?.activeAt ?? 0, touched.current ?? 0);
       const moving = !works || !works.shown || now - moved < MOVING_FOR_MS;
       const fps = moving ? MOVING_FPS : still ? STILL_FPS : LIVING_FPS;

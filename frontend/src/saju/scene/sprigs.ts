@@ -4,7 +4,7 @@ import { attribute, cos, mat4, max, mix, normalize, normalLocal, normalViewGeome
 import { MeshStandardNodeMaterial, type Node, type NodeBuilder } from 'three/webgpu';
 
 import type { SprigKind } from './build';
-import { noise3, rng } from './noise';
+import { noise3 } from './noise';
 import { surfaceMaps } from './surfaces';
 
 // The small shapes a garden is made of by the thousand: a spray of leaves, a tuft of grass, a flower, a stone. Each is
@@ -38,49 +38,36 @@ function finished(from: Sheet): BufferGeometry {
   return geometry;
 }
 
-/** A leaf from `base` out along `along`, `length` long and `width` wide, creased down its middle. */
-function leaf(into: Sheet, base: Vector3, along: Vector3, length: number, width: number, shade: number): void {
-  const side = new Vector3(0, 1, 0).cross(along);
-  if (side.lengthSq() < 0.01) side.set(1, 0, 0);
-  side.normalize();
-  const face = new Vector3().crossVectors(along, side);
-  const mid = base.clone().addScaledVector(along, length * 0.45);
-  const left = mid.clone().addScaledVector(side, -width / 2).addScaledVector(face, width * 0.22);
-  const right = mid.clone().addScaledVector(side, width / 2).addScaledVector(face, width * 0.22);
-  const tip = base.clone().addScaledVector(along, length);
-  triangle(into, base, right, tip, shade);
-  triangle(into, base, tip, left, shade * 0.93);
+/**
+ * A smooth, sculpted 3D foliage pillow: an icosphere with welded vertices and soft organic noise so crowns read as
+ * lush, rounded 3D meshes with zero sharp corners or flat paper cards.
+ */
+function foliagePuff(seed: number, stretch: readonly [number, number, number], lumpiness: number): BufferGeometry {
+  const geometry = mergeVertices(new IcosahedronGeometry(0.48, 1).deleteAttribute('normal').deleteAttribute('uv'));
+  const position = geometry.getAttribute('position');
+  const point = new Vector3();
+  const tints = new Float32Array(position.count * 4);
+  for (let index = 0; index < position.count; index++) {
+    point.fromBufferAttribute(position, index);
+    const lump = 0.86 + noise3(point.x * 2.2 + seed, point.y * 2.2, point.z * 2.2, seed) * lumpiness;
+    point.set(point.x * stretch[0] * lump, point.y * stretch[1] * lump, point.z * stretch[2] * lump);
+    position.setXYZ(index, point.x, point.y, point.z);
+    const shade = 0.84 + (point.y / (0.48 * stretch[1]) + 1) * 0.13;
+    tints.set([shade, shade, shade, 0], index * 4);
+  }
+  geometry.setAttribute('tint', new BufferAttribute(tints, 4));
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
-/** A spray of leaves about its stem's end, about one metre across (a copy is scaled down to a hand's width). */
+/** A plump, rounded 3D cluster of broad-leaved foliage. */
 function leafSpray(): BufferGeometry {
-  const random = rng(11);
-  const into = sheet();
-  for (let index = 0; index < 7; index++) {
-    const turn = (index / 7) * Math.PI * 2 + random() * 0.6;
-    const lift = -0.15 + random() * 0.95;
-    const along = new Vector3(Math.cos(turn), lift, Math.sin(turn)).normalize();
-    const base = along.clone().multiplyScalar(random() * 0.16);
-    leaf(into, base, along, 0.42 + random() * 0.2, 0.26 + random() * 0.1, 0.86 + random() * 0.28);
-  }
-  return finished(into);
+  return foliagePuff(11, [1.08, 0.94, 1.08], 0.24);
 }
 
-/** A tuft of pine needles fanning from its twig. */
+/** A soft, layered 3D evergreen foliage cushion. */
 function needleSpray(): BufferGeometry {
-  const random = rng(13);
-  const into = sheet();
-  for (let index = 0; index < 14; index++) {
-    const turn = (index / 14) * Math.PI * 2 + random() * 0.4;
-    const lift = 0.15 + random() * 0.85;
-    const along = new Vector3(Math.cos(turn) * (1 - lift * 0.5), lift, Math.sin(turn) * (1 - lift * 0.5)).normalize();
-    const side = new Vector3(-along.z, 0, along.x).normalize().multiplyScalar(0.035);
-    const base = new Vector3();
-    const tip = along.clone().multiplyScalar(0.5 + random() * 0.14);
-    const shade = 0.8 + random() * 0.4;
-    triangle(into, base.clone().sub(side), base.clone().add(side), tip, shade);
-  }
-  return finished(into);
+  return foliagePuff(13, [1.16, 0.8, 1.16], 0.22);
 }
 
 /** A flower seen from above: petals about a yellow heart, cupped a little. */
@@ -181,7 +168,7 @@ const SHAPES: Record<SprigKind, () => BufferGeometry> = { leaf: leafSpray, needl
  */
 const MANNER: Record<Exclude<SprigKind, 'rock' | 'pebble'>, { sway: number; soft: number; rough: number }> = {
   leaf: { sway: 0.016, soft: 0.72, rough: 0.72 },
-  needle: { sway: 0.012, soft: 0.6, rough: 0.8 },
+  needle: { sway: 0.012, soft: 0.62, rough: 0.78 },
   bloom: { sway: 0.006, soft: 0.6, rough: 0.7 },
   frond: { sway: 0.032, soft: 0.5, rough: 0.7 },
   pad: { sway: 0, soft: 0, rough: 0.35 },
@@ -274,7 +261,8 @@ export function sprigMaterial(kind: SprigKind): Material {
     stone.castShadowPositionNode = placed;
     material = stone;
   } else {
-    const leafy = new SprigMaterial({ roughness: MANNER[kind].rough, side: kind === 'puff' ? FrontSide : DoubleSide });
+    const solid = kind === 'puff' || kind === 'leaf' || kind === 'needle';
+    const leafy = new SprigMaterial({ roughness: MANNER[kind].rough, side: solid ? FrontSide : DoubleSide });
     leafy.colorNode = LEAFY.color;
     leafy.positionNode = LEAFY.position;
     leafy.castShadowPositionNode = LEAFY.shadow;

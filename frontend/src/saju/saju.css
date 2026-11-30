@@ -31,7 +31,7 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 /* The title in the top bar: the home's mark, whose 섬 it is, and TODAY and TOTAL as one counts its visitors. What
    the bar has no room for is cut at the pill's edge, never drawn over the actions beside it. */
 .mg-saju-bar { gap: 10px; min-width: 0; padding: 0 16px 0 7px; overflow: hidden; }
-.mg-saju-bar-mark { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 12px; background: var(--el-soft); color: var(--el-ink); }
+.mg-saju-bar-mark { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 12px; border: 1px solid var(--mg-line); background: color-mix(in srgb, var(--mg-primary-soft) 55%, var(--mg-glass-strong)); color: var(--mg-ink); overflow: hidden; }
 .mg-saju-bar-title { min-width: 0; overflow: hidden; font-size: 15px; font-weight: 850; letter-spacing: -0.02em; text-overflow: ellipsis; white-space: nowrap; }
 .mg-saju-visits { margin: 0; font-family: var(--mg-mono); font-size: 12.5px; color: var(--mg-muted); white-space: nowrap; }
 .mg-saju-visits b { color: var(--mg-ink); }
@@ -90,26 +90,74 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 /* The people walking the island: a name over each, and what they say in a glass balloon above it. */
 .mg-saju-walkers { position: absolute; inset: 0; overflow: hidden; overflow: clip; pointer-events: none; }
 .mg-saju-walker { position: absolute; top: 0; left: 0; display: grid; justify-items: center; gap: 5px; }
-/* A name stands on its own colour, whatever lies behind it (a sunlit lawn, snow, the night's water): each one's colour
-   with the ink that reads on it, and the viewer's own in their element's deep ink with the page's paper on it. */
+/* Frosted glass name tags over walkers: crisp, translucent, zero heavy solid fills. */
 .mg-saju-walker-name {
-  padding: 3px 10px 4px;
-  border: 1.5px solid color-mix(in srgb, var(--tag, var(--mg-ink)) 70%, #10091f);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 5px;
+  border: 1px solid color-mix(in srgb, #ffffff 68%, var(--mg-hair-strong));
   border-radius: 999px;
-  background: var(--tag, var(--mg-ink));
-  color: var(--tag-ink, var(--mg-surface));
+  background: color-mix(in srgb, var(--mg-glass-strong) 78%, transparent);
+  color: var(--mg-ink);
   font-size: 13px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-weight: 750;
+  letter-spacing: -0.015em;
   white-space: nowrap;
-  box-shadow: 0 2px 6px rgba(16, 9, 31, 0.3);
+  backdrop-filter: blur(18px) saturate(1.7);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  box-shadow:
+    0 8px 22px rgba(18, 22, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
 }
-.mg-saju-walker-name:has(.mg-saju-walker-face) { display: inline-flex; align-items: center; gap: 5px; padding-left: 3px; }
-.mg-saju-walker-face { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+.mg-saju-walker:not([data-own]) .mg-saju-walker-name:not(:has(.mg-saju-walker-face))::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--tag, var(--mg-primary));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tag, var(--mg-primary)) 25%, transparent);
+}
+.mg-saju-walker-name:has(.mg-saju-walker-face) { padding-left: 4px; }
+.mg-saju-walker-face {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 1px 4px rgba(18, 22, 42, 0.18);
+}
 .mg-saju-walker[data-own] .mg-saju-walker-name {
-  background: var(--el-ink, var(--mg-ink));
-  color: var(--mg-surface);
-  border-color: var(--el, var(--mg-primary));
+  padding: 5px 13px;
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--mg-glass-strong) 92%, #ffffff),
+    color-mix(in srgb, var(--mg-primary-soft) 55%, var(--mg-glass-strong))
+  );
+  color: var(--mg-ink);
+  font-weight: 800;
+  box-shadow:
+    0 10px 26px rgba(20, 26, 56, 0.2),
+    0 0 0 1px color-mix(in srgb, var(--mg-primary) 20%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.mg-saju-walker[data-own] .mg-saju-walker-name:has(.mg-saju-walker-face) { padding-left: 4px; }
+:root[data-theme='dark'] .mg-saju-walker-name {
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(24, 26, 48, 0.68);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+:root[data-theme='dark'] .mg-saju-walker[data-own] .mg-saju-walker-name {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: linear-gradient(135deg, rgba(46, 48, 86, 0.78), rgba(28, 30, 56, 0.72));
+  box-shadow:
+    0 10px 28px rgba(0, 0, 0, 0.44),
+    0 0 0 1px color-mix(in srgb, var(--mg-primary) 34%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 /* Balloons reuse minihome/balloons.css; keep them above the name without the layer's absolute placement. */
 .mg-saju-walker > .mg-balloon { position: relative; left: auto; top: auto; margin-bottom: 2px; }
@@ -170,14 +218,18 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
   left: 0;
   display: grid;
   justify-items: center;
-  padding: 5px 11px 6px;
-  border: 2px solid var(--mg-ink);
-  border-radius: 10px;
-  background: var(--mg-glass-strong);
-  box-shadow: 3px 3px 0 var(--mg-saju-edge);
+  padding: 6px 13px 7px;
+  border: 1px solid var(--mg-line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--mg-glass-strong) 84%, transparent);
+  backdrop-filter: var(--mg-blur-menu);
+  -webkit-backdrop-filter: var(--mg-blur-menu);
+  box-shadow:
+    0 8px 24px rgba(18, 22, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
   color: var(--mg-ink);
   font-size: 14px;
-  font-weight: 850;
+  font-weight: 800;
   line-height: 1.2;
   text-decoration: none;
   white-space: nowrap;
@@ -186,15 +238,28 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
   /* Out of sight, and out of the pointer's and the keyboard's reach, until the canvas has put it over its island. */
   opacity: 0;
   visibility: hidden;
-  transition: opacity 0.3s ease;
+  transition: opacity 0.3s ease, transform 0.18s ease, background 0.18s ease;
 }
 .mg-saju-pin[data-placed] { opacity: 1; visibility: visible; }
 .mg-saju-pin.is-closed { display: flex; align-items: center; gap: 4px; color: var(--mg-muted); cursor: default; }
 .mg-saju-pin.is-closed svg { width: 13px; height: 13px; }
-.mg-saju-pin small { font-size: 11.5px; font-weight: 750; color: var(--el-ink); }
-.mg-saju-pin::before { content: ''; position: absolute; left: 50%; bottom: -7px; width: 8px; height: 8px; margin-left: -4px; background: var(--el); border: 2px solid var(--mg-ink); border-radius: 2px; }
+.mg-saju-pin small { font-size: 11.5px; font-weight: 700; color: var(--mg-muted); }
+.mg-saju-pin::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  transform: rotate(45deg);
+  background: color-mix(in srgb, var(--mg-glass-strong) 92%, transparent);
+  border-right: 1px solid var(--mg-line);
+  border-bottom: 1px solid var(--mg-line);
+  border-radius: 0 0 2px 0;
+}
 @media (hover: hover) {
-  .mg-saju-pin:not(.is-closed):hover { background: var(--mg-card); }
+  .mg-saju-pin:not(.is-closed):hover { background: var(--mg-glass-strong); }
 }
 
 /* What 궁합 found, said over the two homes, in the middle of the open water. A drag across it turns the picture. */
@@ -206,14 +271,16 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
   left: 50%;
   width: max-content;
   max-width: calc(100% - var(--mg-edge) * 3);
-  padding: 10px 16px;
+  padding: 10px 18px;
   transform: translateX(-50%);
-  border: 2px solid var(--mg-ink);
-  border-radius: 12px;
-  background: var(--mg-glass-strong);
-  box-shadow: 4px 4px 0 var(--mg-saju-edge);
-  font-size: 15px;
-  font-weight: 850;
+  border: 1px solid var(--mg-line);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mg-glass-strong) 86%, transparent);
+  backdrop-filter: var(--mg-blur);
+  -webkit-backdrop-filter: var(--mg-blur);
+  box-shadow: var(--mg-shadow-soft);
+  font-size: 14.5px;
+  font-weight: 800;
   letter-spacing: -0.02em;
   text-align: center;
   animation: mg-saju-pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
@@ -300,10 +367,15 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
    panel's own button was: fixed to the window, out of the row. Under a sheet the row keeps it (see below). */
 .mg-saju-panel-open { position: fixed; top: calc(var(--mg-edge) + 72px); right: var(--mg-edge); max-width: var(--mg-side); }
 .mg-saju-panel-open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The tab menu, the open tab in the home's colour. */
-.mg-saju-menu { display: flex; gap: 4px; margin-right: 44px; padding: 4px; border-radius: 16px; background: var(--mg-tint); }
-.mg-saju-menu a { flex: 1; display: grid; place-items: center; height: 38px; border-radius: 12px; color: var(--mg-muted); font-size: 14px; font-weight: 800; text-decoration: none; transition: color 0.15s, background 0.15s; }
-.mg-saju-menu a[aria-current='page'] { background: var(--el); color: var(--mg-accent-ink); box-shadow: 2px 2px 0 var(--mg-saju-edge); }
+/* The tab menu, the open tab elevated in crisp frosted glass. */
+.mg-saju-menu { display: flex; gap: 4px; margin-right: 44px; padding: 4px; border: 1px solid var(--mg-hair); border-radius: 16px; background: var(--mg-tint); }
+.mg-saju-menu a { flex: 1; display: grid; place-items: center; height: 38px; border-radius: 12px; color: var(--mg-muted); font-size: 14px; font-weight: 750; text-decoration: none; transition: color 0.15s, background 0.15s, box-shadow 0.15s; }
+.mg-saju-menu a[aria-current='page'] {
+  background: var(--mg-glass-strong);
+  color: var(--mg-ink);
+  font-weight: 850;
+  box-shadow: 0 3px 10px rgba(20, 24, 48, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+}
 @media (hover: hover) {
   .mg-saju-menu a:hover:not([aria-current='page']) { color: var(--mg-ink); }
 }
@@ -314,7 +386,18 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-side .mg-heading { display: flex; align-items: baseline; gap: 6px; }
 .mg-saju-side .mg-heading b { color: var(--el-ink); }
 .mg-saju-side .mg-heading small { font-size: 13px; font-weight: 650; color: var(--mg-muted); }
-.mg-saju-card { display: grid; gap: 10px; padding: 14px; background: var(--mg-card); border: 1px solid var(--mg-hair); border-radius: var(--mg-r-card); }
+.mg-saju-card {
+  display: grid;
+  gap: 10px;
+  padding: 15px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--mg-glass-strong) 82%, transparent), color-mix(in srgb, var(--mg-card) 68%, transparent));
+  border: 1px solid var(--mg-line);
+  border-radius: var(--mg-r-card);
+  box-shadow: 0 6px 20px rgba(20, 24, 48, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+:root[data-theme='dark'] .mg-saju-card {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
 .mg-care-item { display: grid; gap: 8px; padding-block-start: 10px; border-block-start: 1px solid var(--mg-hair); }
 .mg-care-item h3, .mg-care-item p { margin: 0; }
 .mg-care-item h3 { font-size: 1rem; }
@@ -327,15 +410,66 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-care-picture img { width: 100%; height: 100%; object-fit: contain; }
 
 .mg-saju-who { position: relative; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; }
-.mg-saju-who-mark { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; background: var(--el-soft); color: var(--el-ink); box-shadow: 3px 3px 0 var(--mg-saju-edge); }
+.mg-saju-who-mark {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  border: 1px solid var(--mg-line);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--mg-glass-strong) 92%, #ffffff), color-mix(in srgb, var(--mg-primary-soft) 50%, var(--mg-card)));
+  color: var(--mg-ink);
+  box-shadow: 0 6px 16px rgba(20, 24, 48, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+}
 /* The owner's profile picture, in the element's mark (the bar, the story's first card) and in the profile card. */
 .mg-saju-avatar { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
-.mg-saju-avatar-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
-.mg-saju-avatar-edit .mg-saju-avatar { width: 64px; height: 64px; border-radius: 16px; border: 2px solid var(--mg-ink); box-shadow: 3px 3px 0 var(--mg-saju-edge); }
-.mg-saju-avatar.is-empty { background: var(--el-soft, var(--mg-card)); }
+.mg-saju-profile { gap: 12px; }
+.mg-saju-profile-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--mg-line);
+  border-radius: 16px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--mg-glass-strong) 86%, #ffffff), color-mix(in srgb, var(--mg-primary-soft) 45%, var(--mg-card)));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+:root[data-theme='dark'] .mg-saju-profile-hero {
+  background: linear-gradient(135deg, rgba(44, 44, 78, 0.65), rgba(26, 26, 48, 0.55));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.mg-saju-avatar-edit { display: grid; gap: 6px; min-width: 0; }
+.mg-saju-profile-identity { display: grid; gap: 1px; min-width: 0; }
+.mg-saju-profile-identity strong { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; color: var(--mg-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-saju-profile-identity span { font-size: 12.5px; font-weight: 650; color: var(--mg-muted); }
+.mg-saju-profile-photo-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.mg-saju-profile-avatar-frame {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  border-radius: 20px;
+  border: 1.5px solid var(--mg-line);
+  background: color-mix(in srgb, var(--mg-primary-soft) 65%, var(--mg-glass-strong));
+  box-shadow: 0 8px 20px rgba(20, 24, 48, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: var(--mg-primary);
+  font-size: 22px;
+  font-weight: 800;
+}
+.mg-saju-avatar.is-empty { display: grid; place-items: center; background: transparent; }
+.mg-saju-profile .mg-field {
+  border-color: var(--mg-hair-strong);
+  background: color-mix(in srgb, var(--mg-field) 84%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
 .mg-saju-who-text { display: grid; gap: 8px; min-width: 0; }
 .mg-saju-who-edit { justify-self: start; }
-.mg-saju-badge { font-size: 16px; font-weight: 850; letter-spacing: -0.025em; line-height: 1.3; color: var(--el-ink); }
+.mg-saju-badge { font-size: 16px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.3; color: var(--mg-ink); }
 .mg-saju-notes { display: flex; flex-wrap: wrap; gap: 5px; margin: 0; padding: 0; list-style: none; }
 .mg-saju-notes .mg-chip { height: 26px; padding: 0 9px; }
 
