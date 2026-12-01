@@ -39,17 +39,6 @@ function GoogleMark() {
   );
 }
 
-function KakaoMark() {
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
-      <path
-        fill="currentColor"
-        d="M12 3C6.48 3 2 6.58 2 11c0 2.84 1.87 5.33 4.68 6.74-.2.74-.74 2.68-.85 3.1-.13.52.19.51.4.37.17-.11 2.66-1.8 3.74-2.53.66.1 1.34.15 2.03.15 5.52 0 10-3.58 10-8s-4.48-8-10-8z"
-      />
-    </svg>
-  );
-}
-
 /**
  * `/`: sign in or sign up. Afterwards, and for a visitor already signed in, it goes back to `?next=` (a path on this
  * site the sign-in link came from) or else to their own island.
@@ -60,15 +49,10 @@ export function AuthPage() {
   const [params] = useSearchParams();
   const next = returnPath(params.get('next'));
   const [mode, setMode] = useState<Mode>('login');
-  const [error, setError] = useState(() => {
-    if (params.get('google') === 'failed') return 'Google 로그인을 다시 시도해 주세요.';
-    if (params.get('kakao') === 'failed') return '카카오 로그인을 다시 시도해 주세요.';
-    return '';
-  });
+  const [error, setError] = useState(() => (params.get('google') === 'failed' ? 'Google 로그인을 다시 시도해 주세요.' : ''));
   const [busy, setBusy] = useState(false);
   const redirecting = useRef(false);
   const [hasGoogle, setHasGoogle] = useState<boolean | null>(null);
-  const [hasKakao, setHasKakao] = useState<boolean | null>(null);
   useEffect(() => {
     // Returning via browser Back from an external OAuth page restores bfcache state with busy=true.
     const release = () => {
@@ -85,7 +69,7 @@ export function AuthPage() {
     };
   }, []);
   useEffect(() => {
-    if (user && (params.get('google') === 'signed_in' || params.get('kakao') === 'signed_in')) announceSignIn();
+    if (user && params.get('google') === 'signed_in') announceSignIn();
   }, [user, params, announceSignIn]);
   useEffect(() => {
     if (status === 'loading' || user) return;
@@ -93,10 +77,6 @@ export function AuthPage() {
     authApi.googleAvailable().then(
       ({ available }) => { if (live) setHasGoogle(available); },
       () => { if (live) setHasGoogle(false); },
-    );
-    authApi.kakaoAvailable().then(
-      ({ available }) => { if (live) setHasKakao(available); },
-      () => { if (live) setHasKakao(false); },
     );
     return () => { live = false; };
   }, [status, user]);
@@ -304,15 +284,6 @@ export function AuthPage() {
             >
               <GoogleMark />
               {mode === 'login' ? 'Google로 로그인' : 'Google로 가입하기'}
-            </button>
-            <button
-              className="mg-btn is-wide mg-kakao-btn"
-              type="button"
-              disabled={busy}
-              onClick={() => void socialSignIn(hasKakao, '카카오 로그인 설정이 아직 완료되지 않았어요.', authApi.kakaoStart)}
-            >
-              <KakaoMark />
-              {mode === 'login' ? '카카오로 로그인' : '카카오로 가입하기'}
             </button>
           </div>
         </section>

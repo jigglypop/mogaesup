@@ -98,31 +98,6 @@ describe('로그인 화면에서 돌아가는 곳', () => {
     await unmount();
   });
 
-  it('카카오 로그인이 설정되면 돌아갈 곳을 넘기고 완료 후 새 세션을 알린다', async () => {
-    me.mockResolvedValueOnce({ user: null });
-    kakaoAvailable.mockResolvedValueOnce({ available: true });
-    kakaoStart.mockRejectedValueOnce(new Error('카카오 실패'));
-    const { container, unmount } = await open('/?next=%2F%40mogae');
-    const kakao = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '카카오로 로그인');
-    expect(kakao).toBeDefined();
-    await act(async () => kakao!.click());
-    expect(kakaoStart).toHaveBeenCalledWith('/@mogae');
-    expect(kakao!.disabled).toBe(false);
-    expect(container.querySelector('[role="alert"]')).not.toBeNull();
-    const signupTab = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '가입하기');
-    await act(async () => signupTab!.click());
-    const kakaoSignup = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '카카오로 가입하기');
-    expect(kakaoSignup).toBeDefined();
-    await unmount();
-
-    me.mockResolvedValueOnce({ user: mogae });
-    const before = localStorage.getItem(SESSION_MARK);
-    const signed = await open('/?kakao=signed_in');
-    expect(where(signed.container)).toBe('/@mogae');
-    expect(localStorage.getItem(SESSION_MARK)).not.toBe(before);
-    await signed.unmount();
-  });
-
   it('next가 없거나 다른 사이트를 가리키면 내 섬으로 간다', async () => {
     // Including paths that only become another site once normalized: before, these threw inside <Navigate>.
     const away = ['https://evil.example/', '//evil.example', '/.//evil.example', '/%2e//evil.example', '/x/..//evil.example/a'];
@@ -228,7 +203,6 @@ describe('로그인 화면', () => {
       '가입하기',
       '로그인',
       'Google로 로그인',
-      '카카오로 로그인',
     ]);
     await unmount();
   });
