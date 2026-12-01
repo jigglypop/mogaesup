@@ -55,6 +55,8 @@ $env:LISTEN_ADDR = "127.0.0.1:$ApiPort"
 $env:APP_ORIGIN = $AppOrigin
 $env:COOKIE_SECURE = 'false'
 $env:MODEL_STORE = Join-Path $projectRoot 'data/local/models'
+if (-not $env:READINGS_MONTHLY) { $env:READINGS_MONTHLY = '0' }
+if (-not $env:PICTURES_MONTHLY) { $env:PICTURES_MONTHLY = '0' }
 if ($FactoryUrl) { $env:FACTORY_URL = $FactoryUrl }
 if (-not $env:RUST_LOG) { $env:RUST_LOG = 'info' }
 # Runs a copy of the build, so cargo can rebuild and test while this server runs.
@@ -64,12 +66,12 @@ $bin = Join-Path $projectRoot 'data/local/bin'
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $exe = Join-Path $bin 'mogaesup-server.exe'
 Copy-Item -LiteralPath (Join-Path $projectRoot 'target/debug/mogaesup-server.exe') -Destination $exe -Force
-$googleEnv = Join-Path (Split-Path -Parent $projectRoot) 'backend\.env'
+$localEnv = Join-Path (Split-Path -Parent $projectRoot) 'backend\.env'
 $loaded = @()
 try {
-  if (Test-Path -LiteralPath $googleEnv) {
-    foreach ($line in Get-Content -Encoding utf8 -LiteralPath $googleEnv) {
-      if ($line -match '^\s*(GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|GOOGLE_REDIRECT_URI)\s*=\s*(.+)$') {
+  if (Test-Path -LiteralPath $localEnv) {
+    foreach ($line in Get-Content -Encoding utf8 -LiteralPath $localEnv) {
+      if ($line -match '^\s*(GOOGLE_CLIENT_ID|GOOGLE_CLIENT_SECRET|GOOGLE_REDIRECT_URI|KAKAO_CLIENT_ID|KAKAO_CLIENT_SECRET|KAKAO_REDIRECT_URI|OPENAI_API_KEY)\s*=\s*(.+)$') {
         $key = $Matches[1]
         if (-not [Environment]::GetEnvironmentVariable($key, 'Process')) {
           [Environment]::SetEnvironmentVariable($key, $Matches[2].Trim().Trim('"').Trim("'"), 'Process')

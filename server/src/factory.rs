@@ -1252,6 +1252,7 @@ mod tests {
         let config = crate::config::Config {
             origins: Vec::new(),
             google: None,
+            kakao: None,
             cookie_secure: false,
             ticket_secret: vec![0; 32],
             models: crate::models::Models::open(models.to_str().unwrap()).unwrap(),

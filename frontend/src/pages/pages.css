@@ -12,31 +12,112 @@
 
 .mg-auth {
   position: relative;
-  /* Its own stacking context, so the blurred island behind it paints above the body's wash. */
+  /* Its own stacking context, so the island sea backdrop behind it paints above the body's wash. */
   isolation: isolate;
   /* The visible height: 100vh on a phone includes the address bar, which would push the card off centre. */
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 24px 16px;
+  padding: 28px 16px;
 }
 .mg-auth::before {
   content: '';
   position: fixed;
   inset: 0;
-  z-index: -1;
-  background: url('/backdrop/forest.webp') center / cover no-repeat;
-  filter: blur(2px) saturate(1.05);
-  transform: scale(1.04);
+  z-index: -2;
+  background: url('/backdrop/island-sea.webp') center / cover no-repeat, linear-gradient(180deg, #9dd8ef 0%, #58b8d1 52%, #2f89ad 100%);
+  transform: scale(1.02);
 }
-:root[data-theme='dark'] .mg-auth::before { filter: blur(2px) brightness(0.5) saturate(1.05); }
-.mg-auth-card { width: min(400px, 100%); display: grid; gap: 18px; padding: 30px; }
-.mg-auth-brand { display: flex; align-items: center; gap: 12px; font-size: 26px; font-weight: 850; letter-spacing: -0.04em; }
-.mg-auth-brand .mg-brand-mark { width: 40px; height: 40px; border-radius: 13px; }
-.mg-auth-brand .mg-brand-mark svg { width: 22px; height: 22px; }
+.mg-auth::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(60vmax 50vmax at 18% 20%, rgba(255, 255, 255, 0.22), transparent 65%),
+    linear-gradient(180deg, rgba(20, 44, 68, 0.08) 0%, rgba(16, 36, 58, 0.24) 100%);
+  pointer-events: none;
+}
+:root[data-theme='dark'] .mg-auth::before { filter: brightness(0.55) saturate(1.05); }
+:root[data-theme='dark'] .mg-auth::after { background: linear-gradient(180deg, rgba(10, 14, 28, 0.36) 0%, rgba(10, 14, 28, 0.62) 100%); }
+.mg-auth-shell {
+  width: min(860px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  gap: 20px;
+  align-items: center;
+}
+.mg-auth-intro {
+  display: grid;
+  gap: 18px;
+  padding: 32px 30px;
+}
+.mg-auth-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.mg-auth-brand-row .mg-brand-mark { width: 46px; height: 46px; border-radius: 15px; flex: none; }
+.mg-auth-brand-row .mg-brand-mark svg { width: 24px; height: 24px; }
+.mg-auth-brand { font-size: 28px; font-weight: 850; letter-spacing: -0.04em; line-height: 1.15; }
+.mg-auth-tagline { margin-top: 2px; font-size: 14px; font-weight: 700; color: var(--mg-primary); }
+.mg-auth-desc { font-size: 15px; line-height: 1.6; color: var(--mg-ink); }
+.mg-auth-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mg-auth-points li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  padding: 12px 14px;
+  border-radius: var(--mg-r-card);
+  background: var(--mg-card);
+  border: 1px solid var(--mg-hair);
+}
+.mg-auth-points b { display: block; font-size: 14px; font-weight: 800; line-height: 1.3; }
+.mg-auth-points small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--mg-muted); }
+.mg-auth-point-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  flex: none;
+}
+.mg-auth-point-icon svg { width: 18px; height: 18px; }
+.mg-auth-point-icon.is-wood { background: var(--mg-wood-soft); color: var(--mg-wood-ink); }
+.mg-auth-point-icon.is-water { background: var(--mg-water-soft); color: var(--mg-water-ink); }
+.mg-auth-point-icon.is-earth { background: var(--mg-earth-soft); color: var(--mg-earth-ink); }
+.mg-auth-card { width: 100%; display: grid; gap: 16px; padding: 30px; }
 .mg-auth-form { display: grid; gap: 14px; }
 .mg-auth-form .mg-btn.is-primary { height: 46px; margin-top: 4px; }
+.mg-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--mg-muted);
+}
+.mg-auth-divider::before,
+.mg-auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--mg-hair-strong);
+}
+.mg-auth-social { display: grid; gap: 10px; }
+.mg-google-btn { height: 44px; gap: 9px; }
+.mg-kakao-btn {
+  height: 44px;
+  gap: 9px;
+  background: #fee500;
+  border-color: transparent;
+  color: #191919;
+}
+@media (hover: hover) {
+  .mg-kakao-btn:hover:not(:disabled) { background: #f5dc00; }
+}
 
 .mg-notice { display: grid; gap: 12px; justify-items: start; max-width: 560px; margin: 40px auto; }
 
@@ -69,6 +150,12 @@
 /* A touch screen: the way in, a page's buttons and the search's own close button, a fingertip (44px) each. */
 @media (pointer: coarse) {
   .mg-auth .mg-tabs > button, .mg-auth .mg-field, .mg-notice .mg-btn, .mg-explore-error .mg-btn, .mg-islands ~ .mg-btn { height: 44px; }
+}
+
+@media (max-width: 860px) {
+  .mg-auth-shell { width: min(440px, 100%); grid-template-columns: 1fr; gap: 14px; }
+  .mg-auth-intro { padding: 24px 22px; gap: 14px; }
+  .mg-auth-points { display: none; }
 }
 
 @media (max-width: 720px) {

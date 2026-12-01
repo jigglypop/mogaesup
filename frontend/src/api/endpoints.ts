@@ -86,6 +86,8 @@ export function homesPath({ limit, before, beforeId, q, scope }: HomeListQuery =
 export const authApi = {
   googleAvailable: () => api<{ available: boolean }>(`/auth/google?origin=${encodeURIComponent(location.origin)}`),
   googleStart: (next: string | null) => api<{ url: string }>('/auth/google', { method: 'POST', body: { next } }),
+  kakaoAvailable: () => api<{ available: boolean }>(`/auth/kakao?origin=${encodeURIComponent(location.origin)}`),
+  kakaoStart: (next: string | null) => api<{ url: string }>('/auth/kakao', { method: 'POST', body: { next } }),
   me: () => api<{ user: User | null }>('/auth/me'),
   register: (body: Registration) => api<{ user: User }>('/auth/register', { method: 'POST', body }),
   login: (body: Credentials) => api<{ user: User }>('/auth/login', { method: 'POST', body }),

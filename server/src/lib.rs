@@ -10,6 +10,7 @@ mod gltf;
 mod google_login;
 pub mod homes;
 pub mod imports;
+mod kakao_login;
 pub mod look_bake;
 pub mod looks;
 pub mod models;
@@ -154,6 +155,8 @@ pub fn router(state: AppState) -> Router {
     let auth = Router::new()
         .route("/google", get(google_login::available).post(google_login::start))
         .route("/google/callback", get(google_login::callback))
+        .route("/kakao", get(kakao_login::available).post(kakao_login::start))
+        .route("/kakao/callback", get(kakao_login::callback))
         .route("/register", post(auth::register))
         .route("/login", post(auth::login))
         .route("/logout", post(auth::logout))

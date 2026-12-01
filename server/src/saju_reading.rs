@@ -652,8 +652,8 @@ mod tests {
     #[test]
     fn the_request_asks_for_a_strict_reading_with_a_ziwei_part_only_for_a_chart_that_has_one() {
         let chart: ReadingChart = serde_json::from_value(fixture("hour")).unwrap();
-        let sent = request(&chart, "gpt-6.1-terra", "low");
-        assert_eq!(sent["model"], "gpt-6.1-terra");
+        let sent = request(&chart, "gpt-6-luna", "low");
+        assert_eq!(sent["model"], "gpt-6-luna");
         assert_eq!(sent["reasoning"], json!({"effort": "low"}));
         assert_eq!(sent["store"], false);
         assert_eq!(sent["input"][0]["role"], "developer");
@@ -668,7 +668,7 @@ mod tests {
             assert!(developer.contains(asked), "{asked}");
         }
         let chart: ReadingChart = serde_json::from_value(fixture("no-hour")).unwrap();
-        let sent = request(&chart, "gpt-6.1-terra", "low");
+        let sent = request(&chart, "gpt-6-luna", "low");
         assert_eq!(sent["text"]["format"]["schema"]["required"], json!(["saju"]));
         assert!(!sent["input"][0]["content"].as_str().unwrap().contains("ziwei"));
     }

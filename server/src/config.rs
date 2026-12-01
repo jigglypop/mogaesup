@@ -18,6 +18,8 @@ pub struct OpenAi {
     pub reading_effort: String,
     /// `OPENAI_PICTURE_MODEL`: the image model an island is drawn again with, on `/images/edits`.
     pub picture_model: String,
+    /// `OPENAI_PICTURE_QUALITY`: `low`, `medium` or `high`. `medium` balances detail and cost.
+    pub picture_quality: String,
     /// Paid calls of each kind allowed per calendar month (UTC) across all members: `READINGS_MONTHLY`,
     /// `PICTURES_MONTHLY`.
     pub readings_monthly: i64,
@@ -33,9 +35,10 @@ impl Default for OpenAi {
         Self {
             api_key: None,
             base_url: "https://api.openai.com/v1".into(),
-            reading_model: "gpt-6.1-terra".into(),
+            reading_model: "gpt-6-luna".into(),
             reading_effort: "low".into(),
-            picture_model: "gpt-image-2.6-sunburst".into(),
+            picture_model: "gpt-image-2.6-flare".into(),
+            picture_quality: "medium".into(),
             readings_monthly: 3000,
             pictures_monthly: 500,
             reading_timeout: Duration::from_secs(6 * 60),
@@ -71,6 +74,11 @@ impl OpenAi {
                 Some(effort) => bail!("OPENAI_READING_EFFORT must be none, low, medium or high, not {effort}"),
             },
             picture_model: model("OPENAI_PICTURE_MODEL", defaults.picture_model)?,
+            picture_quality: match var("OPENAI_PICTURE_QUALITY") {
+                None => defaults.picture_quality,
+                Some(quality) if matches!(quality.as_str(), "low" | "medium" | "high") => quality,
+                Some(quality) => bail!("OPENAI_PICTURE_QUALITY must be low, medium or high, not {quality}"),
+            },
             readings_monthly: monthly("READINGS_MONTHLY", defaults.readings_monthly)?,
             pictures_monthly: monthly("PICTURES_MONTHLY", defaults.pictures_monthly)?,
             ..defaults
@@ -183,6 +191,7 @@ pub struct FactoryToken {
 pub struct Config {
     pub origins: Vec<String>,
     pub google: Option<GoogleLogin>,
+    pub kakao: Option<KakaoLogin>,
     pub cookie_secure: bool,
     pub ticket_secret: Vec<u8>,
     /// Catalog models and pictures: `MODEL_STORE`, an `s3://bucket/prefix` or a local directory.
@@ -233,6 +242,51 @@ impl GoogleLogin {
             return Some(Self { client_id, client_secret, redirect_uri, token_endpoint });
         }
         tracing::warn!("Google sign-in is disabled: configure the site's /api/auth/google/callback URI");
+        None
+    }
+}
+
+#[derive(Clone)]
+pub struct KakaoLogin {
+    pub client_id: String,
+    pub client_secret: Option<String>,
+    pub redirect_uri: reqwest::Url,
+    /// Fixed HTTPS endpoints in production. Tests serve local stand-ins.
+    pub token_endpoint: reqwest::Url,
+    pub userinfo_endpoint: reqwest::Url,
+}
+
+impl KakaoLogin {
+    fn from_env(origins: &[String], secure: bool) -> Option<Self> {
+        let client_id = var("KAKAO_CLIENT_ID")?;
+        let client_secret = var("KAKAO_CLIENT_SECRET");
+        let redirect = var("KAKAO_REDIRECT_URI")?;
+        let uri = reqwest::Url::parse(&redirect).ok();
+        if let Some(redirect_uri) = uri
+            && origins.contains(&redirect_uri.origin().ascii_serialization())
+            && redirect_uri.path() == "/api/auth/kakao/callback"
+            && redirect_uri.query().is_none()
+            && redirect_uri.fragment().is_none()
+            && redirect_uri.username().is_empty()
+            && redirect_uri.password().is_none()
+            && (redirect_uri.scheme() == "https"
+                || (!secure
+                    && redirect_uri.scheme() == "http"
+                    && redirect_uri.host_str().is_some_and(|host| {
+                        host == "localhost"
+                            || host
+                                .trim_matches(['[', ']'])
+                                .parse::<std::net::IpAddr>()
+                                .is_ok_and(|ip| ip.is_loopback())
+                    })))
+        {
+            let token_endpoint =
+                reqwest::Url::parse("https://kauth.kakao.com/oauth/token").expect("fixed Kakao token endpoint");
+            let userinfo_endpoint =
+                reqwest::Url::parse("https://kapi.kakao.com/v2/user/me").expect("fixed Kakao userinfo endpoint");
+            return Some(Self { client_id, client_secret, redirect_uri, token_endpoint, userinfo_endpoint });
+        }
+        tracing::warn!("Kakao sign-in is disabled: configure the site's /api/auth/kakao/callback URI");
         None
     }
 }
@@ -339,6 +393,7 @@ impl Config {
         let factory = factory.transpose()?;
         Ok(Self {
             google: GoogleLogin::from_env(&origins, cookie_secure),
+            kakao: KakaoLogin::from_env(&origins, cookie_secure),
             origins,
             cookie_secure,
             ticket_secret,

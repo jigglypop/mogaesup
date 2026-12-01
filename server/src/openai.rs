@@ -105,8 +105,8 @@ pub struct Image<'a> {
     pub media_type: &'a str,
 }
 
-/// `POST {base}/images/edits` (multipart): `image` drawn again after `prompt`, 1024×1024 at high quality, as WebP. The
-/// picture's bytes, or why there are none.
+/// `POST {base}/images/edits` (multipart): `image` drawn again after `prompt`, 1024×1024 at configured quality, as WebP.
+/// The picture's bytes, or why there are none.
 pub async fn edit_image(
     http: &reqwest::Client,
     openai: &OpenAi,
@@ -118,7 +118,7 @@ pub async fn edit_image(
         ("model", openai.picture_model.as_str()),
         ("prompt", prompt),
         ("size", "1024x1024"),
-        ("quality", "high"),
+        ("quality", openai.picture_quality.as_str()),
         ("output_format", "webp"),
     ];
     let (content_type, body) = multipart(&fields, "image", &image);

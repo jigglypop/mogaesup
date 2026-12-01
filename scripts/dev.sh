@@ -122,7 +122,7 @@ else
   mkdir -p "$bin"
   cp "$root/server/target/debug/mogaesup-server" "$bin/mogaesup-server"
   (
-    for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_REDIRECT_URI; do
+    for key in GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET GOOGLE_REDIRECT_URI KAKAO_CLIENT_ID KAKAO_CLIENT_SECRET KAKAO_REDIRECT_URI; do
       if [[ -z "${!key:-}" ]]; then
         value="$(factory_env "$key")"
         [[ -z "$value" ]] || export "$key=$value"

@@ -9,15 +9,19 @@ import { AuthProvider, SESSION_MARK } from '../../auth/AuthProvider';
 import { expireSession, setSessionOwner, trackUnsaved } from '../../auth/sessionWork';
 import { AuthPage } from '../AuthPage';
 
-const { me, login, register, logout, googleAvailable, googleStart } = vi.hoisted(() => ({
+const { me, login, register, logout, googleAvailable, googleStart, kakaoAvailable, kakaoStart } = vi.hoisted(() => ({
   me: vi.fn<() => Promise<{ user: User | null }>>(),
   login: vi.fn<(body: Credentials) => Promise<{ user: User }>>(),
   register: vi.fn<(body: Registration) => Promise<{ user: User }>>(),
   logout: vi.fn<() => Promise<void>>(),
   googleAvailable: vi.fn(async () => ({ available: false })),
   googleStart: vi.fn<(next: string | null) => Promise<{ url: string }>>(),
+  kakaoAvailable: vi.fn(async () => ({ available: false })),
+  kakaoStart: vi.fn<(next: string | null) => Promise<{ url: string }>>(),
 }));
-vi.mock('../../api/endpoints', () => ({ authApi: { me, login, register, logout, googleAvailable, googleStart } }));
+vi.mock('../../api/endpoints', () => ({
+  authApi: { me, login, register, logout, googleAvailable, googleStart, kakaoAvailable, kakaoStart },
+}));
 
 const mogae: User = { id: 'u1', username: 'mogae', displayName: '모개', role: 'user' };
 
@@ -81,13 +85,42 @@ describe('로그인 화면에서 돌아가는 곳', () => {
     googleAvailable.mockResolvedValueOnce({ available: true });
     googleStart.mockRejectedValueOnce(new Error('로그인 실패'));
     const { container, unmount } = await open('/?next=%2F%40mogae');
-    const google = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Google로 계속하기');
+    const google = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Google로 로그인');
     expect(google).toBeDefined();
     await act(async () => google!.click());
     expect(googleStart).toHaveBeenCalledWith('/@mogae');
     expect(google!.disabled).toBe(false);
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    const signupTab = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '가입하기');
+    await act(async () => signupTab!.click());
+    const googleSignup = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Google로 가입하기');
+    expect(googleSignup).toBeDefined();
     await unmount();
+  });
+
+  it('카카오 로그인이 설정되면 돌아갈 곳을 넘기고 완료 후 새 세션을 알린다', async () => {
+    me.mockResolvedValueOnce({ user: null });
+    kakaoAvailable.mockResolvedValueOnce({ available: true });
+    kakaoStart.mockRejectedValueOnce(new Error('카카오 실패'));
+    const { container, unmount } = await open('/?next=%2F%40mogae');
+    const kakao = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '카카오로 로그인');
+    expect(kakao).toBeDefined();
+    await act(async () => kakao!.click());
+    expect(kakaoStart).toHaveBeenCalledWith('/@mogae');
+    expect(kakao!.disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    const signupTab = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '가입하기');
+    await act(async () => signupTab!.click());
+    const kakaoSignup = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '카카오로 가입하기');
+    expect(kakaoSignup).toBeDefined();
+    await unmount();
+
+    me.mockResolvedValueOnce({ user: mogae });
+    const before = localStorage.getItem(SESSION_MARK);
+    const signed = await open('/?kakao=signed_in');
+    expect(where(signed.container)).toBe('/@mogae');
+    expect(localStorage.getItem(SESSION_MARK)).not.toBe(before);
+    await signed.unmount();
   });
 
   it('next가 없거나 다른 사이트를 가리키면 내 섬으로 간다', async () => {
@@ -181,14 +214,42 @@ describe('세션이 풀린 계정의 저장하지 못한 편집', () => {
 describe('로그인 화면', () => {
   afterEach(() => {
     me.mockReset();
+    register.mockReset();
   });
 
   it('로그인과 가입 말고 다른 곳으로 가는 길은 없다', async () => {
     me.mockResolvedValueOnce({ user: null });
     const { container, unmount } = await open('/');
     expect(container.querySelector('form')).not.toBeNull();
+    expect(container.querySelector('input[name=confirmPassword]')).toBeNull();
     expect(container.querySelectorAll('a')).toHaveLength(0);
     expect([...container.querySelectorAll('button')].map((button) => button.textContent?.trim())).toEqual(['로그인', '가입하기', '로그인']);
+    await unmount();
+  });
+
+  it('가입할 때는 비밀번호를 두 번 입력해 같아야 가입된다', async () => {
+    me.mockResolvedValueOnce({ user: null });
+    register.mockResolvedValueOnce({ user: mogae });
+    const { container, unmount } = await open('/');
+    const signupTab = [...container.querySelectorAll('button')].find((button) => button.textContent?.trim() === '가입하기');
+    await act(async () => signupTab!.click());
+
+    await type(container.querySelector<HTMLInputElement>('input[name=username]')!, 'mogae');
+    await type(container.querySelector<HTMLInputElement>('input[name=displayName]')!, '모개');
+    await type(container.querySelector<HTMLInputElement>('input[name=password]')!, 'password1234');
+    await type(container.querySelector<HTMLInputElement>('input[name=confirmPassword]')!, 'different1234');
+    await act(async () => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(register).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('비밀번호가 서로 달라요.');
+
+    await type(container.querySelector<HTMLInputElement>('input[name=confirmPassword]')!, 'password1234');
+    await act(async () => {
+      container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(register).toHaveBeenCalledWith({ username: 'mogae', displayName: '모개', password: 'password1234' });
+    expect(where(container)).toBe('/@mogae');
     await unmount();
   });
 });

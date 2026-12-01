@@ -261,9 +261,8 @@ async fn with_permissions(state: &AppState, user: &User) -> ApiResult<Value> {
     value["permissions"] = json!(held);
     // The member's profile picture, which every page shows for them (the bar's account button among them).
     let (avatar, has_password): (Option<String>, bool) =
-        sqlx::query_as("SELECT avatar_url, password_hash <> $2 FROM users WHERE id = $1")
+        sqlx::query_as("SELECT avatar_url, LEFT(password_hash, 1) <> '!' FROM users WHERE id = $1")
             .bind(user.id)
-            .bind(crate::google_login::PASSWORDLESS)
             .fetch_one(&state.db)
             .await?;
     value["avatarUrl"] = json!(avatar);

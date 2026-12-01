@@ -279,7 +279,7 @@ async fn 풀이는_주인만_청하고_집을_볼_수_있는_사람이_읽으며
     assert!(started.body["since"].is_string());
     let ready = settled(&app, "reader_a", "reading", None).await;
     assert_eq!(ready["status"], "ready", "{ready}");
-    assert_eq!(ready["model"], "gpt-6.1-terra");
+    assert_eq!(ready["model"], "gpt-6-luna");
     assert!(ready["createdAt"].is_string());
     assert_eq!(ready["reading"]["saju"]["sections"][0]["title"], "타고난 기질");
     assert_eq!(ready["reading"]["ziwei"]["sections"].as_array().unwrap().len(), 4);
@@ -292,7 +292,7 @@ async fn 풀이는_주인만_청하고_집을_볼_수_있는_사람이_읽으며
         assert_eq!((call.path.as_str(), call.authorization.as_deref()), ("/v1/responses", Some("Bearer sk-test-key")));
         assert_eq!(call.content_type, "application/json");
         let sent: Value = serde_json::from_slice(&call.body).unwrap();
-        assert_eq!(sent["model"], "gpt-6.1-terra");
+        assert_eq!(sent["model"], "gpt-6-luna");
         assert_eq!(sent["reasoning"]["effort"], "low");
         assert_eq!(sent["text"]["format"]["type"], "json_schema");
         assert_eq!(sent["text"]["format"]["strict"], true);
@@ -570,7 +570,7 @@ async fn 섬_그림은_1024_섬만_받아_다시_그리고_그린_그림은_치�
     assert_eq!(ready["status"], "ready", "{ready}");
     assert_eq!(
         (ready["model"].as_str(), ready["width"].as_u64(), ready["height"].as_u64()),
-        (Some("gpt-image-2.6-sunburst"), Some(1024), Some(1024))
+        (Some("gpt-image-2.6-flare"), Some(1024), Some(1024))
     );
     let first = ready["url"].as_str().unwrap().to_owned();
     assert!(first.starts_with("/models/") && first.ends_with(".webp"), "{first}");
@@ -589,9 +589,9 @@ async fn 섬_그림은_1024_섬만_받아_다시_그리고_그린_그림은_치�
         assert!(call.content_type.starts_with("multipart/form-data; boundary="));
         let body = String::from_utf8_lossy(&call.body);
         for field in [
-            "name=\"model\"\r\n\r\ngpt-image-2.6-sunburst\r\n",
+            "name=\"model\"\r\n\r\ngpt-image-2.6-flare\r\n",
             "name=\"size\"\r\n\r\n1024x1024\r\n",
-            "name=\"quality\"\r\n\r\nhigh\r\n",
+            "name=\"quality\"\r\n\r\nmedium\r\n",
             "name=\"output_format\"\r\n\r\nwebp\r\n",
             "name=\"image\"; filename=\"island.png\"\r\nContent-Type: image/png\r\n\r\n\u{fffd}PNG",
         ] {

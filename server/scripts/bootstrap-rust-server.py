@@ -22,8 +22,8 @@ OPENAI_PLACEHOLDER = 'placeholder'
 OPENAI_KEY = re.compile(r'[A-Za-z0-9_-]{20,512}')
 # The OpenAI entries of server.env set by hand on the instance (the models and the monthly budgets), kept as the file has
 # them after the key.
-OPENAI_KEPT = ('OPENAI_BASE_URL', 'OPENAI_READING_MODEL', 'OPENAI_READING_EFFORT', 'OPENAI_PICTURE_MODEL', 'READINGS_MONTHLY',
-               'PICTURES_MONTHLY')
+OPENAI_KEPT = ('OPENAI_BASE_URL', 'OPENAI_READING_MODEL', 'OPENAI_READING_EFFORT', 'OPENAI_PICTURE_MODEL',
+               'OPENAI_PICTURE_QUALITY', 'READINGS_MONTHLY', 'PICTURES_MONTHLY')
 
 
 def parse_args(argv=None):
@@ -132,6 +132,8 @@ def describe_openai(settings, note):
 
 
 GOOGLE_LOGIN_KEYS = ('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI')
+KAKAO_LOGIN_KEYS = ('KAKAO_CLIENT_ID', 'KAKAO_CLIENT_SECRET', 'KAKAO_REDIRECT_URI')
+SOCIAL_LOGIN_KEYS = GOOGLE_LOGIN_KEYS + KAKAO_LOGIN_KEYS
 
 
 def server_env_lines(args, database_url, ticket_secret, settings, sweep='on', openai=None, existing=None):
@@ -142,7 +144,7 @@ def server_env_lines(args, database_url, ticket_secret, settings, sweep='on', op
             f'MODEL_SWEEP={sweep}', f'AWS_REGION={args.region}', 'RUST_LOG=info',
             *(f'{key}={value}' for key, value in settings.items()),
             *(f'{key}={value}' for key, value in (openai or {}).items()),
-            *(f'{key}={existing[key]}' for key in GOOGLE_LOGIN_KEYS if existing and existing.get(key))]
+            *(f'{key}={existing[key]}' for key in SOCIAL_LOGIN_KEYS if existing and existing.get(key))]
 
 
 def describe_factory(settings):
