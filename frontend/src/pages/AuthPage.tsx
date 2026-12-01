@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 
@@ -66,8 +66,24 @@ export function AuthPage() {
     return '';
   });
   const [busy, setBusy] = useState(false);
+  const redirecting = useRef(false);
   const [hasGoogle, setHasGoogle] = useState<boolean | null>(null);
   const [hasKakao, setHasKakao] = useState<boolean | null>(null);
+  useEffect(() => {
+    // Returning via browser Back from an external OAuth page restores bfcache state with busy=true.
+    const release = () => {
+      if (redirecting.current) {
+        redirecting.current = false;
+        setBusy(false);
+      }
+    };
+    window.addEventListener('pageshow', release);
+    window.addEventListener('focus', release);
+    return () => {
+      window.removeEventListener('pageshow', release);
+      window.removeEventListener('focus', release);
+    };
+  }, []);
   useEffect(() => {
     if (user && (params.get('google') === 'signed_in' || params.get('kakao') === 'signed_in')) announceSignIn();
   }, [user, params, announceSignIn]);
@@ -92,6 +108,10 @@ export function AuthPage() {
     (chosen) => {
       setMode(chosen);
       setError('');
+      if (redirecting.current) {
+        redirecting.current = false;
+        setBusy(false);
+      }
     },
     { sharedPanel: true },
   );
@@ -113,8 +133,10 @@ export function AuthPage() {
     setError('');
     try {
       const { url } = await start(next);
+      redirecting.current = true;
       window.location.assign(url);
     } catch (problem) {
+      redirecting.current = false;
       setError(problemText(problem));
       setBusy(false);
     }
