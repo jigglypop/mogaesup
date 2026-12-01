@@ -223,7 +223,13 @@ describe('로그인 화면', () => {
     expect(container.querySelector('form')).not.toBeNull();
     expect(container.querySelector('input[name=confirmPassword]')).toBeNull();
     expect(container.querySelectorAll('a')).toHaveLength(0);
-    expect([...container.querySelectorAll('button')].map((button) => button.textContent?.trim())).toEqual(['로그인', '가입하기', '로그인']);
+    expect([...container.querySelectorAll('button')].map((button) => button.textContent?.trim())).toEqual([
+      '로그인',
+      '가입하기',
+      '로그인',
+      'Google로 로그인',
+      '카카오로 로그인',
+    ]);
     await unmount();
   });
 

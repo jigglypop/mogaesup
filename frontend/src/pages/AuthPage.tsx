@@ -66,8 +66,8 @@ export function AuthPage() {
     return '';
   });
   const [busy, setBusy] = useState(false);
-  const [hasGoogle, setHasGoogle] = useState(false);
-  const [hasKakao, setHasKakao] = useState(false);
+  const [hasGoogle, setHasGoogle] = useState<boolean | null>(null);
+  const [hasKakao, setHasKakao] = useState<boolean | null>(null);
   useEffect(() => {
     if (user && (params.get('google') === 'signed_in' || params.get('kakao') === 'signed_in')) announceSignIn();
   }, [user, params, announceSignIn]);
@@ -99,7 +99,15 @@ export function AuthPage() {
   if (status === 'loading') return <Loading />;
   if (user) return <Navigate to={next ?? `/@${user.username}`} replace />;
 
-  const socialSignIn = async (start: (next: string | null) => Promise<{ url: string }>) => {
+  const socialSignIn = async (
+    available: boolean | null,
+    unavailableMessage: string,
+    start: (next: string | null) => Promise<{ url: string }>,
+  ) => {
+    if (available === false) {
+      setError(unavailableMessage);
+      return;
+    }
     if (lapsed && hasUnsavedWork() && !window.confirm(OTHER_ACCOUNT_QUESTION)) return;
     setBusy(true);
     setError('');
@@ -262,37 +270,29 @@ export function AuthPage() {
               {mode === 'login' ? '로그인' : '가입하고 내 섬 만들기'}
             </button>
           </form>
-          {(hasGoogle || hasKakao) && (
-            <>
-              <div className="mg-auth-divider" aria-hidden="true">
-                <span>또는</span>
-              </div>
-              <div className="mg-auth-social">
-                {hasGoogle && (
-                  <button
-                    className="mg-btn is-wide mg-google-btn"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void socialSignIn(authApi.googleStart)}
-                  >
-                    <GoogleMark />
-                    {mode === 'login' ? 'Google로 로그인' : 'Google로 가입하기'}
-                  </button>
-                )}
-                {hasKakao && (
-                  <button
-                    className="mg-btn is-wide mg-kakao-btn"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void socialSignIn(authApi.kakaoStart)}
-                  >
-                    <KakaoMark />
-                    {mode === 'login' ? '카카오로 로그인' : '카카오로 가입하기'}
-                  </button>
-                )}
-              </div>
-            </>
-          )}
+          <div className="mg-auth-divider" aria-hidden="true">
+            <span>또는</span>
+          </div>
+          <div className="mg-auth-social">
+            <button
+              className="mg-btn is-wide mg-google-btn"
+              type="button"
+              disabled={busy}
+              onClick={() => void socialSignIn(hasGoogle, 'Google 로그인 설정이 아직 완료되지 않았어요.', authApi.googleStart)}
+            >
+              <GoogleMark />
+              {mode === 'login' ? 'Google로 로그인' : 'Google로 가입하기'}
+            </button>
+            <button
+              className="mg-btn is-wide mg-kakao-btn"
+              type="button"
+              disabled={busy}
+              onClick={() => void socialSignIn(hasKakao, '카카오 로그인 설정이 아직 완료되지 않았어요.', authApi.kakaoStart)}
+            >
+              <KakaoMark />
+              {mode === 'login' ? '카카오로 로그인' : '카카오로 가입하기'}
+            </button>
+          </div>
         </section>
       </div>
     </main>
