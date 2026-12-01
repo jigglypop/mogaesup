@@ -10,12 +10,15 @@ use axum::{
     body::Body,
     extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode, header},
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
-use futures_util::FutureExt;
+use futures_util::{FutureExt, stream};
 use image::{ImageFormat, ImageReader};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -236,6 +239,10 @@ pub fn router() -> Router<AppState> {
         // A chart has a body limit of its own, whatever the routes around it take; the picture route reads its own
         // body up to a picture's size (`draw`).
         .route("/api/homes/me/saju/reading", post(read).layer(DefaultBodyLimit::max(READING_REQUEST_BYTES)))
+        .route(
+            "/api/homes/me/saju/reading/stream",
+            post(read_stream).layer(DefaultBodyLimit::max(READING_REQUEST_BYTES)),
+        )
         .route("/api/homes/me/saju/picture", post(draw))
         .route("/api/homes/{username}/saju/reading", get(reading))
         .route("/api/homes/{username}/saju/picture", get(picture))
@@ -391,6 +398,138 @@ async fn read(State(state): State<AppState>, headers: HeaderMap, Json(body): Jso
         ziwei: chart.has_ziwei(),
     };
     start(&state, user.id, request.again.unwrap_or(false), key, work).await
+}
+
+/// `POST /api/homes/me/saju/reading/stream` `{expectedOwnerId, chart, again?}`: streams the reading as Server-Sent
+/// Events (`delta`, `done`, `state`, `error`) while saving the completed reading in `saju_readings`.
+async fn read_stream(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> ApiResult<Response> {
+    let user = current_user(&state, &headers).await?;
+    rate_limit(&state, format!("saju-reading:{}", user.id), REQUESTS_PER_WINDOW)?;
+    let request: ReadRequest = serde_json::from_value(body).map_err(|_| INVALID_CHART)?;
+    same_owner(request.expected_owner_id, user.id)?;
+    let chart: ReadingChart = serde_json::from_value(request.chart).map_err(|_| INVALID_CHART)?;
+    let birth = home_birth(&state.db, user.id, false).await?.ok_or(NO_HOME)?;
+    let key = birth.key();
+    if chart.birth.key() != key {
+        return Err(STALE_BIRTH);
+    }
+    if !chart.valid() {
+        return Err(INVALID_CHART);
+    }
+    let ziwei = chart.has_ziwei();
+    let payload =
+        saju_reading::request(&chart, &state.config.openai.reading_model, &state.config.openai.reading_effort);
+    let again = request.again.unwrap_or(false);
+    let owner = user.id;
+    let task_state = state.clone();
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(128);
+    tokio::spawn(async move {
+        match begin(&task_state, owner, Kind::Reading, again, &key).await? {
+            Begun::Answer(shown) => {
+                let _ = tx.send(Ok(Event::default().event("state").data(shown.to_string()))).await;
+                Ok::<_, ApiError>(())
+            }
+            Begun::Started { attempt, since, admission } => {
+                let _ = tx.send(Ok(Event::default().event("started").data(json!({"since": since}).to_string()))).await;
+                tokio::spawn(run_reading_stream(task_state, owner, attempt, payload, ziwei, admission, tx));
+                Ok(())
+            }
+        }
+    })
+    .await
+    .map_err(internal)??;
+    let stream = stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|item| (item, rx)) });
+    let mut response = Sse::new(stream).keep_alive(KeepAlive::default()).into_response();
+    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache"));
+    response
+        .headers_mut()
+        .insert(header::HeaderName::from_static("x-accel-buffering"), header::HeaderValue::from_static("no"));
+    Ok(response)
+}
+
+async fn run_reading_stream(
+    state: AppState,
+    owner: Uuid,
+    attempt: Uuid,
+    request: Value,
+    ziwei: bool,
+    _admission: OwnedSemaphorePermit,
+    tx: tokio::sync::mpsc::Sender<Result<Event, std::convert::Infallible>>,
+) {
+    let outcome = AssertUnwindSafe(async {
+        let openai = &state.config.openai;
+        let key = openai.api_key.as_deref().ok_or(Failure::Unavailable)?;
+        let calling = state.made.calling(Kind::Reading).clone();
+        let _call = tokio::time::timeout(CALL_WAIT, calling.acquire_owned())
+            .await
+            .map_err(|_| Failure::Busy)?
+            .map_err(|_| Failure::Internal)?;
+        let written = openai::respond_stream(&state.http, openai, key, &request, |delta| {
+            let _ = tx.try_send(Ok(Event::default().event("delta").data(json!({"text": delta}).to_string())));
+        })
+        .await?;
+        let reading = saju_reading::reading(&written.text, ziwei).ok_or(Failure::BadOutput)?;
+        tracing::info!(
+            %owner,
+            input_tokens = written.input_tokens,
+            output_tokens = written.output_tokens,
+            "Saju reading streamed"
+        );
+        Ok::<Value, Failure>(reading)
+    })
+    .catch_unwind()
+    .await
+    .unwrap_or(Err(Failure::Internal));
+
+    match outcome {
+        Ok(reading) => {
+            let recorded = retry(|| {
+                sqlx::query(
+                    "UPDATE saju_readings SET status = 'ready', reading = $3, finished_at = now()
+                     WHERE owner_id = $1 AND attempt = $2 AND status = 'pending'",
+                )
+                .bind(owner)
+                .bind(attempt)
+                .bind(&reading)
+                .execute(&state.db)
+            })
+            .await;
+            if let Err(error) = recorded {
+                tracing::error!(%error, %owner, "Could not record a streamed saju reading");
+            }
+            let done = json!({
+                "status": "ready",
+                "model": state.config.openai.reading_model,
+                "createdAt": Utc::now(),
+                "reading": reading,
+            });
+            let _ = tx.send(Ok(Event::default().event("done").data(done.to_string()))).await;
+        }
+        Err(failure) => {
+            let code = failure.code();
+            tracing::warn!(%owner, code, "Streamed saju reading failed");
+            let recorded = retry(|| {
+                sqlx::query(
+                    "UPDATE saju_readings SET status = 'failed', error_code = $3, finished_at = now()
+                     WHERE owner_id = $1 AND attempt = $2 AND status = 'pending'",
+                )
+                .bind(owner)
+                .bind(attempt)
+                .bind(code)
+                .execute(&state.db)
+            })
+            .await;
+            if let Err(error) = recorded {
+                tracing::error!(%error, %owner, "Could not record a failed streamed saju reading");
+            }
+            let err = json!({"status": "failed", "code": code, "message": Kind::Reading.message(code)});
+            let _ = tx.send(Ok(Event::default().event("error").data(err.to_string()))).await;
+        }
+    }
 }
 
 #[derive(Deserialize)]

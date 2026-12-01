@@ -1,6 +1,6 @@
 import { sessionEpoch } from '../auth/sessionWork';
 import { request } from '../character/api';
-import { api } from './client';
+import { ApiRequestError, api } from './client';
 import type {
   AdminCatalogItem,
   CatalogChanges,
@@ -187,6 +187,65 @@ export const sajuApi = {
    */
   read: (body: { expectedOwnerId: string; chart: ReadingChart; again?: boolean }) =>
     api<SajuReadingState>('/homes/me/saju/reading', { method: 'POST', body }),
+  /** Streams the caller's reading as SSE (`delta`, `done`, `state`, `error`). */
+  readStream: async (
+    body: { expectedOwnerId: string; chart: ReadingChart; again?: boolean },
+    onDelta: (text: string) => void,
+    signal?: AbortSignal,
+  ): Promise<SajuReadingState> => {
+    const response = await fetch('/api/homes/me/saju/reading/stream', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+      const code = typeof payload?.error?.code === 'string' ? payload.error.code : 'request_failed';
+      const message = typeof payload?.error?.message === 'string' ? payload.error.message : '풀이를 쓰지 못했어요. 다시 시도해 주세요.';
+      throw new ApiRequestError(response.status, code, message);
+    }
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('stream unavailable');
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let eventName = 'message';
+    let finalState: SajuReadingState | null = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline: number;
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '');
+        buffer = buffer.slice(newline + 1);
+        if (line === '') {
+          eventName = 'message';
+          continue;
+        }
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+          continue;
+        }
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data) continue;
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(data) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (eventName === 'delta' && typeof parsed['text'] === 'string') {
+          onDelta(parsed['text']);
+        } else if (eventName === 'done' || eventName === 'state' || eventName === 'error') {
+          finalState = parsed as unknown as SajuReadingState;
+        }
+      }
+    }
+    return finalState ?? { status: 'pending', since: new Date().toISOString() };
+  },
   /** A home's 미연시 picture, as far as it has been drawn. */
   picture: (username: string) => api<SajuPictureState>(`/homes/${segment(username)}/saju/picture`),
   /**

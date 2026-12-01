@@ -157,13 +157,149 @@ export function useMade<T>({ key, read, poll, gaveUp }: {
   return { made: shown.made, problem: shown.problem, asking: shown.asking, off: shown.off, ask, fail, reload };
 }
 
-export type ReadingState = MadeState<{ reading: SajuReading }>;
+export type ReadingState = MadeState<{ reading: SajuReading }> & {
+  /** Live JSON stream buffer while the reading is being written. */
+  streamText?: string;
+};
+
+type PartialPart = { summary: string; sections: { title: string; body: string }[] };
 
 /**
- * A home's reading, written from its chart (`birth`, null while the home is not built). It is read when its tabs are
- * first `shown`; for the owner (`ownerId`) it is asked for then if none is written for this birth, once, and looked at
- * again while it is being written and a tab of it is shown. `ask` asks for it on the owner's say: `again` for a new one
- * in place of the one written.
+ * Extracts partial `saju` and `ziwei` summary/sections from an incomplete JSON string as it streams in,
+ * decoding JSON escape sequences so Korean text renders smoothly character-by-character.
+ */
+export function parsePartialReading(raw: string): { saju?: PartialPart; ziwei?: PartialPart } {
+  const result: { saju?: PartialPart; ziwei?: PartialPart } = {};
+  let i = 0;
+  const n = raw.length;
+  const skipWs = () => {
+    while (i < n && (raw[i] === ' ' || raw[i] === '\n' || raw[i] === '\r' || raw[i] === '\t')) i++;
+  };
+  const readString = (): { value: string; complete: boolean } => {
+    if (raw[i] !== '"') return { value: '', complete: false };
+    i++;
+    let out = '';
+    while (i < n) {
+      const ch = raw[i]!;
+      if (ch === '"') {
+        i++;
+        return { value: out, complete: true };
+      }
+      if (ch === '\\') {
+        i++;
+        if (i >= n) return { value: out, complete: false };
+        const esc = raw[i]!;
+        if (esc === 'n') { out += '\n'; i++; }
+        else if (esc === 'r') { out += '\r'; i++; }
+        else if (esc === 't') { out += '\t'; i++; }
+        else if (esc === '"' || esc === '\\' || esc === '/') { out += esc; i++; }
+        else if (esc === 'u') {
+          if (i + 5 > n) return { value: out, complete: false };
+          const code = Number.parseInt(raw.slice(i + 1, i + 5), 16);
+          if (!Number.isNaN(code)) out += String.fromCharCode(code);
+          i += 5;
+        } else {
+          out += esc;
+          i++;
+        }
+      } else {
+        out += ch;
+        i++;
+      }
+    }
+    return { value: out, complete: false };
+  };
+  const parsePart = (): PartialPart => {
+    const part: PartialPart = { summary: '', sections: [] };
+    skipWs();
+    if (raw[i] !== '{') return part;
+    i++;
+    while (i < n) {
+      skipWs();
+      if (raw[i] === '}') { i++; break; }
+      if (raw[i] === ',') { i++; continue; }
+      const key = readString();
+      if (!key.complete) break;
+      skipWs();
+      if (raw[i] !== ':') break;
+      i++;
+      skipWs();
+      if (key.value === 'summary') {
+        const val = readString();
+        part.summary = val.value.replace(/\*\*/g, '');
+        if (!val.complete) break;
+      } else if (key.value === 'sections') {
+        if (raw[i] !== '[') break;
+        i++;
+        while (i < n) {
+          skipWs();
+          if (raw[i] === ']') { i++; break; }
+          if (raw[i] === ',') { i++; continue; }
+          if (raw[i] !== '{') break;
+          i++;
+          const sec = { title: '', body: '' };
+          part.sections.push(sec);
+          let doneSec = false;
+          while (i < n) {
+            skipWs();
+            if (raw[i] === '}') { i++; doneSec = true; break; }
+            if (raw[i] === ',') { i++; continue; }
+            const sk = readString();
+            if (!sk.complete) break;
+            skipWs();
+            if (raw[i] !== ':') break;
+            i++;
+            skipWs();
+            const sv = readString();
+            if (sk.value === 'title') sec.title = sv.value.replace(/\*\*/g, '');
+            else if (sk.value === 'body') sec.body = sv.value.replace(/\*\*/g, '');
+            if (!sv.complete) break;
+          }
+          if (!doneSec) break;
+        }
+      } else {
+        // Skip unknown primitive/value
+        if (raw[i] === '"') {
+          if (!readString().complete) break;
+        } else {
+          while (i < n && raw[i] !== ',' && raw[i] !== '}') i++;
+        }
+      }
+    }
+    return part;
+  };
+  skipWs();
+  if (raw[i] !== '{') return result;
+  i++;
+  while (i < n) {
+    skipWs();
+    if (raw[i] === '}') break;
+    if (raw[i] === ',') { i++; continue; }
+    const key = readString();
+    if (!key.complete) break;
+    skipWs();
+    if (raw[i] !== ':') break;
+    i++;
+    skipWs();
+    if (key.value === 'saju' || key.value === 'ziwei') {
+      if (raw[i] === '{') {
+        result[key.value] = parsePart();
+      } else {
+        while (i < n && raw[i] !== ',' && raw[i] !== '}') i++;
+      }
+    } else if (raw[i] === '"') {
+      if (!readString().complete) break;
+    } else {
+      while (i < n && raw[i] !== ',' && raw[i] !== '}') i++;
+    }
+  }
+  return result;
+}
+
+/**
+ * A home's reading, written from its chart (`birth`, null while the home is not built). Existing readings are loaded
+ * when its tabs are first `shown`, and new readings are requested only when the owner clicks (`ask`), streaming live
+ * via SSE.
  */
 export function useReading({ username, ownerId, birth, shown }: { username: string; ownerId: string | null; birth: Birth | null; shown: boolean }) {
   const [opened, setOpened] = useState(shown);
@@ -173,22 +309,29 @@ export function useReading({ username, ownerId, birth, shown }: { username: stri
   const key = birth && (opened || shown) ? `${username}:${keyOf(birth)}` : null;
   const made = useMade<{ reading: SajuReading }>({ key, read: () => sajuApi.reading(username), poll: !!ownerId && shown, gaveUp: '풀이를 끝내지 못했어요' });
   const { ask: send } = made;
+  const [stream, setStream] = useState<{ key: string | null; text: string }>({ key: null, text: '' });
   const ask = useCallback(
     (again: boolean) => {
-      if (!ownerId || !birth) return;
-      // A chart this version cannot draw is refused here, as the server would refuse it.
-      send(async () => sajuApi.read({ expectedOwnerId: ownerId, chart: readingChartOf(birth), ...(again ? { again: true } : {}) }));
+      if (!ownerId || !birth || !key) return;
+      const payload = { expectedOwnerId: ownerId, chart: readingChartOf(birth), ...(again ? { again: true } : {}) };
+      setStream({ key, text: '' });
+      send(async () => {
+        try {
+          if (typeof sajuApi.readStream === 'function') {
+            return await sajuApi.readStream(payload, (delta) => {
+              setStream((prev) => ({ key, text: (prev.key === key ? prev.text : '') + delta }));
+            });
+          }
+          return await sajuApi.read(payload);
+        } finally {
+          setStream((prev) => (prev.key === key ? { key: null, text: '' } : prev));
+        }
+      });
     },
-    [ownerId, birth, send],
+    [ownerId, birth, key, send],
   );
-  const asked = useRef(new Set<string>());
-  const none = made.made?.status === 'none' && !made.off;
-  useEffect(() => {
-    if (!ownerId || !key || !shown || !none || asked.current.has(key)) return;
-    asked.current.add(key);
-    ask(false);
-  }, [ownerId, key, shown, none, ask]);
-  return { ...made, ask };
+  const streamText = stream.key === key ? stream.text : '';
+  return { ...made, ask, streamText };
 }
 
 /** A reading's text as it was written: a paragraph to a line. */
@@ -213,11 +356,12 @@ export function Making({ label }: { label: string }) {
 }
 
 const TITLES = { saju: '사주 풀이', ziwei: '자미두수 풀이' } as const;
+const ASK_LABELS = { saju: '사주 풀이 받기', ziwei: '자미두수 풀이 받기' } as const;
 
 /**
  * One part of a home's reading as a card: the 사주's at the head of 사주보기, the 명반's on the 자미두수 tab. Written, it
- * is its summary and then its sections, with `report` (the PDF) in its head; the owner also sees it being written and
- * why it could not be, and may ask for it again. A visitor sees a written reading and nothing else.
+ * is its summary and then its sections, with `report` (the PDF) in its head; the owner also sees it streaming live and
+ * why it could not be, and may ask for it on click. A visitor sees a written reading and nothing else.
  */
 export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
   part: 'saju' | 'ziwei';
@@ -229,8 +373,32 @@ export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
   onReload: () => void;
   report: (reading: SajuReading) => ReactNode;
 }) {
-  const { made, problem, asking, off } = state;
+  const { made, problem, asking, off, streamText } = state;
   const title = TITLES[part];
+  if (asking && streamText) {
+    const parsed = parsePartialReading(streamText);
+    const live = parsed[part];
+    const hasContent = !!live && (!!live.summary || live.sections.length > 0);
+    return (
+      <section className="mg-saju-card mg-saju-reading" aria-label={title} aria-busy="true">
+        <div className="mg-saju-reading-head">
+          <h2 className="mg-heading">{title}</h2>
+        </div>
+        <Making label={!hasContent && part === 'ziwei' && parsed.saju ? '사주 풀이를 먼저 쓰고 있어요. 곧 자미두수 풀이가 이어집니다' : '풀이를 쓰고 있어요'} />
+        {live?.summary && (
+          <div className="mg-saju-reading-summary">
+            <Paragraphs text={live.summary} />
+          </div>
+        )}
+        {live?.sections.map((section, index) => (
+          <section key={index} className="mg-saju-reading-part">
+            {section.title && <h3>{section.title}</h3>}
+            {section.body && <Paragraphs text={section.body} />}
+          </section>
+        ))}
+      </section>
+    );
+  }
   if (made?.status === 'ready') {
     const text = made.reading[part];
     if (!text) return null;
@@ -275,17 +443,29 @@ export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
   }
   if (off) return null;
   const failure = made?.status === 'failed' ? made.message : problem;
-  if (!failure) return null;
+  if (failure) {
+    return (
+      <section className="mg-saju-card mg-saju-reading" aria-label={title}>
+        <h2 className="mg-heading">{title}</h2>
+        <p className="mg-error" role="alert">
+          {failure}
+        </p>
+        {/* Not knowing what the server holds, the page asks it again; otherwise the reading is asked for again. */}
+        <button className="mg-btn is-small mg-saju-reading-retry" onClick={() => (made ? onAsk(false) : onReload())}>
+          <Icon name="rotate" /> 다시 시도
+        </button>
+      </section>
+    );
+  }
+  if (made?.status !== 'none') return null;
   return (
     <section className="mg-saju-card mg-saju-reading" aria-label={title}>
-      <h2 className="mg-heading">{title}</h2>
-      <p className="mg-error" role="alert">
-        {failure}
-      </p>
-      {/* Not knowing what the server holds, the page asks it again; otherwise the reading is asked for again. */}
-      <button className="mg-btn is-small mg-saju-reading-retry" onClick={() => (made ? onAsk(false) : onReload())}>
-        <Icon name="rotate" /> 다시 시도
-      </button>
+      <div className="mg-saju-reading-head">
+        <h2 className="mg-heading">{title}</h2>
+        <button className="mg-btn is-small is-primary" onClick={() => onAsk(false)}>
+          <Icon name="sparkle" /> {ASK_LABELS[part]}
+        </button>
+      </div>
     </section>
   );
 }

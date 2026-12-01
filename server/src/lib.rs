@@ -170,7 +170,8 @@ pub fn router(state: AppState) -> Router {
     let compression = CompressionLayer::new().compress_when(
         DefaultPredicate::new()
             .and(NotForContentType::const_new("model/"))
-            .and(NotForContentType::const_new("application/octet-stream")),
+            .and(NotForContentType::const_new("application/octet-stream"))
+            .and(NotForContentType::const_new("text/event-stream")),
     );
     let small = || DefaultBodyLimit::max(SMALL_JSON_BODY_LIMIT);
     let api = Router::new()

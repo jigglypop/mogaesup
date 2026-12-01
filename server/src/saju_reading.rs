@@ -28,10 +28,10 @@ const MAX_SINSAL: usize = 32;
 const MAX_STARS: usize = 24;
 /// Output tokens a reading may take, its reasoning included: it is some thousands of Korean characters.
 const MAX_OUTPUT_TOKENS: u32 = 24_000;
-/// A part's summary (two or three sentences), a section's title and body (three to six sentences), in characters.
-const SUMMARY_CHARS: RangeInclusive<usize> = 30..=500;
+/// A part's summary (two or three sentences), a section's title and body (detailed paragraphs), in characters.
+const SUMMARY_CHARS: RangeInclusive<usize> = 30..=700;
 const TITLE_CHARS: RangeInclusive<usize> = 1..=20;
-const BODY_CHARS: RangeInclusive<usize> = 60..=1500;
+const BODY_CHARS: RangeInclusive<usize> = 60..=2500;
 /// Sections a part may come back with: five are asked of the 사주, four of the 명반.
 const SECTIONS: RangeInclusive<usize> = 3..=8;
 /// What a reading never says: that a model wrote it.
@@ -424,14 +424,15 @@ fn instructions(ziwei: bool) -> String {
          - 마크다운, 목록 기호, 이모지, 영어를 쓰지 않는다. 한자는 글자를 짚을 때 괄호 안에만 쓴다.\n\n쓸 것\n\
          - saju.summary: 이 사주의 핵심 기운과 흐름을 두세 문장으로 요약한다.\n\
          - saju.sections: 제목을 '타고난 기질', '일과 재물', '관계', '지금의 대운', '생활의 결' 다섯으로, 이 차례 그대로 \
-         쓴다. 본문은 각각 네 문장에서 일곱 문장으로 자세하게 쓴다. 지금 흐르는 대운이 없으면 '지금의 대운'에서는 다가올 \
-         대운을 이야기한다.\n",
+         쓴다. 본문은 각각 여섯 문장에서 열 문장으로 만세력 근거를 들어 깊이 있고 자세하게 쓴다. 지금 흐르는 대운이 없으면 \
+         '지금의 대운'에서는 다가올 대운을 이야기한다.\n",
     );
     if ziwei {
         text.push_str(
             "- ziwei.summary: 이 명반의 핵심 성향과 흐름을 두세 문장으로 요약한다.\n\
              - ziwei.sections: 제목을 '명궁', '재백과 관록', '부처와 형제', '지금의 대한' 넷으로, 이 차례 그대로 쓴다. \
-             본문은 각각 네 문장에서 일곱 문장으로 자세하게 쓴다. 지금의 대한이 없으면 다가올 대한을 이야기한다.\n",
+             본문은 각각 여섯 문장에서 열 문장으로 각 궁과 별·밝기·사화를 들어 깊이 있고 자세하게 쓴다. 지금의 대한이 \
+             없으면 다가올 대한을 이야기한다.\n",
         );
     }
     text

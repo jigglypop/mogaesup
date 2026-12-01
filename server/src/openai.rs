@@ -67,6 +67,92 @@ pub async fn respond(http: &reqwest::Client, openai: &OpenAi, key: &str, request
     written(&answer(call, "responses").await?)
 }
 
+/// `POST {base}/responses` with `"stream": true`: forwards every `response.output_text.delta` piece to `on_delta`
+/// as it arrives, and returns the completed [`Written`] text.
+pub async fn respond_stream(
+    http: &reqwest::Client,
+    openai: &OpenAi,
+    key: &str,
+    request: &Value,
+    mut on_delta: impl FnMut(&str),
+) -> Result<Written, Failure> {
+    let mut streaming = request.clone();
+    streaming["stream"] = serde_json::json!(true);
+    let body = serde_json::to_vec(&streaming).map_err(|_| Failure::Internal)?;
+    let call = http
+        .post(format!("{}/responses", openai.base_url))
+        .bearer_auth(key)
+        .header(CONTENT_TYPE, "application/json")
+        .body(body)
+        .timeout(openai.reading_timeout);
+    let lost = |error: reqwest::Error| {
+        let failure = if error.is_timeout() { Failure::Timeout } else { Failure::Unavailable };
+        tracing::warn!(endpoint = "responses", error = %error.without_url(), "OpenAI stream call failed");
+        failure
+    };
+    let mut response = call.send().await.map_err(lost)?;
+    let status = response.status();
+    if !status.is_success() {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(lost)? {
+            if bytes.len() + chunk.len() > 64 * 1024 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        return Err(http_error("responses", status, &bytes));
+    }
+    let mut buffer = String::new();
+    let mut text = String::new();
+    let mut completed: Option<Written> = None;
+    while let Some(chunk) = response.chunk().await.map_err(lost)? {
+        buffer.push_str(&String::from_utf8_lossy(&chunk));
+        while let Some(pos) = buffer.find('\n') {
+            let line = buffer[..pos].trim_end_matches('\r').to_owned();
+            buffer.drain(..=pos);
+            let Some(data) = line.strip_prefix("data:") else { continue };
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                continue;
+            }
+            let Ok(event) = serde_json::from_str::<Value>(data) else { continue };
+            match event["type"].as_str() {
+                Some("response.output_text.delta") => {
+                    if let Some(delta) = event["delta"].as_str()
+                        && !delta.is_empty()
+                    {
+                        if text.len() + delta.len() > MAX_ANSWER_BYTES {
+                            return Err(Failure::BadOutput);
+                        }
+                        text.push_str(delta);
+                        on_delta(delta);
+                    }
+                }
+                Some("response.refusal.delta" | "response.refusal.done") => return Err(Failure::Refused),
+                Some("response.completed") => {
+                    let result = written(&event["response"])?;
+                    completed = Some(result);
+                }
+                Some("response.incomplete") => {
+                    if event["response"]["incomplete_details"]["reason"] == "content_filter" {
+                        return Err(Failure::Refused);
+                    }
+                    return Err(Failure::Incomplete);
+                }
+                Some("response.failed" | "error") => return Err(Failure::Unavailable),
+                _ => {}
+            }
+        }
+    }
+    if let Some(done) = completed {
+        return Ok(done);
+    }
+    if text.trim().is_empty() {
+        return Err(Failure::Incomplete);
+    }
+    Ok(Written { text, input_tokens: 0, output_tokens: 0 })
+}
+
 /// The text of a Responses API answer: the `output_text` parts of its messages, joined. A refusal part, an answer cut
 /// short or one that failed makes nothing.
 fn written(answer: &Value) -> Result<Written, Failure> {
@@ -176,16 +262,20 @@ async fn answer(call: reqwest::RequestBuilder, endpoint: &'static str) -> Result
     if status.is_success() {
         return serde_json::from_slice(&bytes).map_err(|_| Failure::BadOutput);
     }
-    let error = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+    Err(http_error(endpoint, status, &bytes))
+}
+
+fn http_error(endpoint: &'static str, status: reqwest::StatusCode, bytes: &[u8]) -> Failure {
+    let error = serde_json::from_slice::<Value>(bytes).unwrap_or_default();
     let code = error["error"]["code"].as_str().unwrap_or_default();
     let kind = error["error"]["type"].as_str().unwrap_or_default();
     tracing::warn!(endpoint, status = status.as_u16(), code, kind, "OpenAI refused a call");
-    Err(match status.as_u16() {
+    match status.as_u16() {
         429 if code != "insufficient_quota" => Failure::Busy,
         400 if BLOCKED.iter().any(|blocked| code == *blocked || kind.contains(blocked)) => Failure::Refused,
         408 | 504 => Failure::Timeout,
         _ => Failure::Unavailable,
-    })
+    }
 }
 
 #[cfg(test)]

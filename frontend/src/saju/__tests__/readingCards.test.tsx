@@ -167,13 +167,17 @@ afterEach(() => {
 });
 
 describe('사주 풀이 카드', () => {
-  it('주인이 풀이 탭을 처음 열면 한 번만 청하고, 쓰는 동안 그렇다고 하다가 다 쓰면 요약과 절을 보여 준다', async () => {
+  it('주인이 사주 풀이 받기를 누르면 풀이를 청하고, 쓰는 동안 그렇다고 하다가 다 쓰면 요약과 절을 보여 준다', async () => {
     api.picture.mockResolvedValue(drawn());
     api.reading.mockResolvedValueOnce({ status: 'none' }).mockResolvedValueOnce(pending).mockResolvedValue(ready());
     const { container, unmount } = await open('/@sol');
     // 홈에서는 풀이를 읽지도 청하지도 않는다.
     expect(api.reading).not.toHaveBeenCalled();
     await tab(container, '사주보기');
+    await wait();
+    // 탭을 열기만 해서는 저절로 청하지 않고, 주인이 눌렀을 때 청한다.
+    expect(api.read).not.toHaveBeenCalled();
+    await act(async () => button(card(container, '사주 풀이')!, '사주 풀이 받기')!.click());
     await wait();
     expect(api.read).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', chart: readingChartOf(personOf('sol').birth) });
     // 풀이 카드가 사주 원국보다 먼저 선다.
@@ -219,8 +223,11 @@ describe('사주 풀이 카드', () => {
     await unmount();
   });
 
-  it('자미두수 탭에서 먼저 열어도 한 번만 청하고, 다 쓴 풀이가 있으면 청하지 않는다', async () => {
+  it('자미두수 탭에서도 눌렀을 때만 청하고, 다 쓴 풀이가 있으면 청하지 않는다', async () => {
     const first = await open('/@sol?view=ziwei');
+    expect(api.read).not.toHaveBeenCalled();
+    await act(async () => button(card(first.container, '자미두수 풀이')!, '자미두수 풀이 받기')!.click());
+    await wait();
     expect(api.read).toHaveBeenCalledTimes(1);
     expect(texts(card(first.container, '자미두수 풀이'), '[role=status]')).toEqual(['풀이를 쓰고 있어요']);
     await tab(first.container, '사주보기');
@@ -239,6 +246,8 @@ describe('사주 풀이 카드', () => {
   it('쓰는 동안 탭을 떠나면 더 보지 않고, 돌아오면 다시 본다', async () => {
     api.reading.mockResolvedValueOnce({ status: 'none' }).mockResolvedValue(pending);
     const { container, unmount } = await open('/@sol?view=chart');
+    await act(async () => button(card(container, '사주 풀이')!, '사주 풀이 받기')!.click());
+    await wait();
     await tab(container, '홈');
     await wait(60_000);
     expect(api.reading).toHaveBeenCalledTimes(1);
@@ -252,6 +261,8 @@ describe('사주 풀이 카드', () => {
   it('십 분이 지나도 쓰고 있으면 그만 보고, 끝내지 못했다고 하며 다시 시도하게 한다', async () => {
     api.reading.mockResolvedValueOnce({ status: 'none' }).mockResolvedValue(pending);
     const { container, unmount } = await open('/@sol?view=chart');
+    await act(async () => button(card(container, '사주 풀이')!, '사주 풀이 받기')!.click());
+    await wait();
     await wait(10 * 60_000 + 20_000);
     const calls = api.reading.mock.calls.length;
     expect(texts(card(container, '사주 풀이'), '[role=alert]')).toEqual(['풀이를 끝내지 못했어요']);
@@ -295,6 +306,8 @@ describe('사주 풀이 카드', () => {
     api.reading.mockResolvedValue({ status: 'none' });
     api.read.mockReset().mockRejectedValue(new ApiRequestError(503, 'reading_unavailable', '지금은 풀이를 쓸 수 없어요.'));
     const closed = await open('/@sol?view=chart');
+    await act(async () => button(card(closed.container, '사주 풀이')!, '사주 풀이 받기')!.click());
+    await wait();
     expect(api.read).toHaveBeenCalledTimes(1);
     expect(card(closed.container, '사주 풀이')).toBeFalsy();
     // 저절로 다시 청하지 않는다.
