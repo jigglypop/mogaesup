@@ -42,15 +42,13 @@ h1, h2, h3, h4, p { margin: 0; }
 }
 .mg-popover {
   position: absolute;
-  z-index: 30;
+  z-index: 60;
   min-width: 240px;
   padding: 8px;
-  background: var(--mg-glass-strong);
-  border: 1px solid var(--mg-line);
+  background: var(--mg-surface);
+  border: 1px solid var(--mg-hair-strong);
   border-radius: 18px;
-  box-shadow: var(--mg-shadow);
-  backdrop-filter: var(--mg-blur-menu);
-  -webkit-backdrop-filter: var(--mg-blur-menu);
+  box-shadow: 0 20px 48px rgba(20, 16, 36, 0.28), 0 4px 12px rgba(20, 16, 36, 0.14);
 }
 
 /* Buttons */
