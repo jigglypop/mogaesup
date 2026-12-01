@@ -25,22 +25,14 @@
   content: '';
   position: fixed;
   inset: 0;
-  z-index: -2;
-  background: url('/backdrop/island-sea.webp') center / cover no-repeat, linear-gradient(180deg, #9dd8ef 0%, #58b8d1 52%, #2f89ad 100%);
-  transform: scale(1.02);
-}
-.mg-auth::after {
-  content: '';
-  position: fixed;
-  inset: 0;
   z-index: -1;
   background:
     radial-gradient(60vmax 50vmax at 18% 20%, rgba(255, 255, 255, 0.22), transparent 65%),
-    linear-gradient(180deg, rgba(20, 44, 68, 0.08) 0%, rgba(16, 36, 58, 0.24) 100%);
-  pointer-events: none;
+    linear-gradient(180deg, rgba(20, 44, 68, 0.08) 0%, rgba(16, 36, 58, 0.24) 100%),
+    url('/backdrop/island-sea.webp') center / cover no-repeat,
+    linear-gradient(180deg, #9dd8ef 0%, #58b8d1 52%, #2f89ad 100%);
 }
 :root[data-theme='dark'] .mg-auth::before { filter: brightness(0.55) saturate(1.05); }
-:root[data-theme='dark'] .mg-auth::after { background: linear-gradient(180deg, rgba(10, 14, 28, 0.36) 0%, rgba(10, 14, 28, 0.62) 100%); }
 .mg-auth-shell {
   width: min(860px, 100%);
   display: grid;

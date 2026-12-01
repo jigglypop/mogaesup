@@ -14,8 +14,6 @@ import { Making, useMade, type MadeState } from './Reading';
 export const PICTURE_SOURCE = 1024;
 /** How long the island may take to draw before the attempt is given up. */
 const DRAW_WAIT_MS = 20_000;
-/** How long the owner's island is left to settle on the page before it is drawn again off it. */
-const SETTLE_MS = 1_500;
 
 /** What a drawn picture is: a stored file and its size. */
 type Picture = { url: string; width: number; height: number };
@@ -92,10 +90,8 @@ function PictureShot({ profile, decor, onImage, onFail }: { profile: Profile; de
 
 /**
  * A home's island drawn again as a 미연시 picture, bound to the home's birth (`birth` and `profile`, null while the
- * home is not built). For the owner (`ownerId`) it is drawn once the island is `complete` (built and on the canvas)
- * if none is drawn for this birth, once, and looked at again while `poll` holds and it is being drawn. `draw` draws it
- * on the owner's say: `again` for a new one in place of the one drawn. `shot` is what draws the island, to put in the
- * page while it does.
+ * home is not built). `draw` draws it on the owner's say: `false` for the first picture, `true` for a new one in place
+ * of the one drawn. `shot` is what draws the island, to put in the page while it does.
  */
 export function usePicture({ username, ownerId, birth, profile, decor, complete, poll }: {
   username: string;
@@ -119,21 +115,10 @@ export function usePicture({ username, ownerId, birth, profile, decor, complete,
   const drawing = !!shooting && shooting.key === key;
   const draw = useCallback(
     (again: boolean) => {
-      if (key && ownerId && profile) setShooting({ key, again });
+      if (key && ownerId && profile && complete) setShooting({ key, again });
     },
-    [key, ownerId, profile],
+    [key, ownerId, profile, complete],
   );
-  const drawn = useRef(new Set<string>());
-  // Nothing drawn, and the server can draw it now: drawn off the page to be sent only then.
-  const none = made.made?.status === 'none' && !made.off;
-  useEffect(() => {
-    if (!ownerId || !key || !complete || !none || drawn.current.has(key)) return undefined;
-    const timer = setTimeout(() => {
-      drawn.current.add(key);
-      draw(false);
-    }, SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [ownerId, key, complete, none, draw]);
   const shot =
     drawing && shooting && ownerId && profile ? (
       <PictureShot
@@ -243,15 +228,25 @@ export function PictureCard({ name, state, drawing, owner, onDraw, onReload }: {
   }
   if (off) return null;
   const failure = made?.status === 'failed' ? made.message : problem;
-  if (!failure) return null;
+  if (failure) {
+    return (
+      <section className="mg-saju-card mg-saju-picture" aria-label={title}>
+        <h2 className="mg-heading">{title}</h2>
+        <p className="mg-error" role="alert">
+          {failure}
+        </p>
+        <button className="mg-btn is-small mg-saju-picture-again" onClick={() => (made ? onDraw(false) : onReload())}>
+          <Icon name="rotate" /> 다시 시도
+        </button>
+      </section>
+    );
+  }
+  if (made?.status !== 'none') return null;
   return (
     <section className="mg-saju-card mg-saju-picture" aria-label={title}>
       <h2 className="mg-heading">{title}</h2>
-      <p className="mg-error" role="alert">
-        {failure}
-      </p>
-      <button className="mg-btn is-small mg-saju-picture-again" onClick={() => (made ? onDraw(false) : onReload())}>
-        <Icon name="rotate" /> 다시 시도
+      <button className="mg-btn is-small is-primary mg-saju-picture-again" onClick={() => onDraw(false)}>
+        <Icon name="sparkle" /> 집과 나 그리기
       </button>
     </section>
   );

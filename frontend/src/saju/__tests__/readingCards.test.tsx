@@ -355,7 +355,9 @@ describe('섬 그림 카드', () => {
     expect(download.disabled).toBe(true);
     expect(shots.count).toBe(0);
     await act(async () => finish());
-    await wait(1_500);
+    await wait();
+    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await wait();
     expect(shots.decor).toMatchObject({ items, flags: [], gifts: [], character: '/model.glb', photoBoard: null });
     expect(shots.decor?.own?.star).toBeTruthy();
     expect(api.draw).toHaveBeenCalledTimes(1);
@@ -367,12 +369,15 @@ describe('섬 그림 카드', () => {
     await unmount();
   });
 
-  it('주인의 섬이 다 그려지면 섬만 한 번 그려 보내고, 그리는 동안 그렇다고 하다가 그림을 보여 준다', async () => {
+  it('주인이 집과 나 그리기를 누르면 섬을 그려 보내고, 그리는 동안 그렇다고 하다가 그림을 보여 준다', async () => {
     api.picture.mockResolvedValueOnce({ status: 'none' }).mockResolvedValueOnce(pending).mockResolvedValue(drawn('/models/island.webp'));
     const { container, unmount } = await open('/@sol');
     expect(shots.count).toBe(0);
-    // 섬이 자리를 잡고 나서 그린다.
-    await wait(1_500);
+    // 저절로 그리지 않고, 주인이 직접 눌렀을 때만 그린다.
+    await wait(5_000);
+    expect(shots.count).toBe(0);
+    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await wait();
     expect(shots.count).toBe(1);
     expect(api.draw).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', image: 'data:image/webp;base64,AAAA' });
     // 사주 요약 아래, 꾸미기와 오행 밸런스 위에 선다.
@@ -456,8 +461,9 @@ describe('섬 그림 카드', () => {
 
   it('WebP를 쓰지 못하는 브라우저는 JPEG로 보낸다', async () => {
     vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation((type?: string) => (type === 'image/jpeg' ? 'data:image/jpeg;base64,BBBB' : 'data:image/png;base64,CCCC'));
-    const { unmount } = await open('/@sol');
-    await wait(1_500);
+    const { container, unmount } = await open('/@sol');
+    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await wait();
     expect(api.draw).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', image: 'data:image/jpeg;base64,BBBB' });
     await unmount();
   });
@@ -479,7 +485,8 @@ describe('섬 그림 카드', () => {
   it('섬을 그리지 못하면 그렇다고 하고, 보내지 않는다', async () => {
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
     const { container, unmount } = await open('/@sol');
-    await wait(1_500);
+    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await wait();
     expect(api.draw).not.toHaveBeenCalled();
     expect(texts(card(container, '집과 나 그림'), '[role=alert]')).toEqual(['이미지를 만들지 못했어요']);
     await unmount();
@@ -490,7 +497,8 @@ describe('섬 그림 카드', () => {
     pixels.fill(0);
     for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
     const { container, unmount } = await open('/@sol');
-    await wait(1_500);
+    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await wait();
     expect(shots.count).toBe(1);
     expect(api.draw).not.toHaveBeenCalled();
     expect(texts(card(container, '집과 나 그림'), '[role=alert]')).toEqual(['이미지를 만들지 못했어요']);
