@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 import { ApiRequestError, problemText } from '../../api/client';
 import { sajuApi } from '../../api/endpoints';
 import type { Made, SajuReading } from '../../api/types';
+import { useFocusTrap } from '../../ui/focus';
 import { Icon } from '../../ui/icons';
 import { keyOf, type Birth } from '../engine';
 import { readingChartOf } from '../readingChart';
@@ -358,10 +360,58 @@ export function Making({ label }: { label: string }) {
 const TITLES = { saju: '사주 풀이', ziwei: '자미두수 풀이' } as const;
 const ASK_LABELS = { saju: '사주 풀이 받기', ziwei: '자미두수 풀이 받기' } as const;
 
+function ReadingModal({ title, busy, onClose, actions, children }: {
+  title: string;
+  busy?: boolean;
+  onClose: () => void;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  useFocusTrap(dialog, close);
+  return createPortal(
+    <div
+      className="mg-modal-backdrop mg-saju-reading-backdrop"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <div
+        ref={dialog}
+        className="mg-saju-reading-modal mg-glass"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        aria-busy={busy || undefined}
+        tabIndex={-1}
+      >
+        <div className="mg-saju-reading-modal-head">
+          <h2 className="mg-heading">{title}</h2>
+          <div className="mg-saju-reading-actions">
+            {actions}
+            <button ref={close} className="mg-icon-btn is-quiet" aria-label="닫기" onClick={onClose}>
+              <Icon name="close" />
+            </button>
+          </div>
+        </div>
+        <div className="mg-saju-reading-modal-body">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 /**
- * One part of a home's reading as a card: the 사주's at the head of 사주보기, the 명반's on the 자미두수 tab. Written, it
- * is its summary and then its sections, with `report` (the PDF) in its head; the owner also sees it streaming live and
- * why it could not be, and may ask for it on click. A visitor sees a written reading and nothing else.
+ * Compact reading bar at the head of 사주보기 / 자미두수 so the chart and 명반 stay unobstructed. Clicking opens a
+ * readable modal where the detailed reading streams live or shows the saved reading.
  */
 export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
   part: 'saju' | 'ziwei';
@@ -374,71 +424,119 @@ export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
   report: (reading: SajuReading) => ReactNode;
 }) {
   const { made, problem, asking, off, streamText } = state;
+  const [open, setOpen] = useState(false);
   const title = TITLES[part];
+  const triggerAsk = (again: boolean) => {
+    setOpen(true);
+    onAsk(again);
+  };
+
   if (asking && streamText) {
     const parsed = parsePartialReading(streamText);
     const live = parsed[part];
     const hasContent = !!live && (!!live.summary || live.sections.length > 0);
+    const label = !hasContent && part === 'ziwei' && parsed.saju ? '사주 풀이를 먼저 쓰고 있어요. 곧 자미두수 풀이가 이어집니다' : '풀이를 쓰고 있어요';
     return (
-      <section className="mg-saju-card mg-saju-reading" aria-label={title} aria-busy="true">
-        <div className="mg-saju-reading-head">
-          <h2 className="mg-heading">{title}</h2>
-        </div>
-        <Making label={!hasContent && part === 'ziwei' && parsed.saju ? '사주 풀이를 먼저 쓰고 있어요. 곧 자미두수 풀이가 이어집니다' : '풀이를 쓰고 있어요'} />
-        {live?.summary && (
-          <div className="mg-saju-reading-summary">
-            <Paragraphs text={live.summary} />
+      <>
+        <section className="mg-saju-card mg-saju-reading" aria-label={title} aria-busy="true">
+          <div className="mg-saju-reading-head">
+            <h2 className="mg-heading">{title}</h2>
+            <button className="mg-btn is-small is-primary" onClick={() => setOpen(true)}>
+              <Icon name="eye" /> 실시간 보기
+            </button>
           </div>
+          <Making label={label} />
+        </section>
+        {open && (
+          <ReadingModal title={title} busy onClose={() => setOpen(false)}>
+            <Making label={label} />
+            {live?.summary && (
+              <div className="mg-saju-reading-summary">
+                <Paragraphs text={live.summary} />
+              </div>
+            )}
+            {live?.sections.map((section, index) => (
+              <section key={index} className="mg-saju-reading-part">
+                {section.title && <h3>{section.title}</h3>}
+                {section.body && <Paragraphs text={section.body} />}
+              </section>
+            ))}
+          </ReadingModal>
         )}
-        {live?.sections.map((section, index) => (
-          <section key={index} className="mg-saju-reading-part">
-            {section.title && <h3>{section.title}</h3>}
-            {section.body && <Paragraphs text={section.body} />}
-          </section>
-        ))}
-      </section>
+      </>
     );
   }
   if (made?.status === 'ready') {
     const text = made.reading[part];
     if (!text) return null;
-    return (
-      <section className="mg-saju-card mg-saju-reading" aria-label={title}>
-        <div className="mg-saju-reading-head">
-          <h2 className="mg-heading">{title}</h2>
-          <div className="mg-saju-reading-actions">
-            {report(made.reading)}
-            {owner && (
-              <button className="mg-btn is-small" disabled={asking} onClick={() => onAsk(true)}>
-                <Icon name="rotate" /> 다시 풀기
-              </button>
-            )}
-          </div>
-        </div>
-        {owner && problem && (
-          <p className="mg-error" role="alert">
-            {problem}
-          </p>
+    const actions = (
+      <>
+        {report(made.reading)}
+        {owner && (
+          <button className="mg-btn is-small" disabled={asking} onClick={() => triggerAsk(true)}>
+            <Icon name="rotate" /> 다시 풀기
+          </button>
         )}
-        <div className="mg-saju-reading-summary">
-          <Paragraphs text={text.summary} />
-        </div>
-        {text.sections.map((section, index) => (
-          <section key={index} className="mg-saju-reading-part">
-            <h3>{section.title}</h3>
-            <Paragraphs text={section.body} />
-          </section>
-        ))}
-      </section>
+      </>
+    );
+    return (
+      <>
+        <section className="mg-saju-card mg-saju-reading" aria-label={title}>
+          <div className="mg-saju-reading-head">
+            <h2 className="mg-heading">{title}</h2>
+            <div className="mg-saju-reading-actions">
+              <button className="mg-btn is-small is-primary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+                <Icon name="eye" /> 풀이 보기
+              </button>
+              {actions}
+            </div>
+          </div>
+          {owner && problem && (
+            <p className="mg-error" role="alert">
+              {problem}
+            </p>
+          )}
+        </section>
+        {open && (
+          <ReadingModal title={title} onClose={() => setOpen(false)} actions={actions}>
+            {owner && problem && (
+              <p className="mg-error" role="alert">
+                {problem}
+              </p>
+            )}
+            <div className="mg-saju-reading-summary">
+              <Paragraphs text={text.summary} />
+            </div>
+            {text.sections.map((section, index) => (
+              <section key={index} className="mg-saju-reading-part">
+                <h3>{section.title}</h3>
+                <Paragraphs text={section.body} />
+              </section>
+            ))}
+          </ReadingModal>
+        )}
+      </>
     );
   }
   if (!owner) return null;
   if (asking || made?.status === 'pending') {
     return (
-      <section className="mg-saju-card mg-saju-reading" aria-label={title} aria-busy="true">
-        <h2 className="mg-heading">{title}</h2>
-        <Making label="풀이를 쓰고 있어요" />
-      </section>
+      <>
+        <section className="mg-saju-card mg-saju-reading" aria-label={title} aria-busy="true">
+          <div className="mg-saju-reading-head">
+            <h2 className="mg-heading">{title}</h2>
+            <button className="mg-btn is-small" onClick={() => setOpen(true)}>
+              <Icon name="eye" /> 진행 보기
+            </button>
+          </div>
+          <Making label="풀이를 쓰고 있어요" />
+        </section>
+        {open && (
+          <ReadingModal title={title} busy onClose={() => setOpen(false)}>
+            <Making label="풀이를 쓰고 있어요" />
+          </ReadingModal>
+        )}
+      </>
     );
   }
   if (off) return null;
@@ -451,7 +549,7 @@ export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
           {failure}
         </p>
         {/* Not knowing what the server holds, the page asks it again; otherwise the reading is asked for again. */}
-        <button className="mg-btn is-small mg-saju-reading-retry" onClick={() => (made ? onAsk(false) : onReload())}>
+        <button className="mg-btn is-small mg-saju-reading-retry" onClick={() => (made ? triggerAsk(false) : onReload())}>
           <Icon name="rotate" /> 다시 시도
         </button>
       </section>
@@ -462,7 +560,7 @@ export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
     <section className="mg-saju-card mg-saju-reading" aria-label={title}>
       <div className="mg-saju-reading-head">
         <h2 className="mg-heading">{title}</h2>
-        <button className="mg-btn is-small is-primary" onClick={() => onAsk(false)}>
+        <button className="mg-btn is-small is-primary" onClick={() => triggerAsk(false)}>
           <Icon name="sparkle" /> {ASK_LABELS[part]}
         </button>
       </div>

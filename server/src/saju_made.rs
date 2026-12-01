@@ -61,19 +61,19 @@ const READINGS_ADMITTED: usize = 32;
 const READINGS_CALLING: usize = 8;
 const PICTURES_ADMITTED: usize = 8;
 const PICTURES_CALLING: usize = 3;
-/// What the island and its homeowner are drawn again as.
+/// What the island and its cute 3D chibi homeowner are drawn again as.
 fn picture_prompt(gender: &str) -> String {
     let owner = match gender {
-        "male" => "a friendly young Korean man in cozy casual clothes",
-        _ => "a friendly young Korean woman in cozy casual clothes",
+        "male" => "an adorable cute stylized 3D SD chibi young Korean boy character in cozy casual clothes",
+        _ => "an adorable cute stylized 3D SD chibi young Korean girl character in cozy casual clothes",
     };
     format!(
-        "Redraw this isometric island diorama as a luminous illustration from a Korean or Japanese visual novel \
-         (미연시): clean line art, soft cel shading, luminous colour, and a dreamy sky at the hour of day the island \
-         is shown at. Keep the island's composition and viewpoint, the house with its shape and its colours, the garden \
-         and its plants, the guardian dog, and the lanterns. Add the homeowner ({owner}) standing warmly in front of \
-         the house beside the guardian dog, smiling gently as part of the scene. No other people, no text or letters, \
-         no logo, no watermark, no frame."
+        "Transform this isometric island scene into a charming stylized 3D Blender Cycles render (cute toy-like Pixar \
+         meets Animal Crossing aesthetic, soft matte clay and vinyl textures, warm global illumination, dreamy sky, \
+         gentle depth of field). Feature {owner} as the homeowner standing happily in the foreground beside their cute \
+         3D guardian dog, with the exact island house (keeping its shape, roof, and colours), garden, trees, lanterns, \
+         and turquoise sea as the lush 3D background. No other people, no text or letters, no logo, no watermark, no \
+         frame."
     )
 }
 

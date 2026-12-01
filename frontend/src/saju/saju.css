@@ -544,6 +544,32 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-reading-part { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--mg-hair); }
 .mg-saju-reading-part h3 { font-size: 13.5px; font-weight: 850; letter-spacing: -0.01em; color: var(--el-ink); }
 .mg-saju-reading-part p { font-size: 13.5px; line-height: 1.7; }
+.mg-saju-reading-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(680px, 100%);
+  max-height: min(84vh, 820px);
+  max-height: min(84dvh, 820px);
+  overflow: hidden;
+  background: var(--mg-glass-strong);
+}
+.mg-saju-reading-modal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--mg-hair);
+}
+.mg-saju-reading-modal-head .mg-heading { margin-right: auto; font-size: 17px; }
+.mg-saju-reading-modal-body {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 18px 22px 24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .mg-saju-reading-retry, .mg-saju-picture-again { justify-self: start; }
 /* Something being written or drawn: what is being done, over a thin bar that slides while it goes on. */
 .mg-saju-making { display: grid; gap: 8px; font-size: 14px; font-weight: 700; color: var(--mg-muted); }

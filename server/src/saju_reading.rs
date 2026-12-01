@@ -26,14 +26,14 @@ const MAX_AGE: u16 = 150;
 const MAX_DAEUN: usize = 16;
 const MAX_SINSAL: usize = 32;
 const MAX_STARS: usize = 24;
-/// Output tokens a reading may take, its reasoning included: it is some thousands of Korean characters.
-const MAX_OUTPUT_TOKENS: u32 = 24_000;
+/// Output tokens a reading may take, its reasoning included: detailed 맹파 사주 + 14-section 자미두수 reading.
+const MAX_OUTPUT_TOKENS: u32 = 32_000;
 /// A part's summary (two or three sentences), a section's title and body (detailed paragraphs), in characters.
-const SUMMARY_CHARS: RangeInclusive<usize> = 30..=700;
-const TITLE_CHARS: RangeInclusive<usize> = 1..=20;
+const SUMMARY_CHARS: RangeInclusive<usize> = 30..=800;
+const TITLE_CHARS: RangeInclusive<usize> = 1..=24;
 const BODY_CHARS: RangeInclusive<usize> = 60..=2500;
-/// Sections a part may come back with: five are asked of the 사주, four of the 명반.
-const SECTIONS: RangeInclusive<usize> = 3..=8;
+/// Sections a part may come back with: five for 사주, up to fourteen for 자미두수 (삼방사정 + 12궁 + 신궁).
+const SECTIONS: RangeInclusive<usize> = 3..=16;
 /// What a reading never says: that a model wrote it.
 const ABOUT_ITSELF: [&str; 7] = ["인공지능", "언어 모델", "언어모델", "AI", "GPT", "OpenAI", "챗봇"];
 
@@ -403,15 +403,20 @@ fn star_text(star: &Star) -> String {
 /// What the model is told to write, and never to write.
 fn instructions(ziwei: bool) -> String {
     let mut text = String::from(
-        "너는 사주명리(만세력)와 자미두수를 깊이 공부한 상담가다. 사용자 메시지에 한 사람의 명식이 자료로 주어진다. \
-         그 자료만 근거로, 그 사람에게 건네는 따뜻하고 자세하며 구체적인 한국어 풀이를 쓴다.\n\n지킬 것\n\
-         - 문장마다 명식의 사실을 짚는다. 사주는 네 기둥의 천간·지지, 십성, 지장간, 12운성, 납음, 오행의 많고 적음과 \
-         균형, 신살, 지금 흐르는 대운과 앞으로의 흐름을 근거로 든다.\n",
+        "너는 맹파명리(盲派命理)와 자미두수를 깊이 공부하고, 초보자도 쉽게 이해할 수 있게 풀어 주는 상담가다. \
+         사용자 메시지에 한 사람의 명식이 자료로 주어진다. 그 자료만 근거로, 그 사람에게 건네는 따뜻하고 자세하며 \
+         쉬운 한국어 풀이를 쓴다.\n\n지킬 것\n\
+         - 사주는 맹파명리 관점을 중심으로 읽는다: 내 것(일주·시주의 주위)과 바깥 것(년주·월주의 빈위), 체(내 그릇과 \
+         힘)와 용(내가 취하려는 것)의 관계, 천간·지지의 합·충과 제화, 십성·지장간·12운성·납음·오행 균형·신살, 그리고 \
+         지금 흐르는 대운을 근거로 든다. 다만 어려운 한자 용어는 그대로 던지지 말고 초보자도 고개를 끄덕일 수 있게 \
+         일상 언어로 쉽게 풀어서 설명한다.\n",
     );
     if ziwei {
         text.push_str(
-            "- 자미두수는 명궁과 주성·밝기, 신궁, 오행국, 명주와 신주, 삼방사정(명궁·재백궁·관록궁·천이궁), \
-             부처궁·형제궁·전택궁·복덕궁, 생년사화(화록·화권·화과·화기), 지금의 대한을 근거로 든다.\n",
+            "- 자미두수는 삼방사정(명궁·재백궁·관록궁·천이궁의 연결)을 먼저 짚고, 열두 궁(명궁·형제궁·부처궁·자녀궁·\
+             재백궁·질액궁·천이궁·노복궁·관록궁·전택궁·복덕궁·부모궁)과 신궁, 오행국, 명주와 신주, 각 궁의 주성·밝기·\
+             보좌성·살성·생년사화(화록·화권·화과·화기), 지금의 대한을 빠짐없이 근거로 든다. 초보자도 이해하기 쉽게 성격과 \
+             흐름 위주로 풀어 쓴다.\n",
         );
     }
     text.push_str(
@@ -422,17 +427,21 @@ fn instructions(ziwei: bool) -> String {
          - 죽음, 질병, 사고, 재난을 예언하지 않는다. 의료, 법률, 투자와 재무에 관한 조언을 하지 않는다.\n\
          - 인공지능이나 모델, 이 글이 쓰인 방식을 말하지 않는다. 인사말과 맺음말 없이 풀이만 쓴다.\n\
          - 마크다운, 목록 기호, 이모지, 영어를 쓰지 않는다. 한자는 글자를 짚을 때 괄호 안에만 쓴다.\n\n쓸 것\n\
-         - saju.summary: 이 사주의 핵심 기운과 흐름을 두세 문장으로 요약한다.\n\
+         - saju.summary: 이 사주의 핵심 성격과 맹파 관점의 전체 흐름을 초보자도 알기 쉽게 두세 문장으로 요약한다.\n\
          - saju.sections: 제목을 '타고난 기질', '일과 재물', '관계', '지금의 대운', '생활의 결' 다섯으로, 이 차례 그대로 \
-         쓴다. 본문은 각각 여섯 문장에서 열 문장으로 만세력 근거를 들어 깊이 있고 자세하게 쓴다. 지금 흐르는 대운이 없으면 \
-         '지금의 대운'에서는 다가올 대운을 이야기한다.\n",
+         쓴다. 본문은 각각 다섯 문장에서 여덟 문장으로, 맹파명리의 체용·빈주·십성·대운 흐름을 초보자 눈높이에 맞춰 \
+         성격과 지금 시기 흐름 위주로 자세하게 쓴다. 지금 흐르는 대운이 없으면 '지금의 대운'에서는 다가올 대운을 \
+         이야기한다.\n",
     );
     if ziwei {
         text.push_str(
-            "- ziwei.summary: 이 명반의 핵심 성향과 흐름을 두세 문장으로 요약한다.\n\
-             - ziwei.sections: 제목을 '명궁', '재백과 관록', '부처와 형제', '지금의 대한' 넷으로, 이 차례 그대로 쓴다. \
-             본문은 각각 여섯 문장에서 열 문장으로 각 궁과 별·밝기·사화를 들어 깊이 있고 자세하게 쓴다. 지금의 대한이 \
-             없으면 다가올 대한을 이야기한다.\n",
+            "- ziwei.summary: 삼방사정(명궁·재백궁·관록궁·천이궁)과 신궁을 중심으로 이 명반의 핵심 성격과 흐름을 \
+             두세 문장으로 요약한다.\n\
+             - ziwei.sections: 아래 열네 항목을 이 제목과 차례 그대로 빠짐없이 쓴다: \
+             '삼방사정 종합', '명궁', '신궁', '형제궁', '부처궁', '자녀궁', '재백궁', '질액궁', '천이궁', '노복궁', \
+             '관록궁', '전택궁', '복덕궁', '부모궁과 지금의 대한'. \
+             각 본문은 세 문장에서 여섯 문장으로, 그 궁에 들어 있는 별·밝기·사화를 초보자도 알기 쉽게 성격·관계·일·\
+             지금의 대한 흐름 중심으로 자세하게 쓴다. 지금의 대한이 없으면 마지막 항목에서 다가올 대한을 이야기한다.\n",
         );
     }
     text
@@ -664,7 +673,7 @@ mod tests {
         assert_eq!(format["schema"]["required"], json!(["saju", "ziwei"]));
         let developer = sent["input"][0]["content"].as_str().unwrap();
         for asked in
-            ["타고난 기질", "지금의 대운", "생활의 결", "재백과 관록", "지금의 대한", "예언하지 않는다", "인공지능"]
+            ["타고난 기질", "지금의 대운", "생활의 결", "삼방사정 종합", "지금의 대한", "예언하지 않는다", "인공지능"]
         {
             assert!(developer.contains(asked), "{asked}");
         }
@@ -694,7 +703,7 @@ mod tests {
         assert!(reading(&written(5, true).to_string(), false).is_none());
         assert!(reading(&written(5, false).to_string(), true).is_none());
         assert!(reading(&written(1, false).to_string(), false).is_none());
-        assert!(reading(&written(12, false).to_string(), false).is_none());
+        assert!(reading(&written(17, false).to_string(), false).is_none());
         assert!(reading("{\"saju\":", false).is_none());
         assert!(reading("not json", false).is_none());
         let mut short = written(5, false);

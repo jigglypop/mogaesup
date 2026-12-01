@@ -198,24 +198,28 @@ describe('사주 풀이 카드', () => {
     expect(api.reading).toHaveBeenCalledTimes(3);
     const done = card(container, '사주 풀이')!;
     expect(done.getAttribute('aria-busy')).toBeNull();
-    expect(texts(done, '.mg-saju-reading-summary p')).toEqual(['곧게 뻗는 나무의 사주예요.', '물이 그 뿌리를 적셔요.']);
-    expect(texts(done, '.mg-saju-reading-part h3')).toEqual(['성격', '일']);
-    expect(texts(done, '.mg-saju-reading-part p')).toEqual(['앞으로 나아가요.', '사람을 이끌어요.', '끝까지 해내요.']);
-    // 머리에는 PDF 저장(그림과 함께)과 주인의 다시 풀기가 있다.
+    // 패널에는 콤팩트한 바만 서고(만세력을 덮지 않음), 모달에 요약과 절이 열린다.
+    expect(done.querySelector('.mg-saju-reading-summary')).toBeNull();
+    const modal = document.querySelector<HTMLElement>('[role=dialog][aria-modal=true]')!;
+    expect(texts(modal, '.mg-saju-reading-summary p')).toEqual(['곧게 뻗는 나무의 사주예요.', '물이 그 뿌리를 적셔요.']);
+    expect(texts(modal, '.mg-saju-reading-part h3')).toEqual(['성격', '일']);
+    expect(texts(modal, '.mg-saju-reading-part p')).toEqual(['앞으로 나아가요.', '사람을 이끌어요.', '끝까지 해내요.']);
+    // 머리에는 풀이 보기, PDF 저장(그림과 함께)과 주인의 다시 풀기가 있다.
     const report = done.querySelector<HTMLElement>('.mg-saju-reading-head .report')!;
     expect([report.dataset['name'], report.dataset['summary'], report.dataset['picture']]).toEqual(['솔', written.saju.summary, '/models/abc.webp']);
-    expect(texts(done, '.mg-saju-reading-head button')).toEqual(['PDF 저장', '다시 풀기']);
+    expect(texts(done, '.mg-saju-reading-head button')).toEqual(['풀이 보기', 'PDF 저장', '다시 풀기']);
     // 다 쓴 뒤에는 더 보지 않는다.
     await wait(60_000);
     expect(api.reading).toHaveBeenCalledTimes(3);
 
-    // 자미두수 탭에는 명반의 풀이가 명반 위에 있고, 다시 청하지 않는다.
+    // 자미두수 탭에는 명반의 풀이 바가 명반 위에 있고, 풀이 보기를 누르면 모달로 열린다.
     await tab(container, '자미두수');
     await wait();
     const ziwei = card(container, '자미두수 풀이')!;
     expect(container.querySelector('.mg-ziwei > section')).toBe(ziwei);
-    expect(texts(ziwei, '.mg-saju-reading-summary p')).toEqual(['천부가 명궁을 지켜요.']);
-    expect(texts(ziwei, '.mg-saju-reading-head button')).toEqual(['PDF 저장', '다시 풀기']);
+    expect(texts(ziwei, '.mg-saju-reading-head button')).toEqual(['풀이 보기', 'PDF 저장', '다시 풀기']);
+    await act(async () => button(ziwei, '풀이 보기')!.click());
+    expect(texts(document.querySelector('[role=dialog][aria-label="자미두수 풀이"]'), '.mg-saju-reading-summary p')).toEqual(['천부가 명궁을 지켜요.']);
     await tab(container, '사주보기');
     await wait();
     expect(api.read).toHaveBeenCalledTimes(1);
@@ -239,7 +243,7 @@ describe('사주 풀이 카드', () => {
     api.reading.mockResolvedValue(ready());
     const again = await open('/@sol?view=chart');
     expect(api.read).not.toHaveBeenCalled();
-    expect(card(again.container, '사주 풀이')?.querySelector('.mg-saju-reading-summary')).not.toBeNull();
+    expect(button(card(again.container, '사주 풀이')!, '풀이 보기')).toBeDefined();
     await again.unmount();
   });
 
@@ -284,7 +288,7 @@ describe('사주 풀이 카드', () => {
     expect(api.read).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', chart: readingChartOf(personOf('sol').birth), again: true });
     const refused = card(container, '사주 풀이')!;
     expect(texts(refused, '[role=alert]')).toEqual(['풀이는 하루에 세 번까지 다시 받을 수 있어요.']);
-    expect(texts(refused, '.mg-saju-reading-summary p')).toHaveLength(2);
+    expect(texts(document.querySelector('[role=dialog][aria-label="사주 풀이"]'), '.mg-saju-reading-summary p')).toHaveLength(2);
     // 받아들여지면 새 풀이를 쓰는 동안이 된다.
     await act(async () => button(card(container, '사주 풀이')!, '다시 풀기')!.click());
     await wait();
@@ -322,7 +326,7 @@ describe('사주 풀이 카드', () => {
     api.reading.mockResolvedValue(ready());
     const visit = await open('/@sol?view=chart');
     const shown = card(visit.container, '사주 풀이')!;
-    expect(texts(shown, '.mg-saju-reading-head button')).toEqual(['PDF 저장']);
+    expect(texts(shown, '.mg-saju-reading-head button')).toEqual(['풀이 보기', 'PDF 저장']);
     expect(shown.querySelector<HTMLElement>('.report')?.dataset['picture']).toBe('');
     await visit.unmount();
 
@@ -339,7 +343,8 @@ describe('사주 풀이 카드', () => {
     auth = { status: 'anonymous', user: null };
     api.reading.mockReset().mockResolvedValue(ready());
     const outside = await open('/@sol?view=ziwei');
-    expect(texts(card(outside.container, '자미두수 풀이'), '.mg-saju-reading-summary p')).toEqual(['천부가 명궁을 지켜요.']);
+    await act(async () => button(card(outside.container, '자미두수 풀이')!, '풀이 보기')!.click());
+    expect(texts(document.querySelector('[role=dialog][aria-label="자미두수 풀이"]'), '.mg-saju-reading-summary p')).toEqual(['천부가 명궁을 지켜요.']);
     await outside.unmount();
   });
 
