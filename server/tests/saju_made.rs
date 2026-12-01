@@ -597,7 +597,7 @@ async fn 섬_그림은_1024_섬만_받아_다시_그리고_그린_그림은_치�
         ] {
             assert!(body.contains(field), "{field}");
         }
-        assert!(body.contains("visual novel") && body.contains("No people"));
+        assert!(body.contains("visual novel") && body.contains("homeowner") && body.contains("No other people"));
     }
 
     // Asked without `again`: the picture already drawn. Drawn again, the earlier file is no longer kept by the home.

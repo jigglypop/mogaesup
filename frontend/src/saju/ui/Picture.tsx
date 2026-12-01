@@ -201,8 +201,8 @@ export function PictureCard({ name, state, drawing, owner, onDraw, onReload }: {
 }) {
   const { made, problem, asking, off } = state;
   const [open, setOpen] = useState(false);
-  const title = '섬 그림';
-  const alt = `${name}의 섬 그림`;
+  const title = '집과 나 그림';
+  const alt = `${name}의 집과 나 그림`;
   if (made?.status === 'ready') {
     return (
       <section className="mg-saju-card mg-saju-picture" aria-label={title}>
@@ -215,14 +215,19 @@ export function PictureCard({ name, state, drawing, owner, onDraw, onReload }: {
             {problem}
           </p>
         )}
-        {owner &&
-          (drawing || asking ? (
-            <Making label="그림을 그리고 있어요" />
-          ) : (
-            <button className="mg-btn is-small mg-saju-picture-again" onClick={() => onDraw(true)}>
-              <Icon name="rotate" /> 다시 그리기
-            </button>
-          ))}
+        <div className="mg-saju-reading-actions">
+          <a className="mg-btn is-small" href={made.url} download={`${name}-집과나.webp`}>
+            <Icon name="download" /> 그림 저장
+          </a>
+          {owner &&
+            (drawing || asking ? (
+              <Making label="그림을 그리고 있어요" />
+            ) : (
+              <button className="mg-btn is-small mg-saju-picture-again" onClick={() => onDraw(true)}>
+                <Icon name="rotate" /> 다시 그리기
+              </button>
+            ))}
+        </div>
         {open && <PictureView url={made.url} alt={alt} onClose={() => setOpen(false)} />}
       </section>
     );

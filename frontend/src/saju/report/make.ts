@@ -13,7 +13,7 @@ export type ReportInput = {
   /** The home's name. */
   name: string;
   birth: Birth;
-  reading: SajuReading;
+  reading?: SajuReading | null;
   /** For the cover: the home's 미연시 picture, or the island drawn alone. */
   picture: Picture | null;
   /** The day it is made on (now, unless a test says otherwise). */
@@ -102,7 +102,7 @@ export async function pagesOf(input: ReportInput): Promise<Blob[]> {
   const profile = profileOf(input.birth);
   const ziwei = ziweiOf(input.birth);
   const element = profile.balance.dominant;
-  const reading = setReading(passagesOf(input.reading), READING.width, READING.height, (kind) => measureIn(paper, kind));
+  const reading = input.reading ? setReading(passagesOf(input.reading), READING.width, READING.height, (kind) => measureIn(paper, kind)) : null;
   const made = input.made ?? new Date();
   const draws: ((page: Paper) => void)[] = [
     (page) =>
@@ -116,7 +116,7 @@ export async function pagesOf(input: ReportInput): Promise<Blob[]> {
       }),
     (page) => drawChart(page, profile),
     ...(ziwei ? [(page: Paper) => drawZiwei(page, ziwei, element)] : []),
-    ...reading.pages.map((placed) => (page: Paper) => drawReading(page, reading.passages, placed, element)),
+    ...(reading ? reading.pages.map((placed) => (page: Paper) => drawReading(page, reading.passages, placed, element)) : []),
   ];
   const pages: Blob[] = [];
   for (const [index, draw] of draws.entries()) {

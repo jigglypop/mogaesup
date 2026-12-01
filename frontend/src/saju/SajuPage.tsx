@@ -747,7 +747,15 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               </section>
             </>
           ) : tab === 'chart' && host ? (
-            <ChartPanel profile={host.profile} head={readingOf('saju')} />
+            <ChartPanel
+              profile={host.profile}
+              head={readingOf('saju')}
+              actions={
+                reading.made?.status !== 'ready' && (
+                  <SaveReport name={host.resident.name} birth={host.resident.birth} reading={null} pictureUrl={pictureUrl} decor={islandDecor} />
+                )
+              }
+            />
           ) : tab === 'ziwei' && host ? (
             <Suspense fallback={<Making label="불러오는 중" />}>
               <ZiweiPanel birth={host.resident.birth} editTo={view.isOwner ? editPath(username) : null} head={readingOf('ziwei')} />

@@ -58,12 +58,21 @@ const READINGS_ADMITTED: usize = 32;
 const READINGS_CALLING: usize = 8;
 const PICTURES_ADMITTED: usize = 8;
 const PICTURES_CALLING: usize = 3;
-/// What the island is drawn again as.
-const PICTURE_PROMPT: &str = "Redraw this isometric island diorama as a background CG from a Korean or Japanese \
-    visual novel (a bishoujo game, 미연시): clean line art, soft cel shading, luminous colour, and a dreamy sky at the \
-    hour of day the island is shown at. Keep the island's composition and viewpoint, the house with its shape and its \
-    colours, the garden and its plants, the guardian dog, and the lanterns. No people, no text or letters, no logo, no \
-    watermark, no frame.";
+/// What the island and its homeowner are drawn again as.
+fn picture_prompt(gender: &str) -> String {
+    let owner = match gender {
+        "male" => "a friendly young Korean man in cozy casual clothes",
+        _ => "a friendly young Korean woman in cozy casual clothes",
+    };
+    format!(
+        "Redraw this isometric island diorama as a luminous illustration from a Korean or Japanese visual novel \
+         (미연시): clean line art, soft cel shading, luminous colour, and a dreamy sky at the hour of day the island \
+         is shown at. Keep the island's composition and viewpoint, the house with its shape and its colours, the garden \
+         and its plants, the guardian dog, and the lanterns. Add the homeowner ({owner}) standing warmly in front of \
+         the house beside the guardian dog, smiling gently as part of the scene. No other people, no text or letters, \
+         no logo, no watermark, no frame."
+    )
+}
 
 const NO_HOME: ApiError = not_found("saju_not_found", "아직 지은 사주 집이 없어요.");
 const STALE_BIRTH: ApiError = conflict("stale_birth", "집의 생일이 바뀌었어요. 화면을 새로 불러와 주세요.");
@@ -412,8 +421,10 @@ async fn draw(State(state): State<AppState>, headers: HeaderMap, body: Body) -> 
     drop(bytes);
     same_owner(request.expected_owner_id, user.id)?;
     let birth = home_birth(&state.db, user.id, false).await?.ok_or(NO_HOME)?;
+    let key = birth.key();
+    let gender = birth.gender;
     let island = island(request.image).await?;
-    start(&state, user.id, request.again.unwrap_or(false), birth.key(), Work::Picture(island)).await
+    start(&state, user.id, request.again.unwrap_or(false), key, Work::Picture { island, gender }).await
 }
 
 /// A picture's kind, read from its first bytes.
@@ -528,14 +539,17 @@ enum Work {
         request: Value,
         ziwei: bool,
     },
-    Picture(Island),
+    Picture {
+        island: Island,
+        gender: String,
+    },
 }
 
 impl Work {
     fn kind(&self) -> Kind {
         match self {
             Self::Reading { .. } => Kind::Reading,
-            Self::Picture(_) => Kind::Picture,
+            Self::Picture { .. } => Kind::Picture,
         }
     }
 }
@@ -734,11 +748,12 @@ impl Task {
                 );
                 Ok(Product::Reading(reading))
             }
-            Work::Picture(island) => {
+            Work::Picture { island, gender } => {
                 let file_name = format!("island.{}", island.format.extension());
                 let image =
                     Image { bytes: &island.bytes, file_name: &file_name, media_type: island.format.media_type() };
-                let drawn = openai::edit_image(&state.http, openai, key, image, PICTURE_PROMPT).await?;
+                let prompt = picture_prompt(gender);
+                let drawn = openai::edit_image(&state.http, openai, key, image, &prompt).await?;
                 let sides = 1..=MAX_DRAWN_EDGE;
                 let (format, width, height) = picture_header(&drawn)
                     .filter(|(_, width, height)| sides.contains(width) && sides.contains(height))

@@ -16,7 +16,7 @@ const DRAW_WAIT_MS = 15_000;
  * PDF 저장: the home's chart and its reading as a PDF to keep (`<name>-팔자피자.pdf`). Its cover carries the home's
  * 미연시 picture, or, without one, the island drawn alone as the saved picture draws it.
  */
-export function SaveReport({ name, birth, reading, pictureUrl, decor }: { name: string; birth: Birth; reading: SajuReading; pictureUrl: string | null; decor: IslandDecor | null }) {
+export function SaveReport({ name, birth, reading, pictureUrl, decor }: { name: string; birth: Birth; reading?: SajuReading | null; pictureUrl: string | null; decor: IslandDecor | null }) {
   const [state, setState] = useState<'idle' | 'making' | 'failed'>('idle');
   // While the island is drawn for the cover: where its picture goes.
   const [shoot, setShoot] = useState<((picture: Picture | null) => void) | null>(null);
