@@ -74,6 +74,8 @@ const KEY_ZOOM = 1.25;
  */
 const CLOSE_IN = 2.6;
 const CLOSER = 1.5;
+/** The tallest thing that is seen whole from that close: for a taller one the camera stays further back (see focusItem). */
+const TALL_IN_VIEW = 12;
 /** A pressed point this far above the ground (metres) is something standing on it, not the lawn. */
 const STANDING = 0.14;
 
@@ -817,7 +819,7 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
    * Brings the camera to `point` and in close: the point it looks at becomes the one at its own height straight in front
    * of `point` as the camera will face, so that `point` is in the middle of the view.
    */
-  const closeIn = (point: Vector3, zoomAgain = true) => {
+  const closeIn = (point: Vector3, zoomAgain = true, zoom?: number) => {
     following.current = false;
     const want = gaze.current;
     const azimuth = AZIMUTH + want.turn;
@@ -826,7 +828,8 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
     const x = point.x - Math.cos(want.tilt) * Math.sin(azimuth) * back;
     const z = point.z - Math.cos(want.tilt) * Math.cos(azimuth) * back;
     moveBy({ x: x - (tx + want.pan.x), z: z - (tz + want.pan.z) });
-    want.zoom = clampZoom(want.zoom >= CLOSE_IN * 0.98 ? want.zoom * (zoomAgain ? CLOSER : 1) : CLOSE_IN);
+    // Given a zoom (something tall, to be seen whole), the camera takes it; else it comes in close, and closer again.
+    want.zoom = clampZoom(zoom ?? (want.zoom >= CLOSE_IN * 0.98 ? want.zoom * (zoomAgain ? CLOSER : 1) : CLOSE_IN));
   };
   useImperativeHandle(
     ref,
@@ -837,7 +840,7 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
       },
       focusItem: ({ x, z }, tall = 1.2) => {
         touched.current = performance.now();
-        closeIn(new Vector3(x, tall / 2, z), false);
+        closeIn(new Vector3(x, tall / 2, z), false, tall > TALL_IN_VIEW ? (CLOSE_IN * TALL_IN_VIEW) / tall : undefined);
       },
       followSubject: () => {
         touched.current = performance.now();
@@ -1072,6 +1075,12 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
         if (part.userData['photoBoard']) board = true;
       }
       if (board && onOpenPhoto) return onOpenPhoto();
+    }
+    // Something that takes presses itself (the Christmas tree: `userData.onPress`) is told where it was pressed, and
+    // says whether the press was its own: then nobody walks there and the camera stays.
+    for (let part: Object3D | null = first?.object ?? null; part && first; part = part.parent) {
+      const take: unknown = part.userData['onPress'];
+      if (typeof take === 'function' && (take as (point: Vector3) => boolean)(first.point)) return;
     }
     const hit = first?.point;
     // With a walker of the viewer's own, a press on the page's own island sends it there, whatever stands where the

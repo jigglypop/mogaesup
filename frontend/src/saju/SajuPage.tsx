@@ -40,7 +40,7 @@ import { HomePanel, type Bridge } from './ui/HomePanel';
 import { CareCard } from './ui/CareCard';
 import { CareGarden } from './scene/CareGarden';
 import { ChristmasTree, TREE_AT, TREE_TALL } from './scene/ChristmasTree';
-import { ChristmasCard, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
+import { ChristmasCard, ChristmasComposer, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
 import { Onboarding } from './ui/Onboarding';
 import { DecorCard, GiveFlagCard, type DecorSection, type Placing } from './ui/DecorCard';
 import { ElementShelf } from './ui/ElementShelf';
@@ -301,7 +301,12 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   // 크리스마스 트리: through December, on a 섬 with a home (see christmas).
   const christmas = useChristmasTree(host && !waiting ? username : null, viewer?.id ?? null);
   const aimAtTree = useCallback(() => stage.current?.focusItem({ x: TREE_AT[0], z: TREE_AT[2] }, TREE_TALL), []);
-  const treeDesk = useTreeDesk({ username, viewerId: viewer?.id ?? null, ownerId: view.isOwner ? view.profile.ownerId : null, christmas, onAim: aimAtTree });
+  // A gift begins to be wrapped: the camera turns to the tree, and a phone's sheet folds away from under the composer.
+  const beginGift = useCallback(() => {
+    aimAtTree();
+    if (!fits) setPanelOpen(false);
+  }, [aimAtTree, fits, setPanelOpen]);
+  const treeDesk = useTreeDesk({ username, viewerId: viewer?.id ?? null, ownerId: view.isOwner ? view.profile.ownerId : null, christmas, onCompose: beginGift });
   const treeCardId = useId();
   const building = route.kind === 'edit' || (route.kind === 'home' && view.isOwner && !host);
   // 다리 보기: the stage shows the visitor's own home and this one, 이웃, together. It ends with the visit.
@@ -617,7 +622,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
             <>
               {islandDecor && <DecorLayer {...islandDecor} selectedId={selectedId} />}
               {!wide && care.value && <CareGarden care={care.value} />}
-              {!wide && treeDesk.tree && <ChristmasTree tree={treeDesk.tree} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} opening={treeDesk.opening} />}
+              {!wide && treeDesk.tree && <ChristmasTree tree={treeDesk.tree} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
               {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
               {walking && (
                 <Walkers
@@ -678,11 +683,13 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
             <Icon name="brush" /> <span>꾸미기</span>
           </button>
         )}
-        {treeDesk.tree && !wide && route.kind === 'home' && route.tab === 'home' && (
-          <button className="mg-btn mg-saju-xmas-open" type="button" aria-controls={treeCardId} onClick={showTree}>
-            <Icon name="snow" /> <span>트리</span> <small>{treeDay(treeDesk.tree, Date.now())}</small>
+        {/* The tree's button: whoever may hang a gift begins one with it; the owner is shown the tree's card. */}
+        {treeDesk.tree && !wide && route.kind === 'home' && route.tab === 'home' && !treeDesk.composing && (
+          <button className="mg-btn mg-saju-xmas-open" type="button" onClick={treeDesk.canHang ? () => treeDesk.compose() : showTree}>
+            <Icon name="gift" /> <span>{treeDesk.canHang ? '익명 선물 달기' : '트리'}</span> <small>{treeDay(treeDesk.tree, Date.now())}</small>
           </button>
         )}
+        {!wide && <ChristmasComposer desk={treeDesk} />}
         {host && !wide && view.isOwner && <SavePicture name={host.resident.name} profile={host.profile} decor={islandDecor} />}
         <div className="mg-saju-zoom mg-glass" role="group" aria-label="확대와 축소">
           <button className="mg-icon-btn is-quiet" aria-label="축소" onClick={() => stage.current?.zoomBy(1 / ZOOM_STEP)}>

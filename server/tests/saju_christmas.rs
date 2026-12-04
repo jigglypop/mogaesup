@@ -43,7 +43,7 @@ async fn gifts_hang_unsigned_and_sealed_until_the_owner_opens_them_at_christmas(
     assert_eq!(empty["season"], 2026);
     assert_eq!(empty["phase"], "hanging");
     assert_eq!(empty["opensAt"], "2026-12-24T15:00:00Z");
-    assert_eq!(empty["left"], 3);
+    assert_eq!(empty["left"], 120);
     assert_eq!(app.call("GET", read, None, Some(&host)).await.body["left"], 0);
     assert_eq!(empty["gifts"], json!([]));
 
@@ -67,7 +67,7 @@ async fn gifts_hang_unsigned_and_sealed_until_the_owner_opens_them_at_christmas(
 
     let first = app.call("POST", gifts, Some(gift(giver, 7, "  메리 크리스마스!  ")), Some(&friend)).await;
     assert_eq!(first.status, StatusCode::CREATED);
-    assert_eq!(first.body["left"], 2);
+    assert_eq!(first.body["left"], 119);
     let mine = hung(&first.body, 7);
     assert_eq!(
         (&mine["mine"], &mine["message"], &mine["opened"]),
@@ -83,13 +83,13 @@ async fn gifts_hang_unsigned_and_sealed_until_the_owner_opens_them_at_christmas(
         assert_eq!(gift.as_object().unwrap().len(), 7);
         assert!(!seen.to_string().contains("tree_friend") && !seen.to_string().contains(&giver.to_string()));
     }
-    assert_eq!(app.call("GET", read, None, Some(&other)).await.body["left"], 3);
+    assert_eq!(app.call("GET", read, None, Some(&other)).await.body["left"], 119);
 
-    // A place holds one gift, and a giver hangs three on a tree.
+    // A place holds one gift; a giver hangs as many as they like while places are free.
     assert_eq!(app.call("POST", gifts, Some(gift(second, 7, "나도")), Some(&other)).await.body["code"], "slot_taken");
     assert_eq!(app.call("POST", gifts, Some(gift(giver, 8, "둘")), Some(&friend)).await.status, StatusCode::CREATED);
-    assert_eq!(app.call("POST", gifts, Some(gift(giver, 9, "셋")), Some(&friend)).await.body["left"], 0);
-    assert_eq!(app.call("POST", gifts, Some(gift(giver, 10, "넷")), Some(&friend)).await.body["code"], "gift_limit");
+    assert_eq!(app.call("POST", gifts, Some(gift(giver, 9, "셋")), Some(&friend)).await.body["left"], 117);
+    assert_eq!(app.call("POST", gifts, Some(gift(giver, 10, "넷")), Some(&friend)).await.status, StatusCode::CREATED);
     assert_eq!(
         app.call("POST", gifts, Some(gift(second, 30, "다른 손님의 선물")), Some(&other)).await.status,
         StatusCode::CREATED
@@ -102,22 +102,21 @@ async fn gifts_hang_unsigned_and_sealed_until_the_owner_opens_them_at_christmas(
         "gift_not_found"
     );
     let taken = app.call("DELETE", &format!("{gifts}/{third}"), None, Some(&friend)).await;
-    assert_eq!((taken.status, &taken.body["left"]), (StatusCode::OK, &json!(1)));
-    assert_eq!(taken.body["gifts"].as_array().unwrap().len(), 3);
+    assert_eq!((taken.status, &taken.body["left"]), (StatusCode::OK, &json!(116)));
+    assert_eq!(taken.body["gifts"].as_array().unwrap().len(), 4);
 
-    // A passer-by hangs gifts too, known from then on by the cookie their browser is given: three on a tree, their
-    // own to read and to take back, and nobody else's.
+    // A passer-by hangs gifts too, known from then on by the cookie their browser is given: their own to read and to
+    // take back, and nobody else's.
     let loose = |slot: i32, message: &str| json!({"slot": slot, "wrap": "sock", "color": "green", "message": message});
     assert_eq!(app.call("POST", gifts, Some(loose(40, "지나가다")), Some(&friend)).await.body["code"], "owner_changed");
     let passing = app.call("POST", gifts, Some(loose(40, "지나가다 들렀어요")), None).await;
-    assert_eq!((passing.status, &passing.body["left"]), (StatusCode::CREATED, &json!(2)));
+    assert_eq!((passing.status, &passing.body["left"]), (StatusCode::CREATED, &json!(115)));
     assert_eq!(hung(&passing.body, 40)["message"], "지나가다 들렀어요");
     let guest = passing.cookie.clone().unwrap();
     assert!(guest.starts_with("mogaesup_gift="));
     let again = app.call("POST", gifts, Some(loose(41, "둘")), Some(&guest)).await;
-    assert_eq!((again.status, again.cookie.is_none(), &again.body["left"]), (StatusCode::CREATED, true, &json!(1)));
-    assert_eq!(app.call("POST", gifts, Some(loose(42, "셋")), Some(&guest)).await.body["left"], 0);
-    assert_eq!(app.call("POST", gifts, Some(loose(43, "넷")), Some(&guest)).await.body["code"], "gift_limit");
+    assert_eq!((again.status, again.cookie.is_none(), &again.body["left"]), (StatusCode::CREATED, true, &json!(114)));
+    assert_eq!(app.call("POST", gifts, Some(loose(42, "셋")), Some(&guest)).await.body["left"], 113);
     let theirs = app.call("GET", read, None, Some(&guest)).await.body;
     assert_eq!((&hung(&theirs, 40)["mine"], &hung(&theirs, 7)["mine"]), (&json!(true), &json!(false)));
     for viewer in [Some(&host), Some(&other), None] {
@@ -132,8 +131,8 @@ async fn gifts_hang_unsigned_and_sealed_until_the_owner_opens_them_at_christmas(
     assert_ne!(stranger, guest);
     assert_eq!(app.call("DELETE", &fortieth, None, Some(&stranger)).await.body["code"], "gift_not_found");
     let back = app.call("DELETE", &fortieth, None, Some(&guest)).await;
-    assert_eq!((back.status, &back.body["left"]), (StatusCode::OK, &json!(1)));
-    assert_eq!(back.body["gifts"].as_array().unwrap().len(), 6);
+    assert_eq!((back.status, &back.body["left"]), (StatusCode::OK, &json!(113)));
+    assert_eq!(back.body["gifts"].as_array().unwrap().len(), 7);
 
     // Sealed until Christmas.
     let all = json!({"expectedOwnerId": owner});
@@ -180,7 +179,7 @@ async fn gifts_hang_unsigned_and_sealed_until_the_owner_opens_them_at_christmas(
     );
     // The owner takes one off their own tree.
     let cleared = app.call("DELETE", &format!("{gifts}/{id}"), None, Some(&host)).await;
-    assert_eq!((cleared.status, cleared.body["gifts"].as_array().unwrap().len()), (StatusCode::OK, 6));
+    assert_eq!((cleared.status, cleared.body["gifts"].as_array().unwrap().len()), (StatusCode::OK, 7));
 
     // The tree comes down with the year, and the next one starts bare.
     app.state.christmas.set(at("2027-01-01T00:00:00+09:00"));

@@ -25,9 +25,8 @@ use crate::{
     security::{client_address, rate_limit},
 };
 
-/// Places for gifts on and under one tree (the migration's check on `slot`), and how many one giver hangs on it.
+/// Places for gifts on one tree (the migration's check on `slot`). A giver hangs as many as there are places free.
 pub const SLOTS: i32 = 120;
-pub const EACH: i64 = 3;
 const MESSAGE_MAX: usize = 200;
 const MESSAGE_LINES: usize = 6;
 const WRAPS: [&str; 6] = ["box", "sock", "bell", "star", "cane", "ball"];
@@ -154,15 +153,11 @@ async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: &V
     .await?;
     let own = viewer.member == Some(owner);
     let open = now >= season.opens_at;
-    let mut hung = 0;
     let gifts: Vec<Value> = rows
         .iter()
         .map(|row| {
             let mine = (viewer.member.is_some() && row.get::<Option<Uuid>, _>("giver_id") == viewer.member)
                 || (viewer.guest.is_some() && row.get::<Option<Vec<u8>>, _>("guest_key") == viewer.guest);
-            if mine {
-                hung += 1;
-            }
             let opened = row.get::<Option<DateTime<Utc>>, _>("opened_at").is_some();
             let told = mine || (own && open && opened);
             json!({
@@ -176,8 +171,8 @@ async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: &V
             })
         })
         .collect();
-    let free = i64::from(SLOTS) - gifts.len() as i64;
-    let left = if own || now >= season.hang_until { 0 } else { (EACH - hung).min(free).max(0) };
+    // How many more the one looking may hang: every free place, for anyone but the owner while gifts are taken.
+    let left = if own || now >= season.hang_until { 0 } else { (i64::from(SLOTS) - gifts.len() as i64).max(0) };
     Ok(Json(json!({
         "season": season.year,
         "phase": if open { "open" } else { "hanging" },
@@ -185,7 +180,6 @@ async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: &V
         "hangUntil": season.hang_until,
         "endsAt": season.ends_at,
         "slots": SLOTS,
-        "each": EACH,
         "left": left,
         "gifts": gifts,
     })))
@@ -258,8 +252,7 @@ async fn hang(
         guest: fresh.as_deref().or_else(|| guest_token(&state, &headers)).map(guest_key),
     };
     let mut tx = state.db.begin().await?;
-    // The home's row is held while a gift is hung: two givers after the last place, or one giver's fourth gift from
-    // another tab, are counted one after the other.
+    // The home's row is held while a gift is hung: two givers after the last place are counted one after the other.
     if sqlx::query("SELECT owner_id FROM saju_homes WHERE owner_id = $1 FOR UPDATE")
         .bind(home.owner_id)
         .fetch_optional(&mut *tx)
@@ -268,21 +261,13 @@ async fn hang(
     {
         return Err(NO_HOME);
     }
-    let (all, mine): (i64, i64) = sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE giver_id = $3 OR guest_key = $4) FROM saju_christmas_gifts
-         WHERE owner_id = $1 AND season = $2",
-    )
-    .bind(home.owner_id)
-    .bind(season.year)
-    .bind(viewer.member)
-    .bind(viewer.guest.as_deref())
-    .fetch_one(&mut *tx)
-    .await?;
+    let all: i64 = sqlx::query_scalar("SELECT count(*) FROM saju_christmas_gifts WHERE owner_id = $1 AND season = $2")
+        .bind(home.owner_id)
+        .bind(season.year)
+        .fetch_one(&mut *tx)
+        .await?;
     if all >= i64::from(SLOTS) {
         return Err(conflict("tree_full", "트리에 선물이 가득 달렸어요."));
-    }
-    if mine >= EACH {
-        return Err(conflict("gift_limit", "한 트리에는 선물을 세 개까지 달 수 있어요."));
     }
     let hung: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO saju_christmas_gifts (owner_id, giver_id, guest_key, season, slot, wrap, color, message, created_at)

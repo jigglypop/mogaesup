@@ -1,17 +1,17 @@
 import './christmas.css';
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ApiRequestError, problemText } from '../../api/client';
 import { Icon } from '../../ui/icons';
 import { christmasApi, COLOR_NAMES, COLOR_PAINT, COLORS, firstFreeSlot, MESSAGE_MAX, treeDay, WRAP_NAMES, WRAPS, type ChristmasTree, type GiftColor, type GiftDraft, type GiftWrap, type TreeGift, type useChristmasTree } from '../christmas';
 
 // The tree's side of the page: what the one looking can do with it (wrap a gift and hang it, signed in or not, take
-// their own down, or, as its owner at Christmas, open what was hung), kept in one place for the card in the panel and
-// the tree on the 섬.
+// their own down, or, as its owner at Christmas, open what was hung), kept in one place for the card in the panel, the
+// composer over the picture and the tree on the 섬.
 
-/** How long the light of a gift being opened plays on the tree (see ChristmasTree's burst). */
-const OPENING_MS = 1500;
+/** How long the light of a gift just hung or being opened plays on the tree (see ChristmasTree's burst). */
+const LIT_MS = 1600;
 
 type DeskOptions = {
   username: string;
@@ -19,26 +19,25 @@ type DeskOptions = {
   viewerId: string | null;
   ownerId: string | null;
   christmas: ReturnType<typeof useChristmasTree>;
-  /** Turns the camera to the tree. */
-  onAim?: (() => void) | undefined;
+  /** A gift begins to be wrapped: the page turns the camera to the tree and makes room for the composer. */
+  onCompose?: (() => void) | undefined;
 };
 
 /**
  * What the one looking is doing at the tree: the gift they are wrapping and where it would hang, the gift whose words
- * are being read, and the work under way. The card shows it and the tree on the 섬 follows it.
+ * are being read, and the work under way. The card and the composer show it and the tree on the 섬 follows it.
  */
-export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: DeskOptions) {
+export function useTreeDesk({ username, viewerId, ownerId, christmas, onCompose }: DeskOptions) {
   const tree = christmas.value;
   const own = !!ownerId;
   const canHang = !!tree && !own && tree.left > 0;
   const [wrap, setWrap] = useState<GiftWrap>('box');
   const [color, setColor] = useState<GiftColor>('red');
   const [chosen, setChosen] = useState<number | null>(null);
-  const [message, setMessage] = useState('');
   const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
-  const [opening, setOpening] = useState<string | null>(null);
+  const [lit, setLit] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
   const lock = useRef(false);
   const alive = useRef(false);
@@ -54,31 +53,32 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: D
   if (of !== key) {
     setOf(key);
     setWriting(false);
-    setMessage('');
     setChosen(null);
     setProblem('');
-    setOpening(null);
+    setLit(null);
     setReading(null);
   }
   const taken = useMemo(() => new Set(tree?.gifts.map((gift) => gift.slot)), [tree]);
   const slot = tree ? (chosen !== null && !taken.has(chosen) && chosen < tree.slots ? chosen : firstFreeSlot(taken, tree.slots)) : null;
-  const draft = useMemo<GiftDraft | null>(() => (writing && canHang ? { wrap, color, slot } : null), [writing, canHang, wrap, color, slot]);
+  const composing = writing && canHang;
+  const draft = useMemo<GiftDraft | null>(() => (composing ? { wrap, color, slot } : null), [composing, wrap, color, slot]);
 
-  /** Runs one change of the tree at a time and shows what came of it. */
+  /** Runs one change of the tree at a time and shows what came of it: the tree as it is after, or null when it failed. */
   const change = useCallback(
-    async (work: () => Promise<ChristmasTree | null>): Promise<boolean> => {
-      if (lock.current) return false;
+    async (work: () => Promise<ChristmasTree | null>): Promise<{ tree: ChristmasTree | null } | null> => {
+      if (lock.current) return null;
       lock.current = true;
       setBusy(true);
       setProblem('');
       try {
-        christmas.replace(await work());
-        return true;
+        const next = await work();
+        christmas.replace(next);
+        return { tree: next };
       } catch (error) {
         if (alive.current) setProblem(problemText(error));
         // The tree has changed under the page (a place taken, the hours over): what is there now is read again.
         if (error instanceof ApiRequestError && error.status === 409) christmas.reload();
-        return false;
+        return null;
       } finally {
         lock.current = false;
         if (alive.current) setBusy(false);
@@ -87,47 +87,65 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: D
     [christmas],
   );
 
-  const hang = useCallback(async () => {
-    const words = message.trim();
-    if (slot === null || !words) return;
-    if (await change(() => christmasApi.hang(username, viewerId, { slot, wrap, color, message: words }))) {
+  /** A light plays for a moment on the gift `id`. */
+  const light = useCallback((id: string) => {
+    setLit(id);
+    setTimeout(() => alive.current && setLit((was) => (was === id ? null : was)), LIT_MS);
+  }, []);
+
+  /** Hangs the gift being wrapped with `message` on it. The composer keeps the words itself: typing them draws nothing else again. */
+  const hang = useCallback(
+    async (message: string) => {
+      const words = message.trim();
+      if (slot === null || !words) return;
+      const done = await change(() => christmasApi.hang(username, viewerId, { slot, wrap, color, message: words }));
       if (!alive.current) return;
+      setChosen(null);
+      if (!done) return;
       setWriting(false);
-      setMessage('');
-      setChosen(null);
-    } else if (alive.current) {
-      setChosen(null);
-    }
-  }, [change, username, viewerId, slot, wrap, color, message]);
+      const hung = done.tree?.gifts.find((gift) => gift.slot === slot && gift.mine);
+      if (hung) light(hung.id);
+    },
+    [change, light, username, viewerId, slot, wrap, color],
+  );
 
   const takeDown = useCallback((id: string) => void change(() => christmasApi.takeDown(username, id)), [change, username]);
 
   const open = useCallback(
     async (id?: string) => {
       if (!ownerId) return;
-      if (id) setOpening(id);
+      if (id) light(id);
       const done = await change(() => christmasApi.open(ownerId, id));
-      if (!alive.current) return;
-      if (done && id) setReading(id);
-      if (id) setTimeout(() => alive.current && setOpening((was) => (was === id ? null : was)), OPENING_MS);
+      if (alive.current && done && id) setReading(id);
     },
-    [change, ownerId],
+    [change, light, ownerId],
   );
 
-  /** A press on a gift on the tree: the owner opens it at Christmas, or reads it again; a giver reads their own. */
+  /** Begins a gift (at `at`, a place on the tree, when one was pressed), or moves the one being wrapped there. */
+  const compose = useCallback(
+    (at?: number) => {
+      if (at !== undefined) setChosen(at);
+      if (writing) return;
+      setWriting(true);
+      setProblem('');
+      onCompose?.();
+    },
+    [writing, onCompose],
+  );
+  const cancel = useCallback(() => setWriting(false), []);
+
+  /**
+   * A press on a gift on the tree: the owner opens it at Christmas, or reads it again; a giver reads their own.
+   * Says whether the press was the gift's (another's sealed gift is nothing to press).
+   */
   const pressGift = useCallback(
-    (gift: TreeGift) => {
+    (gift: TreeGift): boolean => {
       if (own && tree?.phase === 'open' && !gift.opened) void open(gift.id);
       else if (gift.message !== null) setReading(gift.id);
+      else return false;
+      return true;
     },
     [own, tree, open],
-  );
-  const write = useCallback(
-    (on: boolean) => {
-      setWriting(on);
-      if (on) onAim?.();
-    },
-    [onAim],
   );
   const letter = (reading && tree?.gifts.find((gift) => gift.id === reading && gift.message !== null)) || null;
   return {
@@ -139,12 +157,12 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: D
     color,
     setColor,
     slot,
-    /** Chooses where the gift being wrapped hangs: told by a press on the tree. */
-    pickSlot: draft ? setChosen : undefined,
-    message,
-    setMessage,
-    writing,
-    write,
+    /** A press on the tree where no gift of the viewer's hangs: a gift begins there, or the one being wrapped moves there. */
+    pickSlot: canHang ? compose : undefined,
+    /** A gift is being wrapped: the composer is open. */
+    composing,
+    compose,
+    cancel,
     draft,
     busy,
     problem: problem || christmas.problem,
@@ -152,11 +170,10 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: D
     hang,
     takeDown,
     open,
-    opening,
+    lit,
     pressGift: tree && (own || tree.gifts.some((gift) => gift.mine)) ? pressGift : undefined,
     letter,
     closeLetter: useCallback(() => setReading(null), []),
-    aim: onAim,
   };
 }
 
@@ -169,15 +186,13 @@ function Swatch({ color }: { color: GiftColor }) {
   return <i className="mg-xmas-swatch" style={{ background: COLOR_PAINT[color].paper, borderColor: COLOR_PAINT[color].ribbon }} aria-hidden="true" />;
 }
 
-/** The tree's card in the 섬's panel. */
+/** The tree's card in the 섬's panel: how many gifts hang, the viewer's own, and at Christmas the owner's to open. */
 export function ChristmasCard({ desk, id, now = Date.now() }: { desk: TreeDesk; id?: string; now?: number }) {
   const { tree } = desk;
-  const form = useId();
   if (!tree) return null;
   const day = treeDay(tree, now);
   const mine = tree.gifts.filter((gift) => gift.mine);
   const sealed = tree.gifts.filter((gift) => !gift.opened);
-  const words = desk.message.trim();
   return (
     <section className="mg-saju-card mg-xmas" id={id} aria-label="크리스마스 트리">
       <h2 className="mg-heading">
@@ -187,7 +202,7 @@ export function ChristmasCard({ desk, id, now = Date.now() }: { desk: TreeDesk; 
         선물 <b>{tree.gifts.length}</b>
         {desk.own && tree.phase === 'hanging' && <span> · 12월 25일에 열려요</span>}
       </p>
-      {desk.problem && (
+      {desk.problem && !desk.composing && (
         <p className="mg-error" role="alert">
           {desk.problem}{' '}
           <button type="button" className="mg-btn is-small" disabled={desk.busy} onClick={desk.retry}>
@@ -196,63 +211,10 @@ export function ChristmasCard({ desk, id, now = Date.now() }: { desk: TreeDesk; 
         </p>
       )}
 
-      {desk.canHang && !desk.writing && (
-        <button type="button" className="mg-btn is-small" aria-expanded="false" aria-controls={form} onClick={() => desk.write(true)}>
-          <Icon name="plus" /> 익명 선물 달기 <small>{tree.left}개 남음</small>
+      {desk.canHang && (
+        <button type="button" className="mg-btn is-primary" disabled={desk.composing} onClick={() => desk.compose()}>
+          <Icon name="gift" /> 익명 선물 달기
         </button>
-      )}
-      {desk.canHang && desk.writing && (
-        <form
-          id={form}
-          className="mg-xmas-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void desk.hang();
-          }}
-        >
-          <div className="mg-xmas-picks" role="radiogroup" aria-label="포장">
-            {WRAPS.map((wrap) => (
-              <button key={wrap} type="button" role="radio" aria-checked={desk.wrap === wrap} className="mg-chip" onClick={() => desk.setWrap(wrap)}>
-                {WRAP_NAMES[wrap]}
-              </button>
-            ))}
-          </div>
-          <div className="mg-xmas-picks" role="radiogroup" aria-label="색">
-            {COLORS.map((color) => (
-              <button key={color} type="button" role="radio" aria-checked={desk.color === color} aria-label={COLOR_NAMES[color]} className="mg-xmas-color" onClick={() => desk.setColor(color)}>
-                <Swatch color={color} />
-              </button>
-            ))}
-          </div>
-          <textarea
-            className="mg-field"
-            aria-label="선물에 적을 말"
-            placeholder="선물에 적을 말"
-            rows={3}
-            maxLength={MESSAGE_MAX}
-            disabled={desk.busy}
-            value={desk.message}
-            onChange={(event) => desk.setMessage(event.target.value)}
-          />
-          <div className="mg-xmas-row">
-            <small>
-              {desk.slot === null ? '자리 없음' : `자리 ${desk.slot + 1}`} · {desk.message.length}/{MESSAGE_MAX}
-            </small>
-            {desk.aim && (
-              <button type="button" className="mg-btn is-small" onClick={desk.aim}>
-                트리 보기
-              </button>
-            )}
-          </div>
-          <div className="mg-xmas-row">
-            <button className="mg-btn is-small" disabled={desk.busy || !words || desk.slot === null}>
-              달기
-            </button>
-            <button type="button" className="mg-btn is-small" disabled={desk.busy} onClick={() => desk.write(false)}>
-              취소
-            </button>
-          </div>
-        </form>
       )}
 
       {!desk.own && mine.length > 0 && (
@@ -306,6 +268,88 @@ export function ChristmasCard({ desk, id, now = Date.now() }: { desk: TreeDesk; 
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * The gift being wrapped, over the picture beside the tree: its wrapping, its colour and its words, and the button
+ * that hangs it. It opens from the dock, the card or a press on the tree, and a press on the tree moves the gift.
+ */
+export function ChristmasComposer({ desk }: { desk: TreeDesk }) {
+  const { composing, cancel } = desk;
+  const [message, setMessage] = useState('');
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!composing) return undefined;
+    field.current?.focus({ preventScroll: true });
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') cancel();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [composing, cancel]);
+  // A gift hung or put away: the next one begins with nothing written.
+  const [was, setWas] = useState(composing);
+  if (was !== composing) {
+    setWas(composing);
+    if (!composing) setMessage('');
+  }
+  if (!composing) return null;
+  const words = message.trim();
+  return (
+    <form
+      className="mg-xmas-compose mg-glass"
+      aria-label="익명 선물 달기"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void desk.hang(message);
+      }}
+    >
+      <header>
+        <h3>익명 선물</h3>
+        <button type="button" className="mg-icon-btn is-quiet" aria-label="닫기" disabled={desk.busy} onClick={cancel}>
+          <Icon name="close" />
+        </button>
+      </header>
+      <div className="mg-xmas-picks" role="radiogroup" aria-label="포장">
+        {WRAPS.map((wrap) => (
+          <button key={wrap} type="button" role="radio" aria-checked={desk.wrap === wrap} className="mg-chip" onClick={() => desk.setWrap(wrap)}>
+            {WRAP_NAMES[wrap]}
+          </button>
+        ))}
+      </div>
+      <div className="mg-xmas-picks" role="radiogroup" aria-label="색">
+        {COLORS.map((color) => (
+          <button key={color} type="button" role="radio" aria-checked={desk.color === color} aria-label={COLOR_NAMES[color]} className="mg-xmas-color" onClick={() => desk.setColor(color)}>
+            <Swatch color={color} />
+          </button>
+        ))}
+      </div>
+      <textarea
+        ref={field}
+        className="mg-field"
+        aria-label="선물에 적을 말"
+        placeholder="선물에 적을 말"
+        rows={3}
+        maxLength={MESSAGE_MAX}
+        disabled={desk.busy}
+        value={message}
+        onChange={(event) => setMessage(event.target.value)}
+      />
+      {desk.problem && (
+        <p className="mg-error" role="alert">
+          {desk.problem}
+        </p>
+      )}
+      <div className="mg-xmas-row">
+        <small>
+          {message.length}/{MESSAGE_MAX}
+        </small>
+        <button className="mg-btn is-primary" disabled={desk.busy || !words || desk.slot === null}>
+          달기
+        </button>
+      </div>
+    </form>
   );
 }
 

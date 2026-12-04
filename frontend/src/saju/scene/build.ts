@@ -61,6 +61,8 @@ export type Life =
   | { kind: 'fireflies'; at: V3; reach: number; count: number }
   | { kind: 'petals'; at: V3; reach: number; color: string }
   | { kind: 'mist'; at: V3; reach: number }
+  /** A soft glow `size` across about something lit that is no lamp (a gift on the Christmas tree). */
+  | { kind: 'halo'; at: V3; color: string; size: number }
   | { kind: 'koi'; at: V3; reach: number; color: string; phase: number }
   | { kind: 'butterfly'; at: V3; color: string; phase: number }
   | { kind: 'ripples'; at: V3; reach: number }

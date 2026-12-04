@@ -45,10 +45,9 @@ export type ChristmasTree = {
   opensAt: string;
   hangUntil: string;
   endsAt: string;
-  /** Places on the tree, and how many gifts one giver hangs. */
+  /** Places on the tree. */
   slots: number;
-  each: number;
-  /** How many more the one looking may hang. */
+  /** How many more the one looking may hang: every free place, for anyone but the owner while gifts are taken. */
   left: number;
   gifts: TreeGift[];
 };
@@ -71,9 +70,9 @@ export const christmasApi = {
 // The tree's own measure, in the island's metres about its foot: the scene draws it so and the card finds places by it.
 
 /** How tall the tree stands, how wide its boughs reach at their lowest, and how high above the ground those hang. */
-export const TREE = { height: 9.6, radius: 2.9, skirt: 1.5 } as const;
+export const TREE = { height: 15, radius: 3.6, skirt: 2 } as const;
 /** The boughs grow in tiers, each wider than the one above; gifts hang from the tips of each tier's hem. */
-export const TIERS = 6;
+export const TIERS = 7;
 /** Where the boughs end under the star. */
 export const CROWN = TREE.height * 0.95;
 
@@ -88,11 +87,13 @@ export function tierOf(tier: number): { hem: number; top: number; radius: number
 }
 
 /** Gifts round each tier's hem, from the top: as many as its girth holds a hand apart. Together, every place a tree has. */
-const HEM_GIFTS = [8, 13, 18, 22, 27, 32] as const;
+const HEM_GIFTS = [7, 10, 14, 17, 21, 24, 27] as const;
+/** How large a gift on the tree is, in metres: large enough to be told from the tree's own baubles from across the 섬. */
+export const GIFT_SIZE = 0.78;
 /** How far out from a hem's tips a gift hangs, clear of the needles. */
-const HANG_OUT = 0.3;
-/** How far from the trunk the tree reaches with its gifts on: its lowest hem, a gift hung from it, and that gift's own width. */
-export const TREE_REACH = tierOf(TIERS - 1).radius + HANG_OUT + 0.3;
+const HANG_OUT = 0.4;
+/** How far from the trunk the tree reaches with its gifts on: its lowest hem and a gift hung from it. */
+export const TREE_REACH = tierOf(TIERS - 1).radius + HANG_OUT + GIFT_SIZE / 2 + 0.05;
 
 export type SlotPlace = {
   /** Where the gift hangs from, about the tree's foot. */
@@ -113,7 +114,7 @@ export function slotPlace(slot: number): SlotPlace {
   const { hem, radius } = tierOf(tier);
   const angle = (index / count) * Math.PI * 2 + tier * 0.7;
   const reach = radius + HANG_OUT;
-  return { at: [Math.cos(angle) * reach, hem + (index % 2 ? -0.1 : 0.06), Math.sin(angle) * reach], out: [Math.cos(angle), Math.sin(angle)] };
+  return { at: [Math.cos(angle) * reach, hem + (index % 2 ? -0.14 : 0.08), Math.sin(angle) * reach], out: [Math.cos(angle), Math.sin(angle)] };
 }
 
 /** The free place nearest `point` (about the tree's foot) among `slots` places, or null when every one is taken. */
@@ -185,7 +186,10 @@ export function useChristmasTree(username: string | null, viewerId: string | nul
     const started = ++revision.current;
     void christmasApi.read(username, controller.signal).then(
       (value) => {
-        if (!controller.signal.aborted && started === revision.current) setSnapshot({ key, value, problem: '' });
+        if (controller.signal.aborted || started !== revision.current) return;
+        // A tree read again and found as it was keeps the tree the page already has: nothing on the 섬 is built again
+        // for it (it is read every little while).
+        setSnapshot((was) => (was?.key === key && !was.problem && JSON.stringify(was.value) === JSON.stringify(value) ? was : { key, value, problem: '' }));
       },
       (error: unknown) => {
         // A tree that could not be read again keeps what was last read of it.
