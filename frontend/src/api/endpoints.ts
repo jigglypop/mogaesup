@@ -176,7 +176,8 @@ export const sajuApi = {
   /** A member's 사주 home and their village. */
   village: (username: string) => api<SajuVillage>(`/homes/${segment(username)}/saju`),
   /** Builds the caller's home, or builds it again from a corrected name or birth. */
-  save: (body: { expectedOwnerId: string; name: string; birth: SajuBirth }) => api<{ saju: SajuHome }>('/homes/me/saju', { method: 'PUT', body }),
+  /** Builds the caller's home. `displayName` comes back when the name given became the name the member is seen by (see madeUpName). */
+  save: (body: { expectedOwnerId: string; name: string; birth: SajuBirth }) => api<{ saju: SajuHome; displayName?: string }>('/homes/me/saju', { method: 'PUT', body }),
   /** Takes the caller's home down; their guestbook and 이웃 stay. */
   remove: (body: { expectedOwnerId: string }) => api<void>('/homes/me/saju', { method: 'DELETE', body }),
   /** A home's reading, as far as it has been written. */

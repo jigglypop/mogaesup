@@ -62,8 +62,18 @@ const READINGS_CALLING: usize = 8;
 const PICTURES_ADMITTED: usize = 8;
 const PICTURES_CALLING: usize = 3;
 /// What the island is drawn again as: the house and its scenery alone, nobody in it, as near a photograph as a 3D
-/// render comes.
-const PICTURE_PROMPT: &str = "Transform this isometric island scene into a photorealistic 3D render made in Blender      Cycles, as close to a real photograph as possible: the exact island house (keeping its shape, roof and colours)      with its yard, garden, trees, lanterns, paths and stream, and the turquoise sea around the island. Physically      based materials with real-world detail (weathered wood, clay roof tiles, stone, lush natural foliage and grass,      clear water with reflections, ripples and soft foam along the shore), natural golden-hour sunlight with soft      shadows and global illumination, light atmospheric haze, a beautiful dramatic sky, cinematic composition, subtle      depth of field, ultra-detailed. Scenery only: no people and no characters. No text or letters, no logo, no      watermark, no frame.";
+/// render comes, and seen from the ground at the island's middle (looking up at the house and the hills behind it),
+/// not from above as the picture sent is.
+const PICTURE_PROMPT: &str = "Use this isometric picture of an island only as the reference for what stands on it, and \
+     make a photorealistic 3D render in Blender Cycles, as close to a real photograph as possible, seen from the \
+     ground at the middle of the island: an eye-level, low-angle view looking up and out, not a bird's-eye, aerial \
+     or isometric view. The island's own house (keeping its shape, roof and colours) stands before the viewer across \
+     its yard, with its garden, trees, lanterns, path and stream about it; behind it rise forested mountains, and \
+     beyond them the turquoise sea and a wide dramatic sky. Physically based materials with real-world detail \
+     (weathered wood, clay roof tiles, stone, lush natural foliage and grass, clear water), natural golden-hour \
+     sunlight with soft shadows and global illumination, light atmospheric haze, cinematic wide-angle composition \
+     with depth, ultra-detailed. Scenery only: no people and no characters. No text or letters, no logo, no \
+     watermark, no frame.";
 
 const NO_HOME: ApiError = not_found("saju_not_found", "아직 지은 사주 집이 없어요.");
 const STALE_BIRTH: ApiError = conflict("stale_birth", "집의 생일이 바뀌었어요. 화면을 새로 불러와 주세요.");
@@ -530,8 +540,8 @@ struct DrawRequest {
     again: Option<bool>,
 }
 
-/// `POST /api/homes/me/saju/picture` `{expectedOwnerId, image, again?}`: the caller's island drawn again as a 미연시
-/// illustration. Answered as a reading request is. The body is read only once the sender is known and within their
+/// `POST /api/homes/me/saju/picture` `{expectedOwnerId, image, again?}`: the caller's island drawn again as a picture
+/// (`PICTURE_PROMPT`). Answered as a reading request is. The body is read only once the sender is known and within their
 /// budget, and only up to a picture's size.
 async fn draw(State(state): State<AppState>, headers: HeaderMap, body: Body) -> ApiResult<Response> {
     let user = current_user(&state, &headers).await?;

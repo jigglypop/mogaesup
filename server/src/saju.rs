@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::{STAFF_NAME, current_user, optional_user, reads_as_staff},
+    auth::{STAFF_NAME, current_user, display_name, made_up_handle, optional_user, reads_as_staff},
     error::{ApiError, ApiResult, bad},
     homes::{same_owner, visible_home},
     rebac::{Checker, Object, Subject},
@@ -241,7 +241,9 @@ async fn save(State(state): State<AppState>, headers: HeaderMap, Json(body): Jso
     let user = current_user(&state, &headers).await?;
     same_owner(body.expected_owner_id, user.id)?;
     let name = body.name.trim();
-    if name.is_empty() || name.chars().count() > NAME_MAX || !plain_text(name, false) {
+    // A handle this server made up (a member who signed in with Google is `g_…` until they say who they are) names
+    // nobody: the page does not offer it as a name, and one sent anyway is refused.
+    if name.is_empty() || name.chars().count() > NAME_MAX || !plain_text(name, false) || made_up_handle(name) {
         return Err(INVALID_NAME);
     }
     // The name every village shows for the member: none that reads as the site's staff, as for a display name.
@@ -270,6 +272,18 @@ async fn save(State(state): State<AppState>, headers: HeaderMap, Json(body): Jso
     .bind(&birth.gender)
     .execute(&mut *tx)
     .await?;
+    // The first name such a member gives is the one they are seen by from then on (in a guestbook, over their dog),
+    // in place of the handle: unless they have chosen a name already.
+    let named = (user.display_name == user.username && made_up_handle(&user.username))
+        .then(|| display_name(Some(name), &user.username).ok())
+        .flatten();
+    if let Some(shown) = &named {
+        sqlx::query("UPDATE users SET display_name = $2 WHERE id = $1 AND display_name = username")
+            .bind(user.id)
+            .bind(shown)
+            .execute(&mut *tx)
+            .await?;
+    }
     // A reading or picture made from another birth is not this home's any more.
     crate::saju_made::forget_other_births(&mut tx, user.id, &birth.key()).await?;
     // A home built or built again is a change to the member's 섬: the listing shows it among the newest.
@@ -279,7 +293,11 @@ async fn save(State(state): State<AppState>, headers: HeaderMap, Json(body): Jso
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Json(json!({"saju": home(&row)})))
+    let mut answer = json!({"saju": home(&row)});
+    if let Some(shown) = named {
+        answer["displayName"] = json!(shown);
+    }
+    Ok(Json(answer))
 }
 
 #[derive(Deserialize)]

@@ -165,7 +165,7 @@ function motesOf(build: Build): { glow: Motes; soft: Motes } {
     } else if (life.kind === 'petals') {
       for (let petal = 0; petal < 26; petal++) mote(soft, life.at, life.color, 1.1, 0.055, MOTE.petal, seed(petal), life.reach, life.at[1]);
     } else if (life.kind === 'halo') {
-      mote(glow, life.at, life.color, 1.6, life.size, MOTE.halo, seed(0));
+      mote(glow, life.at, life.color, 1, life.size, MOTE.halo, seed(0));
     } else if (life.kind === 'mist') {
       for (let wisp = 0; wisp < 7; wisp++) mote(soft, [life.at[0] + (seed(wisp) - 0.5) * life.reach, life.at[1] + seed(wisp + 9) * 0.3, life.at[2] + (seed(wisp + 20) - 0.5) * life.reach], '#f3f6fb', 1, 0.8, MOTE.mist, seed(wisp + 30), 0.25);
     }

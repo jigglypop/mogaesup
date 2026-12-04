@@ -168,7 +168,7 @@ function hang(b: Builder, gift: Pick<TreeGift, 'slot' | 'wrap' | 'color'> & { op
       wrapping(b, gift.wrap, gift.color, GIFT_SIZE);
       b.cyl(0.012, THREAD, [0, tall + THREAD * 0.4, 0], '#f3ead8', { ...TRIM, sides: 4, shadowless: true });
       // A glow of its own colour about it: a gift is seen from across the 섬, and the tree shows how many hang on it.
-      b.life({ kind: 'halo', at: [0, tall / 2, 0], color: COLOR_PAINT[gift.color].paper, size: GIFT_SIZE * 2.6 });
+      b.life({ kind: 'halo', at: [0, tall / 2, 0], color: COLOR_PAINT[gift.color].paper, size: GIFT_SIZE * 2.3 });
       if (gift.opened) b.ball(GIFT_SIZE * 0.14, [0, tall + GIFT_SIZE * 0.3, 0], '#fff6dc', { glow: '#ffd98a', power: 5, detail: 8, shadowless: true });
     },
     turn,

@@ -374,7 +374,7 @@ describe('섬 그림 카드', () => {
     expect(shots.count).toBe(0);
     await act(async () => finish());
     await wait();
-    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await act(async () => button(card(container, '섬 그림')!, '섬 그리기')!.click());
     await wait();
     expect(shots.decor).toMatchObject({ items, flags: [], gifts: [], character: '/model.glb', photoBoard: null });
     expect(shots.decor?.own?.star).toBeTruthy();
@@ -387,28 +387,28 @@ describe('섬 그림 카드', () => {
     await unmount();
   });
 
-  it('주인이 집과 나 그리기를 누르면 섬을 그려 보내고, 그리는 동안 그렇다고 하다가 그림을 보여 준다', async () => {
+  it('주인이 섬 그리기를 누르면 섬을 그려 보내고, 그리는 동안 그렇다고 하다가 그림을 보여 준다', async () => {
     api.picture.mockResolvedValueOnce({ status: 'none' }).mockResolvedValueOnce(pending).mockResolvedValue(drawn('/models/island.webp'));
     const { container, unmount } = await open('/@sol');
     expect(shots.count).toBe(0);
     // 저절로 그리지 않고, 주인이 직접 눌렀을 때만 그린다.
     await wait(5_000);
     expect(shots.count).toBe(0);
-    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await act(async () => button(card(container, '섬 그림')!, '섬 그리기')!.click());
     await wait();
     expect(shots.count).toBe(1);
     expect(api.draw).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', image: 'data:image/webp;base64,AAAA' });
     // 사주 요약 아래, 꾸미기와 오행 밸런스 위에 선다.
     const titles = [...container.querySelectorAll('.mg-saju-side > section')].slice(0, 4).map((section) =>
       section.getAttribute('aria-label') ?? document.getElementById(section.getAttribute('aria-labelledby') ?? '')?.textContent);
-    expect(titles).toEqual(['사주 요약', '집과 나 그림', '꾸미기', '오행 밸런스']);
-    const drawing = card(container, '집과 나 그림')!;
+    expect(titles).toEqual(['사주 요약', '섬 그림', '꾸미기', '오행 밸런스']);
+    const drawing = card(container, '섬 그림')!;
     expect(drawing.getAttribute('aria-busy')).toBe('true');
     expect(texts(drawing, '[role=status]')).toEqual(['그림을 그리고 있어요']);
     await wait(3_000);
-    expect(card(container, '집과 나 그림')?.getAttribute('aria-busy')).toBe('true');
+    expect(card(container, '섬 그림')?.getAttribute('aria-busy')).toBe('true');
     await wait(4_500);
-    const picture = card(container, '집과 나 그림')!;
+    const picture = card(container, '섬 그림')!;
     expect(picture.querySelector('img')?.getAttribute('src')).toBe('/models/island.webp');
     // 다른 탭에 갔다 와도 다시 그리지 않는다.
     await tab(container, '마을');
@@ -427,7 +427,7 @@ describe('섬 그림 카드', () => {
     await wait(10_000);
     expect(shots.count).toBe(0);
     expect(api.draw).not.toHaveBeenCalled();
-    expect(card(container, '집과 나 그림')).toBeNull();
+    expect(card(container, '섬 그림')).toBeNull();
     // 풀이 탭을 열어도 청하지 않는다.
     await tab(container, '사주보기');
     await wait();
@@ -439,12 +439,12 @@ describe('섬 그림 카드', () => {
   it('그림을 누르면 크게 열리고, Esc로 닫으면 누른 그림으로 돌아간다', async () => {
     api.picture.mockResolvedValue(drawn('/models/island.webp'));
     const { container, unmount } = await open('/@sol');
-    const opener = card(container, '집과 나 그림')!.querySelector<HTMLButtonElement>('.mg-saju-picture-open')!;
-    expect(opener.getAttribute('aria-label')).toBe('솔의 집과 나 그림 크게 보기');
+    const opener = card(container, '섬 그림')!.querySelector<HTMLButtonElement>('.mg-saju-picture-open')!;
+    expect(opener.getAttribute('aria-label')).toBe('솔의 섬 그림 크게 보기');
     opener.focus();
     await act(async () => opener.click());
     const dialog = document.querySelector<HTMLElement>('[role=dialog][aria-modal=true]')!;
-    expect(dialog.getAttribute('aria-label')).toBe('솔의 집과 나 그림');
+    expect(dialog.getAttribute('aria-label')).toBe('솔의 섬 그림');
     expect(dialog.querySelector('img')?.getAttribute('src')).toBe('/models/island.webp');
     expect(document.activeElement?.getAttribute('aria-label')).toBe('닫기');
     await act(async () => {
@@ -459,7 +459,7 @@ describe('섬 그림 카드', () => {
     // 그림이 다 그려져 있으면 새로 그리지 않고, 주인은 다시 그릴 수 있다.
     await wait(60_000);
     expect(shots.count).toBe(0);
-    expect(texts(card(container, '집과 나 그림'), 'button.mg-saju-picture-again')).toEqual(['다시 그리기']);
+    expect(texts(card(container, '섬 그림'), 'button.mg-saju-picture-again')).toEqual(['다시 그리기']);
     await unmount();
   });
 
@@ -467,11 +467,11 @@ describe('섬 그림 카드', () => {
     api.picture.mockResolvedValue(drawn());
     api.draw.mockRejectedValueOnce(new ApiRequestError(429, 'too_many', '그림은 한 달에 두 번까지 다시 그릴 수 있어요.'));
     const { container, unmount } = await open('/@sol');
-    await act(async () => button(card(container, '집과 나 그림')!, '다시 그리기')!.click());
+    await act(async () => button(card(container, '섬 그림')!, '다시 그리기')!.click());
     await wait();
     expect(shots.count).toBe(1);
     expect(api.draw).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', image: 'data:image/webp;base64,AAAA', again: true });
-    const refused = card(container, '집과 나 그림')!;
+    const refused = card(container, '섬 그림')!;
     expect(texts(refused, '[role=alert]')).toEqual(['그림은 한 달에 두 번까지 다시 그릴 수 있어요.']);
     expect(refused.querySelector('img')).not.toBeNull();
     await unmount();
@@ -480,7 +480,7 @@ describe('섬 그림 카드', () => {
   it('WebP를 쓰지 못하는 브라우저는 JPEG로 보낸다', async () => {
     vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation((type?: string) => (type === 'image/jpeg' ? 'data:image/jpeg;base64,BBBB' : 'data:image/png;base64,CCCC'));
     const { container, unmount } = await open('/@sol');
-    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await act(async () => button(card(container, '섬 그림')!, '섬 그리기')!.click());
     await wait();
     expect(api.draw).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', image: 'data:image/jpeg;base64,BBBB' });
     await unmount();
@@ -491,22 +491,22 @@ describe('섬 그림 카드', () => {
     const { container, unmount } = await open('/@sol');
     await wait(1_500);
     expect(shots.count).toBe(0);
-    expect(texts(card(container, '집과 나 그림'), '[role=alert]')).toEqual(['그림을 끝내지 못했어요']);
-    await act(async () => button(card(container, '집과 나 그림')!, '다시 시도')!.click());
+    expect(texts(card(container, '섬 그림'), '[role=alert]')).toEqual(['그림을 끝내지 못했어요']);
+    await act(async () => button(card(container, '섬 그림')!, '다시 시도')!.click());
     await wait();
     expect(shots.count).toBe(1);
     expect(api.draw).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', image: 'data:image/webp;base64,AAAA' });
-    expect(texts(card(container, '집과 나 그림'), '[role=status]')).toEqual(['그림을 그리고 있어요']);
+    expect(texts(card(container, '섬 그림'), '[role=status]')).toEqual(['그림을 그리고 있어요']);
     await unmount();
   });
 
   it('섬을 그리지 못하면 그렇다고 하고, 보내지 않는다', async () => {
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
     const { container, unmount } = await open('/@sol');
-    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await act(async () => button(card(container, '섬 그림')!, '섬 그리기')!.click());
     await wait();
     expect(api.draw).not.toHaveBeenCalled();
-    expect(texts(card(container, '집과 나 그림'), '[role=alert]')).toEqual(['이미지를 만들지 못했어요']);
+    expect(texts(card(container, '섬 그림'), '[role=alert]')).toEqual(['이미지를 만들지 못했어요']);
     await unmount();
   });
 
@@ -515,14 +515,14 @@ describe('섬 그림 카드', () => {
     pixels.fill(0);
     for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
     const { container, unmount } = await open('/@sol');
-    await act(async () => button(card(container, '집과 나 그림')!, '집과 나 그리기')!.click());
+    await act(async () => button(card(container, '섬 그림')!, '섬 그리기')!.click());
     await wait();
     expect(shots.count).toBe(1);
     expect(api.draw).not.toHaveBeenCalled();
-    expect(texts(card(container, '집과 나 그림'), '[role=alert]')).toEqual(['이미지를 만들지 못했어요']);
+    expect(texts(card(container, '섬 그림'), '[role=alert]')).toEqual(['이미지를 만들지 못했어요']);
     // 다시 시도는 섬을 다시 그린다.
     pixels.forEach((_, index) => void (pixels[index] = index % 251));
-    await act(async () => button(card(container, '집과 나 그림')!, '다시 시도')!.click());
+    await act(async () => button(card(container, '섬 그림')!, '다시 시도')!.click());
     await wait();
     expect(shots.count).toBe(2);
     expect(api.draw).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'u-sol', image: 'data:image/webp;base64,AAAA' });
@@ -541,7 +541,7 @@ describe('섬 그림 카드', () => {
     auth = { status: 'signedIn', user: noeul };
     api.picture.mockResolvedValue(drawn('/models/island.webp'));
     const visit = await open('/@sol');
-    const shown = card(visit.container, '집과 나 그림')!;
+    const shown = card(visit.container, '섬 그림')!;
     expect(shown.querySelector('img')?.getAttribute('src')).toBe('/models/island.webp');
     expect(texts(shown, 'button.mg-saju-picture-again')).toEqual([]);
     await visit.unmount();
@@ -549,7 +549,7 @@ describe('섬 그림 카드', () => {
       api.picture.mockReset().mockResolvedValue(state);
       const { container, unmount } = await open('/@sol');
       await wait(60_000);
-      expect(card(container, '집과 나 그림')).toBeNull();
+      expect(card(container, '섬 그림')).toBeNull();
       expect(api.picture).toHaveBeenCalledTimes(1);
       await unmount();
     }

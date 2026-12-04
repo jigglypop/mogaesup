@@ -297,6 +297,15 @@ pub(crate) fn reads_as_staff(name: &str) -> bool {
 /// The name a new account shows others, as it is kept: what was typed, trimmed (the username when nothing was).
 /// Refused when it is too long, does not read as it was written ([`plain_text`]), reads as the site's staff
 /// ([`reads_as_staff`]), or holds a character that draws nothing outside an emoji ([`hides_something`]).
+/// Whether `name` is a handle this server made up for a member who signed in with Google or Kakao (`g_` or `k_` and
+/// sixteen hexadecimal digits), or the start of one as a home's name field once cut it (ten of the digits or more).
+/// It is an address, not a name: nobody chose it and nobody can tell two of them apart.
+pub(crate) fn made_up_handle(name: &str) -> bool {
+    name.strip_prefix("g_").or_else(|| name.strip_prefix("k_")).is_some_and(|rest| {
+        (10..=16).contains(&rest.len()) && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 pub(crate) fn display_name(raw: Option<&str>, fallback: &str) -> ApiResult<String> {
     let name = raw.map(str::trim).filter(|v| !v.is_empty()).unwrap_or(fallback).to_owned();
     if name.chars().count() > 20 {

@@ -136,12 +136,21 @@ export function useMinihome(username: string) {
   const build = useCallback(
     async (name: string, birth: Birth) => {
       if (!ownerId) return;
-      const { saju } = await sajuApi.save({ expectedOwnerId: ownerId, name, birth });
+      const { saju, displayName } = await sajuApi.save({ expectedOwnerId: ownerId, name, birth });
       const built = residentOf(username, saju);
       writes.current += 1;
-      setState(onOwn(ownerId, (minihome) => ({ ...minihome, owner: built, mine: built })));
+      // A member the server had only a made-up handle for is seen by the name they gave their home from here on.
+      if (displayName) nameAs(displayName);
+      setState(
+        onOwn(ownerId, (minihome) => ({
+          ...minihome,
+          owner: built,
+          mine: built,
+          ...(displayName ? { view: { ...minihome.view, profile: { ...minihome.view.profile, ownerName: displayName } } } : {}),
+        })),
+      );
     },
-    [ownerId, username],
+    [ownerId, username, nameAs],
   );
   const demolish = useCallback(async () => {
     if (!ownerId) return;

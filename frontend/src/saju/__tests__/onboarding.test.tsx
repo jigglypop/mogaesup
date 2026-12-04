@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../../api/client';
 import { mount, type } from '../../__tests__/mount';
 import type { Birth } from '../engine';
-import { birthOfDraft, Onboarding, type Draft, type Known } from '../ui/Onboarding';
+import { birthOfDraft, type Draft, type Known, madeUpName, Onboarding } from '../ui/Onboarding';
 
 const draft = (changes: Partial<Draft> = {}): Draft => ({
   name: '가온',
@@ -92,6 +92,20 @@ describe('집 짓는 카드', () => {
     const { container, unmount } = await open(null, '열한글자이름을가진사람😀😀');
     expect(field(container, 'name').value).toBe('열한글자이름을가진사람😀');
     await unmount();
+  });
+
+  it('구글로 들어온 회원에게 서버가 지어 준 아이디는 이름으로 미리 적지 않는다', async () => {
+    expect(madeUpName('g_0123456789abcdef')).toBe(true);
+    expect(madeUpName('k_0123456789')).toBe(true);
+    expect(['가온', 'g_min', 'gaon_0123456789', 'g_0123456789abcdefg'].some(madeUpName)).toBe(false);
+    const first = await open(null, 'g_0123456789abcdef');
+    expect(field(first.container, 'name').value).toBe('');
+    await first.unmount();
+    // A home that took the cut handle for its name before: entering it again begins with no name.
+    const again = await open({ name: 'g_0123456789', birth: { calendar: 'solar', year: 1990, month: 1, day: 1, leapMonth: false, time: '12:00', gender: 'male' } });
+    expect(field(again.container, 'name').value).toBe('');
+    expect(field(again.container, 'year').value).toBe('1990');
+    await again.unmount();
   });
 
   it('시진은 그날의 시계를 따르고, 고르면 시각이 채워진다', async () => {

@@ -89,7 +89,7 @@ function PictureShot({ profile, decor, onImage, onFail }: { profile: Profile; de
 }
 
 /**
- * A home's island drawn again as a 미연시 picture, bound to the home's birth (`birth` and `profile`, null while the
+ * A home's island drawn again by the image model as a photoreal picture of the house and its scenery, bound to the home's birth (`birth` and `profile`, null while the
  * home is not built). `draw` draws it on the owner's say: `false` for the first picture, `true` for a new one in place
  * of the one drawn. `shot` is what draws the island, to put in the page while it does.
  */
@@ -186,8 +186,8 @@ export function PictureCard({ name, state, drawing, owner, onDraw, onReload }: {
 }) {
   const { made, problem, asking, off } = state;
   const [open, setOpen] = useState(false);
-  const title = '집과 나 그림';
-  const alt = `${name}의 집과 나 그림`;
+  const title = '섬 그림';
+  const alt = `${name}의 섬 그림`;
   if (made?.status === 'ready') {
     return (
       <section className="mg-saju-card mg-saju-picture" aria-label={title}>
@@ -201,7 +201,7 @@ export function PictureCard({ name, state, drawing, owner, onDraw, onReload }: {
           </p>
         )}
         <div className="mg-saju-reading-actions">
-          <a className="mg-btn is-small" href={made.url} download={`${name}-집과나.webp`}>
+          <a className="mg-btn is-small" href={made.url} download={`${name}-섬그림.webp`}>
             <Icon name="download" /> 그림 저장
           </a>
           {owner &&
@@ -246,7 +246,7 @@ export function PictureCard({ name, state, drawing, owner, onDraw, onReload }: {
     <section className="mg-saju-card mg-saju-picture" aria-label={title}>
       <h2 className="mg-heading">{title}</h2>
       <button className="mg-btn is-small is-primary mg-saju-picture-again" onClick={() => onDraw(false)}>
-        <Icon name="sparkle" /> 집과 나 그리기
+        <Icon name="sparkle" /> 섬 그리기
       </button>
     </section>
   );

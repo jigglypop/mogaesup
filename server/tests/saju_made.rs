@@ -598,7 +598,9 @@ async fn 섬_그림은_1024_섬만_받아_다시_그리고_그린_그림은_치�
             assert!(body.contains(field), "{field}");
         }
         assert!(
-            body.contains("photorealistic 3D render made in Blender") && body.contains("no people and no characters")
+            body.contains("photorealistic 3D render in Blender")
+                && body.contains("seen from the ground")
+                && body.contains("no people and no characters")
         );
     }
 

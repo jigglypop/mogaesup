@@ -34,10 +34,16 @@ export type Draft = {
 /** A name and birth already known: the home's own to correct, or what this browser kept from the village's first days. */
 export type Known = { name: string; birth: Birth };
 
+/**
+ * Whether `name` is a handle the server made up for a member who signed in with Google or Kakao (`g_3fa9…`), or the
+ * start of one as this card's name field once cut it. It is an address, not a name: the card never offers it.
+ */
+export const madeUpName = (name: string) => /^[gk]_[0-9a-f]{10,16}$/.test(name);
+
 const draftOf = (known: Known | null, name: string): Draft =>
   known
     ? {
-        name: known.name,
+        name: madeUpName(known.name) ? '' : known.name,
         calendar: known.birth.calendar,
         year: String(known.birth.year),
         month: String(known.birth.month),
@@ -90,7 +96,7 @@ export function Onboarding({ built, known, suggestedName = '', cancelTo, onBuild
   onDemolish: () => Promise<void>;
 }) {
   // Cut by character, as the server counts a name: a cut by code unit could leave half an emoji.
-  const [draft, setDraft] = useState(() => draftOf(known, [...suggestedName].slice(0, NAME_MAX).join('')));
+  const [draft, setDraft] = useState(() => draftOf(known, madeUpName(suggestedName) ? '' : [...suggestedName].slice(0, NAME_MAX).join('')));
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const ids = useId();

@@ -98,6 +98,29 @@ async fn google_login_uses_one_account_across_browsers_and_consumes_only_the_mat
         .await
         .unwrap();
     assert!(callback(&app, &four, &fourth_cookie, "expired").await.cookie.is_none());
+
+    // The handle the server made up for the account names nobody. It is refused as a home's name, and the name the
+    // member gives their home is the one they are seen by from then on; a name they have, they keep.
+    let session = first.cookie.clone().unwrap();
+    let handle = first_user["username"].as_str().unwrap().to_owned();
+    assert!(handle.starts_with("g_") && handle.len() == 18 && first_user["displayName"] == handle.as_str());
+    let birth =
+        json!({"calendar":"solar", "year":1990, "month":5, "day":5, "leapMonth":false, "time":null, "gender":"female"});
+    let home = |name: &str| json!({"expectedOwnerId": first_user["id"], "name": name, "birth": birth});
+    let save = "/api/homes/me/saju";
+    let cut: String = handle.chars().take(12).collect();
+    assert_eq!(app.call("PUT", save, Some(home(&cut)), Some(&session)).await.body["code"], "invalid_name");
+    let built = app.call("PUT", save, Some(home("솔")), Some(&session)).await;
+    assert_eq!((built.status, &built.body["displayName"]), (StatusCode::OK, &json!("솔")));
+    let seen =
+        || async { app.call("GET", "/api/auth/me", None, Some(&session)).await.body["user"]["displayName"].clone() };
+    assert_eq!(seen().await, "솔");
+    let again = app.call("PUT", save, Some(home("달")), Some(&session)).await;
+    assert_eq!(
+        (again.status, &again.body["displayName"], &again.body["saju"]["name"]),
+        (StatusCode::OK, &Value::Null, &json!("달"))
+    );
+    assert_eq!(seen().await, "솔");
     app.cleanup().await;
     fake.abort();
 }
