@@ -1,0 +1,59 @@
+/* 크리스마스 트리: its card in the 섬's panel and a gift's words over the canvas, in the app's glass tokens. */
+
+.mg-xmas .mg-heading { display: flex; align-items: baseline; gap: 8px; }
+.mg-xmas .mg-heading small { font-family: var(--mg-mono); font-size: 12px; font-weight: 800; color: var(--mg-accent); }
+.mg-xmas-count { margin: 0; font-size: 0.9rem; color: var(--mg-muted); }
+.mg-xmas-count b { color: var(--mg-ink); font-weight: 850; }
+.mg-xmas > .mg-btn { justify-self: start; }
+.mg-xmas .mg-btn small { font-weight: 700; opacity: 0.72; }
+
+.mg-xmas-form { display: grid; gap: 8px; padding-block-start: 10px; border-block-start: 1px solid var(--mg-hair); }
+.mg-xmas-form textarea.mg-field { height: auto; min-height: 76px; padding: 10px 12px; resize: vertical; line-height: 1.45; }
+.mg-xmas-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.mg-xmas-picks .mg-chip { cursor: pointer; }
+.mg-xmas-picks .mg-chip[aria-checked='true'] { background: var(--mg-primary); border-color: var(--mg-primary); color: var(--mg-primary-ink); }
+.mg-xmas-color { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 2px solid transparent; border-radius: 50%; background: transparent; cursor: pointer; }
+.mg-xmas-color[aria-checked='true'] { border-color: var(--mg-primary); }
+.mg-xmas-color .mg-xmas-swatch { width: 22px; height: 22px; }
+.mg-xmas-swatch { display: inline-block; flex: none; width: 16px; height: 16px; border: 3px solid; border-radius: 5px; box-sizing: border-box; vertical-align: -2px; }
+.mg-xmas-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mg-xmas-row small { font-family: var(--mg-mono); font-size: 11.5px; color: var(--mg-muted); }
+.mg-xmas-row:last-child { justify-content: flex-start; }
+
+.mg-xmas-gifts { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.mg-xmas-gifts li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-block-start: 1px solid var(--mg-hair); }
+.mg-xmas-gifts li > .mg-xmas-swatch { width: 20px; height: 20px; }
+.mg-xmas-gifts b { font-size: 0.86rem; font-weight: 800; }
+.mg-xmas-gifts p { margin: 2px 0 0; font-size: 0.9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mg-xmas-gifts li:not([data-opened]) b { color: var(--mg-muted); }
+
+/* A gift's words, over the open part of the canvas. */
+.mg-xmas-letter {
+  position: absolute;
+  z-index: 17;
+  top: calc(var(--mg-edge) + 72px);
+  left: 50%;
+  display: grid;
+  gap: 8px;
+  width: min(340px, calc(100% - var(--mg-edge) * 3));
+  padding: 16px 44px 18px 18px;
+  transform: translateX(-50%);
+  border-radius: var(--mg-r-card);
+  animation: mg-saju-pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.mg-saju-world.has-panel .mg-xmas-letter { left: calc(50% - (var(--mg-side) + var(--mg-edge)) / 2); }
+.mg-xmas-letter h3 { margin: 0; font-size: 0.86rem; font-weight: 800; color: var(--mg-muted); }
+.mg-xmas-letter p { margin: 0; font-size: 1rem; font-weight: 650; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mg-xmas-letter > .mg-icon-btn { position: absolute; top: 8px; right: 8px; }
+@media (max-width: 720px) {
+  .mg-xmas-letter, .mg-saju-world.has-panel .mg-xmas-letter { top: calc(var(--mg-edge) + 60px); left: 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-xmas-letter { animation: none; }
+}
+
+/* The tree's button in the dock: its day until Christmas beside its name. */
+.mg-saju-xmas-open small { font-family: var(--mg-mono); font-size: 11.5px; font-weight: 800; color: var(--mg-accent); }
+@media (max-width: 720px) {
+  .mg-saju-xmas-open span { display: none; }
+}

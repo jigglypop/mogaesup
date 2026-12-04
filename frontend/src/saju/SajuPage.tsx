@@ -15,6 +15,7 @@ import { Brand, PageShell, TopActions } from '../shell/Shell';
 import { Icon } from '../ui/icons';
 import { compatOf } from './compat';
 import { useHomeCare } from './care';
+import { treeDay, useChristmasTree } from './christmas';
 import { keyOf, pillarsOf, readingOf as chartOf, type Birth } from './engine';
 import { flagDesignOf, itemId, MOST_ITEMS, useDecor } from './decor';
 import { forgetLegacyHome, readLegacyHome, useMinihome, type Minihome } from './minihome';
@@ -38,6 +39,8 @@ import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
 import { CareCard } from './ui/CareCard';
 import { CareGarden } from './scene/CareGarden';
+import { ChristmasTree, TREE_AT } from './scene/ChristmasTree';
+import { ChristmasCard, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
 import { Onboarding } from './ui/Onboarding';
 import { DecorCard, GiveFlagCard, type DecorSection, type Placing } from './ui/DecorCard';
 import { ElementShelf } from './ui/ElementShelf';
@@ -295,6 +298,11 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
 
   const route = routeOf(username, rest, search, { owner: view.isOwner, built: !!host });
   const care = useHomeCare(host && !waiting ? username : null, viewer?.id ?? null);
+  // 크리스마스 트리: through December, on a 섬 with a home (see christmas).
+  const christmas = useChristmasTree(host && !waiting ? username : null, viewer?.id ?? null);
+  const aimAtTree = useCallback(() => stage.current?.focusItem({ x: TREE_AT[0], z: TREE_AT[2] }), []);
+  const treeDesk = useTreeDesk({ username, viewerId: viewer?.id ?? null, ownerId: view.isOwner ? view.profile.ownerId : null, christmas, onAim: aimAtTree });
+  const treeCardId = useId();
   const building = route.kind === 'edit' || (route.kind === 'home' && view.isOwner && !host);
   // 다리 보기: the stage shows the visitor's own home and this one, 이웃, together. It ends with the visit.
   const [bridge, setBridge] = useState({ of: username, shown: false });
@@ -368,6 +376,12 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     setPanelOpen(true);
     requestAnimationFrame(() => side.current?.querySelector<HTMLElement>('.mg-decor-inspector')?.scrollIntoView?.({ block: 'nearest' }));
   }, [selectItem, setPanelOpen, username]);
+  /** Opens the panel at the tree's card and turns the camera to the tree. */
+  const showTree = () => {
+    setPanelOpen(true);
+    aimAtTree();
+    requestAnimationFrame(() => document.getElementById(treeCardId)?.scrollIntoView?.({ block: 'start' }));
+  };
   const showDecor = () => {
     setPanelOpen(true);
     requestAnimationFrame(() => {
@@ -603,6 +617,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
             <>
               {islandDecor && <DecorLayer {...islandDecor} selectedId={selectedId} />}
               {!wide && care.value && <CareGarden care={care.value} />}
+              {!wide && treeDesk.tree && <ChristmasTree tree={treeDesk.tree} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} opening={treeDesk.opening} />}
               {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
               {walking && (
                 <Walkers
@@ -642,6 +657,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         />
       </div>
 
+      {!wide && <ChristmasLetter desk={treeDesk} />}
       {together && compat && (
         <p className="mg-saju-say" role="status">
           {compat.headline}
@@ -660,6 +676,11 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         {canDecorate && (
           <button className="mg-btn mg-saju-edit" type="button" aria-controls={decorId} disabled={!islandDecor} onClick={showDecor}>
             <Icon name="brush" /> <span>꾸미기</span>
+          </button>
+        )}
+        {treeDesk.tree && !wide && route.kind === 'home' && route.tab === 'home' && (
+          <button className="mg-btn mg-saju-xmas-open" type="button" aria-controls={treeCardId} onClick={showTree}>
+            <Icon name="snow" /> <span>트리</span> <small>{treeDay(treeDesk.tree, Date.now())}</small>
           </button>
         )}
         {host && !wide && view.isOwner && <SavePicture name={host.resident.name} profile={host.profile} decor={islandDecor} />}
@@ -767,6 +788,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               profile={host?.profile ?? null}
               chartShared={chartShared}
               care={<CareCard key={`${username}:${viewer?.id ?? ''}`} username={username} ownerId={view.isOwner ? view.profile.ownerId : null} care={care} />}
+              season={treeDesk.tree && <ChristmasCard id={treeCardId} desk={treeDesk} />}
               beach={<BeachControls ready={beachOpen && drawn} stage={stage} trip={trip} />}
               picture={
                 host && (

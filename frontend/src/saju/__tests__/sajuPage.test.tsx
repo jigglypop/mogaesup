@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiRequestError } from '../../api/client';
 import { careApi, plantStage, type HomeCare } from '../care';
+import { christmasApi } from '../christmas';
 import { CareGarden } from '../scene/CareGarden';
 import type { DecorItem, HomeView, Ilchon, IlchonStatus, SajuVillage, User } from '../../api/types';
 import { mount, type } from '../../__tests__/mount';
@@ -104,6 +105,8 @@ describe('섬 화면', () => {
   let villages: Record<string, SajuVillage>;
 
   beforeEach(() => {
+    // Out of season: no tree stands on the 섬 (the tree has tests of its own).
+    vi.spyOn(christmasApi, 'read').mockResolvedValue(null);
     vi.spyOn(careApi, 'read').mockResolvedValue({ nextDayAt: new Date(Date.now() + 3600_000).toISOString(), pet: null, plant: null, lastHarvest: null });
     api.breeds.mockResolvedValue({ breeds: [] });
     localStorage.clear();

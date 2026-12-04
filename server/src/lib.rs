@@ -23,6 +23,7 @@ pub mod rooms;
 pub mod runtime;
 pub mod saju;
 mod saju_care;
+pub mod saju_christmas;
 pub mod saju_decor;
 mod saju_gifts;
 mod saju_islands;
@@ -113,6 +114,8 @@ pub struct AppState {
     pub request_deadline: Duration,
     /// Readings and pictures of 사주 homes being made with a paid model.
     pub made: saju_made::Slots,
+    /// The time the Christmas trees go by: the server's own, unless a test or `CHRISTMAS_NOW` sets another.
+    pub christmas: saju_christmas::Clock,
 }
 
 impl AppState {
@@ -134,6 +137,7 @@ impl AppState {
             wardrobe: factory::Wardrobe::default(),
             request_deadline: REQUEST_DEADLINE,
             made: saju_made::Slots::default(),
+            christmas: saju_christmas::Clock::from_env(),
         }
     }
 }
@@ -181,6 +185,7 @@ pub fn router(state: AppState) -> Router {
         .merge(social::router().layer(small()))
         .merge(saju::router().layer(small()))
         .merge(saju_care::router().layer(small()))
+        .merge(saju_christmas::router().layer(small()))
         .merge(saju_decor::router().layer(small()))
         .merge(saju_gifts::router().layer(small()))
         .merge(saju_photo_board::router())
