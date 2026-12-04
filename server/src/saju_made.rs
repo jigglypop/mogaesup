@@ -1,6 +1,6 @@
 //! What the server makes for a 사주 home with a paid model: a reading of its 사주 and 자미두수 written by a GPT model
-//! ("사주·자미두수 풀이", `saju_reading`), and its island drawn again as a 미연시 illustration by an image model ("미연시
-//! 시그"). Each is made once for the home's current birth ([`Birth::key`]) and shown to whoever may see the home; the
+//! ("사주·자미두수 풀이", `saju_reading`), and its island drawn again by an image model as a photoreal 3D render of the
+//! house and its scenery ("섬 그림"). Each is made once for the home's current birth ([`Birth::key`]) and shown to whoever may see the home; the
 //! owner may ask for it again within limits. A request records the work as pending and answers at once; the work runs
 //! on a task of its own and records what it came to, and a read shows how far it is. A pending one older than
 //! [`STALE_MINUTES`] was cut short by a restart and reads as failed.
@@ -61,21 +61,9 @@ const READINGS_ADMITTED: usize = 32;
 const READINGS_CALLING: usize = 8;
 const PICTURES_ADMITTED: usize = 8;
 const PICTURES_CALLING: usize = 3;
-/// What the island and its cute 3D chibi homeowner are drawn again as.
-fn picture_prompt(gender: &str) -> String {
-    let owner = match gender {
-        "male" => "an adorable cute stylized 3D SD chibi young Korean boy character in cozy casual clothes",
-        _ => "an adorable cute stylized 3D SD chibi young Korean girl character in cozy casual clothes",
-    };
-    format!(
-        "Transform this isometric island scene into a charming stylized 3D Blender Cycles render (cute toy-like Pixar \
-         meets Animal Crossing aesthetic, soft matte clay and vinyl textures, warm global illumination, dreamy sky, \
-         gentle depth of field). Feature {owner} as the homeowner standing happily in the foreground beside their cute \
-         3D guardian dog, with the exact island house (keeping its shape, roof, and colours), garden, trees, lanterns, \
-         and turquoise sea as the lush 3D background. No other people, no text or letters, no logo, no watermark, no \
-         frame."
-    )
-}
+/// What the island is drawn again as: the house and its scenery alone, nobody in it, as near a photograph as a 3D
+/// render comes.
+const PICTURE_PROMPT: &str = "Transform this isometric island scene into a photorealistic 3D render made in Blender      Cycles, as close to a real photograph as possible: the exact island house (keeping its shape, roof and colours)      with its yard, garden, trees, lanterns, paths and stream, and the turquoise sea around the island. Physically      based materials with real-world detail (weathered wood, clay roof tiles, stone, lush natural foliage and grass,      clear water with reflections, ripples and soft foam along the shore), natural golden-hour sunlight with soft      shadows and global illumination, light atmospheric haze, a beautiful dramatic sky, cinematic composition, subtle      depth of field, ultra-detailed. Scenery only: no people and no characters. No text or letters, no logo, no      watermark, no frame.";
 
 const NO_HOME: ApiError = not_found("saju_not_found", "아직 지은 사주 집이 없어요.");
 const STALE_BIRTH: ApiError = conflict("stale_birth", "집의 생일이 바뀌었어요. 화면을 새로 불러와 주세요.");
@@ -559,11 +547,9 @@ async fn draw(State(state): State<AppState>, headers: HeaderMap, body: Body) -> 
     let request: DrawRequest = serde_json::from_slice(&bytes).map_err(|_| INVALID_IMAGE)?;
     drop(bytes);
     same_owner(request.expected_owner_id, user.id)?;
-    let birth = home_birth(&state.db, user.id, false).await?.ok_or(NO_HOME)?;
-    let key = birth.key();
-    let gender = birth.gender;
+    let key = home_birth(&state.db, user.id, false).await?.ok_or(NO_HOME)?.key();
     let island = island(request.image).await?;
-    start(&state, user.id, request.again.unwrap_or(false), key, Work::Picture { island, gender }).await
+    start(&state, user.id, request.again.unwrap_or(false), key, Work::Picture { island }).await
 }
 
 /// A picture's kind, read from its first bytes.
@@ -680,7 +666,6 @@ enum Work {
     },
     Picture {
         island: Island,
-        gender: String,
     },
 }
 
@@ -887,12 +872,11 @@ impl Task {
                 );
                 Ok(Product::Reading(reading))
             }
-            Work::Picture { island, gender } => {
+            Work::Picture { island } => {
                 let file_name = format!("island.{}", island.format.extension());
                 let image =
                     Image { bytes: &island.bytes, file_name: &file_name, media_type: island.format.media_type() };
-                let prompt = picture_prompt(gender);
-                let drawn = openai::edit_image(&state.http, openai, key, image, &prompt).await?;
+                let drawn = openai::edit_image(&state.http, openai, key, image, PICTURE_PROMPT).await?;
                 let sides = 1..=MAX_DRAWN_EDGE;
                 let (format, width, height) = picture_header(&drawn)
                     .filter(|(_, width, height)| sides.contains(width) && sides.contains(height))
