@@ -3,16 +3,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree, type ThreeEvent } from '@react-three/fiber';
 import { AdditiveBlending, CylinderGeometry, MeshBasicMaterial, SphereGeometry, type Group, type Mesh } from 'three';
 
-import { BOUGH_SLOTS, COLOR_PAINT, CROWN, nearestFreeSlot, slotPlace, tierOf, TIERS, TREE, type ChristmasTree as Tree, type GiftColor, type GiftDraft, type GiftWrap, type TreeGift } from '../christmas';
+import { COLOR_PAINT, CROWN, nearestFreeSlot, slotPlace, tierOf, TIERS, TREE, TREE_REACH, type ChristmasTree as Tree, type GiftColor, type GiftDraft, type GiftWrap, type TreeGift } from '../christmas';
 import { Builder, type Build, type V3 } from './build';
 import { Built } from './Built';
-import { CHRISTMAS_TREE } from './estate/layout';
+import { CHRISTMAS_REACH, CHRISTMAS_TREE } from './estate/layout';
 import { useAnimation } from './parts';
 import { MOVING } from './Static';
 
-// 크리스마스 트리 on the 섬: a fir in tiers with snow on its boughs, a garland of lights, baubles and a star, and the
-// gifts members hung on it, each in its wrapping at its own place (see christmas' slotPlace). A press on the tree
-// finds the gift there, or the free place nearest, for the page to act on.
+// 크리스마스 트리 on the 섬: a tall fir in tiers before the yard, with snow on its boughs, a garland of lights, baubles
+// and a star, and the gifts hung on it, each in its wrapping at its own place (see christmas' slotPlace). A press on
+// the tree finds the gift there, or the free place nearest, for the page to act on.
 
 /** Where the tree stands on the island, about its middle. */
 export const TREE_AT: V3 = [CHRISTMAS_TREE[0], 0, CHRISTMAS_TREE[1]];
@@ -22,64 +22,67 @@ const NEEDLES = ['#1f5a3a', '#256845', '#1a4f33', '#2d7550'] as const;
 const SNOW = ['#f4f7fb', '#e6edf6', '#ffffff'] as const;
 const BULBS = ['#ffd36b', '#ff6b5e', '#7fd3ff', '#9dff9a'] as const;
 const BAUBLES = ['#c8302f', '#e2b24a', '#d9dde6', '#3a6fc4'] as const;
-/** How large a gift on a bough is, and one lying on the snow, in metres. */
-const HUNG = 0.3;
-const LAID = 0.42;
-/** How far out the snow lies about the tree's foot. */
-const SNOW_REACH = 3.2;
+/** How large a gift on a bough is, in metres. */
+const HUNG = 0.5;
+/** How long the thread a gift hangs by is. */
+const THREAD = 0.14;
+/** How tall the camera takes the tree to be when it turns to it: up to its star. */
+export const TREE_TALL = TREE.height + 1.2;
 
-/** The tree itself: trunk, tiers of boughs under snow, a garland of lights winding down, baubles, the star, snow at its foot and falling about it. */
+/** The tree itself: trunk, tiers of boughs under snow, a garland of lights along each hem, baubles, the star, snow at its foot and falling about it. */
 export function treeBuild(): Build {
   const b = new Builder(1225);
-  // Snow lying about its foot, where the gifts that find no bough are laid.
-  b.dome([SNOW_REACH, 0.1, SNOW_REACH], [0, 0, 0], '#f1f5fa', { rough: 1, detail: 32 });
-  b.cyl(0.19, TREE.skirt + 0.5, [0, (TREE.skirt + 0.5) / 2, 0], '#5a4030', { top: 0.13, sides: 10, surface: 'bark', rough: 0.95 });
+  // Snow lying about its foot, out to where the island keeps its ground clear for it.
+  b.dome([CHRISTMAS_REACH, 0.16, CHRISTMAS_REACH], [0, 0, 0], '#f1f5fa', { rough: 1, detail: 36 });
+  const trunk = TREE.skirt + 0.9;
+  b.cyl(0.34, trunk, [0, trunk / 2, 0], '#5a4030', { top: 0.22, sides: 12, surface: 'bark', rough: 0.95 });
   for (let tier = 0; tier < TIERS; tier++) {
     // Each tier a cone from under the one above it down to its own hem, where its boughs reach furthest.
     const { hem, top, radius } = tierOf(tier);
-    b.cone(radius, top - hem, [0, (top + hem) / 2, 0], NEEDLES[tier % NEEDLES.length]!, { sides: 22, rough: 0.95 });
+    b.cone(radius, top - hem, [0, (top + hem) / 2, 0], NEEDLES[tier % NEEDLES.length]!, { sides: 26, rough: 0.95 });
     // Needles over the tier, thickest along its hem, snowed on toward its upper side.
-    const tufts = Math.round(40 + radius * 110);
+    const tufts = Math.round(40 + radius * 68);
     for (let index = 0; index < tufts; index++) {
       const up = b.random() ** 1.7;
       const y = hem + (top - hem) * up * 0.9;
-      const reach = radius * (1 - up) * b.between(0.9, 1.02) + 0.02;
+      const reach = radius * (1 - up) * b.between(0.9, 1.02) + 0.03;
       const angle = b.between(0, TAU);
       const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
       const snowed = b.random() < 0.16 + up * 0.3;
-      b.sprig('needle', [cos * reach, y + 0.04, sin * reach], b.between(0.26, 0.4), b.pick(snowed ? SNOW : NEEDLES), [cos, snowed ? 0.9 : -0.2, sin], b.between(0, TAU), [cos, 0.55, sin], snowed ? 1 : b.between(0.8, 1.05));
+      b.sprig('needle', [cos * reach, y + 0.06, sin * reach], b.between(0.44, 0.66), b.pick(snowed ? SNOW : NEEDLES), [cos, snowed ? 0.9 : -0.2, sin], b.between(0, TAU), [cos, 0.55, sin], snowed ? 1 : b.between(0.8, 1.05));
     }
-    // A garland draped in swags along the hem, a lit bulb every hand's breadth.
-    const bulbs = Math.max(6, Math.round((radius * TAU) / 0.3));
+    // A garland draped in swags along the hem, a lit bulb every two hands' breadth.
+    const bulbs = Math.max(7, Math.round((radius * TAU) / 0.5));
+    const swags = Math.max(3, Math.round(radius * 2));
     const cord: V3[] = [];
     for (let index = 0; index <= bulbs * 2; index++) {
       const angle = (index / (bulbs * 2)) * TAU;
-      const reach = radius + 0.05;
-      const y = hem + 0.16 - Math.abs(Math.sin(angle * Math.max(3, Math.round(radius * 3.2)))) * 0.1;
+      const reach = radius + 0.08;
+      const y = hem + 0.27 - Math.abs(Math.sin(angle * swags)) * 0.17;
       cord.push([Math.cos(angle) * reach, y, Math.sin(angle) * reach]);
       if (index % 2 === 1) {
         const color = BULBS[((index - 1) / 2 + tier) % BULBS.length]!;
-        b.ball(0.06, [Math.cos(angle) * (reach + 0.03), y - 0.05, Math.sin(angle) * (reach + 0.03)], color, { glow: color, power: 3.2, detail: 8, shadowless: true });
+        b.ball(0.1, [Math.cos(angle) * (reach + 0.05), y - 0.08, Math.sin(angle) * (reach + 0.05)], color, { glow: color, power: 3.2, detail: 8, shadowless: true });
       }
     }
-    b.limb(cord, [0.008], '#2a2a22', { sides: 4, shadowless: true });
+    b.limb(cord, [0.013], '#2a2a22', { sides: 4, shadowless: true });
     // Baubles on the tier's side, between its hem and the tier above.
-    for (let index = 0; index < 3 + tier * 2; index++) {
-      const y = hem + b.between(0.34, Math.max(0.36, (top - hem) * 0.62));
+    for (let index = 0; index < 4 + tier * 3; index++) {
+      const y = hem + b.between(0.56, Math.max(0.6, (top - hem) * 0.62));
       const angle = b.between(0, TAU);
-      const reach = (radius * (top - y)) / (top - hem) + 0.16;
-      b.ball(b.between(0.08, 0.11), [Math.cos(angle) * reach, y, Math.sin(angle) * reach], b.pick(BAUBLES), { metal: 0.75, rough: 0.22, detail: 12 });
+      const reach = (radius * (top - y)) / (top - hem) + 0.26;
+      b.ball(b.between(0.13, 0.18), [Math.cos(angle) * reach, y, Math.sin(angle) * reach], b.pick(BAUBLES), { metal: 0.75, rough: 0.22, detail: 12 });
     }
   }
   // The star: points every way, so it reads as one from wherever the camera stands, and lights the top boughs.
-  const star = TREE.height + 0.12;
-  b.ball(0.15, [0, star, 0], '#ffd76a', { glow: '#ffc94a', power: 4, detail: 12, shadowless: true });
+  const star = TREE.height + 0.2;
+  b.ball(0.26, [0, star, 0], '#ffd76a', { glow: '#ffc94a', power: 4, detail: 12, shadowless: true });
   for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const) {
-    const long = y === 1 ? 0.6 : y === -1 ? 0.3 : 0.42;
-    b.cone(0.1, long, [x * (long / 2 + 0.06), star + y * (long / 2 + 0.06), z * (long / 2 + 0.06)], '#ffd76a', { glow: '#ffc94a', power: 3.2, sides: 4, shadowless: true }, [z * QUARTER, 0, -x * QUARTER + (y === -1 ? Math.PI : 0)]);
+    const long = y === 1 ? 1.05 : y === -1 ? 0.52 : 0.74;
+    b.cone(0.17, long, [x * (long / 2 + 0.1), star + y * (long / 2 + 0.1), z * (long / 2 + 0.1)], '#ffd76a', { glow: '#ffc94a', power: 3.2, sides: 4, shadowless: true }, [z * QUARTER, 0, -x * QUARTER + (y === -1 ? Math.PI : 0)]);
   }
-  b.lamp([0, star, 0], '#ffd9a0', 2.4, 7);
-  b.life({ kind: 'petals', at: [0, TREE.height + 1.2, 0], reach: 3.4, color: '#ffffff' });
+  b.lamp([0, star, 0], '#ffd9a0', 3.2, 12);
+  b.life({ kind: 'petals', at: [0, TREE.height + 1.6, 0], reach: 5.4, color: '#ffffff' });
   return b.finish();
 }
 
@@ -121,24 +124,22 @@ function wrapping(b: Builder, wrap: GiftWrap, color: GiftColor, size: number): v
   }
 }
 
-/** Where a gift at `slot` stands about the tree's foot, turned to face out from the trunk, and how large it is. */
-function standing(slot: number, wrap: GiftWrap): { at: V3; turn: number; size: number } {
-  const { at, out, under } = slotPlace(slot);
-  const size = under ? LAID : HUNG;
-  // A gift on a bough hangs by a thread under its place; one on the ground lies on the snow.
-  return { at: [at[0], under ? 0.06 : at[1] - TALL[wrap] * size - 0.07, at[2]], turn: Math.atan2(out[0], out[1]), size };
+/** Where the foot of a gift at `slot` is about the tree's foot, hung by its thread under its place and turned to face out from the trunk. */
+function standing(slot: number, wrap: GiftWrap): { at: V3; turn: number } {
+  const { at, out } = slotPlace(slot);
+  return { at: [at[0], at[1] - TALL[wrap] * HUNG - THREAD * 0.8, at[2]], turn: Math.atan2(out[0], out[1]) };
 }
 
 /** A gift in its place on the tree (see {@link standing}); an opened one keeps a light over it. */
 function hang(b: Builder, gift: Pick<TreeGift, 'slot' | 'wrap' | 'color'> & { opened?: boolean }): void {
-  const { at, turn, size } = standing(gift.slot, gift.wrap);
-  const tall = TALL[gift.wrap] * size;
+  const { at, turn } = standing(gift.slot, gift.wrap);
+  const tall = TALL[gift.wrap] * HUNG;
   b.group(
     at,
     () => {
-      wrapping(b, gift.wrap, gift.color, size);
-      if (gift.slot < BOUGH_SLOTS) b.cyl(0.005, 0.09, [0, tall + 0.035, 0], '#f3ead8', { sides: 4, shadowless: true });
-      if (gift.opened) b.ball(size * 0.14, [0, tall + size * 0.3, 0], '#fff6dc', { glow: '#ffd98a', power: 5, detail: 8, shadowless: true });
+      wrapping(b, gift.wrap, gift.color, HUNG);
+      b.cyl(0.008, THREAD, [0, tall + THREAD * 0.4, 0], '#f3ead8', { sides: 4, shadowless: true });
+      if (gift.opened) b.ball(HUNG * 0.14, [0, tall + HUNG * 0.3, 0], '#fff6dc', { glow: '#ffd98a', power: 5, detail: 8, shadowless: true });
     },
     turn,
   );
@@ -151,15 +152,13 @@ export function giftsBuild(gifts: readonly TreeGift[]): Build {
   return b.finish();
 }
 
-/** What the pointer meets: the tree out to where its gifts hang, from under the lowest of them to the star, and the snow about it. */
-const HIDE = { low: TREE.skirt - 0.5, high: CROWN + 0.2 };
-const LOWEST = tierOf(TIERS - 1).radius;
-const BOUGHS = new CylinderGeometry(0.36, (LOWEST * (CROWN - HIDE.low)) / (CROWN - TREE.skirt) + 0.32, HIDE.high - HIDE.low, 24, 1, true);
-const GROUND = new CylinderGeometry(SNOW_REACH, SNOW_REACH, 0.5, 28);
+/** What the pointer meets: the tree out to where its gifts hang, from under the lowest of them to the star. */
+const HIDE = { low: TREE.skirt - 0.8, high: CROWN + 0.3 };
+const BOUGHS = new CylinderGeometry(0.5, ((TREE_REACH - 0.1) * (CROWN - HIDE.low)) / (CROWN - TREE.skirt), HIDE.high - HIDE.low, 28, 1, true);
 const BURST = new SphereGeometry(1, 16, 12);
 
-/** How near a press must fall to a gift to mean it, on a bough and on the ground. */
-const NEAR = { hung: 0.4, laid: 0.46 } as const;
+/** How near a press must fall to a gift to mean it. */
+const NEAR = 0.62;
 /** Seconds the light of a gift being opened takes to spread and fade. */
 const BURST_SECONDS = 1.3;
 
@@ -175,7 +174,7 @@ type TreeProps = {
   opening?: string | null;
 };
 
-/** The tree with its gifts where it stands on the 섬 at the village's middle. */
+/** The tree with its gifts where it stands on the 섬 at the village's middle, before the yard. */
 export function ChristmasTree({ tree, draft = null, onSlot, onGift, opening = null }: TreeProps) {
   const canvas = useThree((state) => state.gl.domElement);
   const fir = useMemo(treeBuild, []);
@@ -204,9 +203,9 @@ export function ChristmasTree({ tree, draft = null, onSlot, onGift, opening = nu
     let found: TreeGift | null = null;
     let least = Infinity;
     for (const gift of tree.gifts) {
-      const { at, size } = standing(gift.slot, gift.wrap);
-      const away = Math.hypot(at[0] - point[0], at[1] + (TALL[gift.wrap] * size) / 2 - point[1], at[2] - point[2]);
-      if (away < least && away < (gift.slot < BOUGH_SLOTS ? NEAR.hung : NEAR.laid)) {
+      const { at } = standing(gift.slot, gift.wrap);
+      const away = Math.hypot(at[0] - point[0], at[1] + (TALL[gift.wrap] * HUNG) / 2 - point[1], at[2] - point[2]);
+      if (away < least && away < NEAR) {
         least = away;
         found = gift;
       }
@@ -232,13 +231,13 @@ export function ChristmasTree({ tree, draft = null, onSlot, onGift, opening = nu
   const burstAt = useMemo<V3 | null>(() => {
     const gift = opening ? tree.gifts.find((one) => one.id === opening) : null;
     if (!gift) return null;
-    const { at, size } = standing(gift.slot, gift.wrap);
-    return [at[0], at[1] + (TALL[gift.wrap] * size) / 2, at[2]];
+    const { at } = standing(gift.slot, gift.wrap);
+    return [at[0], at[1] + (TALL[gift.wrap] * HUNG) / 2, at[2]];
   }, [opening, tree.gifts]);
   useAnimation((time, still) => {
     if (bob.current) {
       const beat = still ? 0 : Math.sin(time * 4.2);
-      bob.current.position.y = beat * 0.035;
+      bob.current.position.y = beat * 0.06;
       bob.current.scale.setScalar(1 + (still ? 0 : Math.sin(time * 4.2 + 1) * 0.06));
     }
     const state = opened.current;
@@ -255,7 +254,7 @@ export function ChristmasTree({ tree, draft = null, onSlot, onGift, opening = nu
       return;
     }
     shell.visible = true;
-    shell.scale.setScalar(0.15 + age * 0.95);
+    shell.scale.setScalar(0.25 + age * 1.6);
     glow.opacity = 0.75 * (1 - age) ** 1.6;
   });
 
@@ -273,7 +272,7 @@ export function ChristmasTree({ tree, draft = null, onSlot, onGift, opening = nu
         </group>
       )}
       {burstAt && <mesh ref={burst} geometry={BURST} material={glow} position={burstAt} visible={false} renderOrder={2} userData={MOVING} />}
-      {/* What the pointer meets: the boughs as one cone and the ground under them, not the thousand shapes of the tree. */}
+      {/* What the pointer meets: the boughs as one cone, not the thousand shapes of the tree. */}
       {live && (
         <group
           onClick={press}
@@ -284,7 +283,6 @@ export function ChristmasTree({ tree, draft = null, onSlot, onGift, opening = nu
           onPointerOut={() => setHovered(false)}
         >
           <mesh geometry={BOUGHS} position={[0, (HIDE.low + HIDE.high) / 2, 0]} visible={false} />
-          <mesh geometry={GROUND} position={[0, 0.25, 0]} visible={false} />
         </group>
       )}
     </group>

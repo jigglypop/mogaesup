@@ -615,7 +615,8 @@ function Follow({ at, following, gaze, aim, bounds, touched }: {
 export type StageHandle = {
   /** Zooms in (a factor above 1) or out (below 1), within what the canvas allows. */
   zoomBy: (factor: number) => void;
-  focusItem: (spot: Spot) => void;
+  /** Turns the camera to what stands at `spot`; to its middle when it is `tall` (metres), so all of it is in view. */
+  focusItem: (spot: Spot, tall?: number) => void;
   followSubject: () => void;
 };
 
@@ -834,9 +835,9 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
         touched.current = performance.now();
         gaze.current.zoom = clampZoom(gaze.current.zoom * factor);
       },
-      focusItem: ({ x, z }) => {
+      focusItem: ({ x, z }, tall = 1.2) => {
         touched.current = performance.now();
-        closeIn(new Vector3(x, 0.6, z), false);
+        closeIn(new Vector3(x, tall / 2, z), false);
       },
       followSubject: () => {
         touched.current = performance.now();

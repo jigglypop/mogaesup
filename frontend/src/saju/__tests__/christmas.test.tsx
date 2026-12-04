@@ -1,11 +1,11 @@
 import { act } from 'react';
 
-import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mount, type } from '../../__tests__/mount';
 import { ApiRequestError } from '../../api/client';
-import { BOUGH_SLOTS, christmasApi, COLORS, daysUntilOpen, firstFreeSlot, nearestFreeSlot, slotPlace, tierOf, TIERS, TREE, useChristmasTree, WRAPS, type ChristmasTree, type TreeGift } from '../christmas';
+import { christmasApi, COLORS, daysUntilOpen, firstFreeSlot, nearestFreeSlot, slotPlace, tierOf, TIERS, TREE, TREE_REACH, useChristmasTree, WRAPS, type ChristmasTree, type TreeGift } from '../christmas';
+import { CHRISTMAS_REACH } from '../scene/estate/layout';
 import { ChristmasCard, ChristmasLetter, useTreeDesk } from '../ui/ChristmasCard';
 
 const SLOTS = 120;
@@ -26,47 +26,43 @@ const treeOf = (more: Partial<ChristmasTree> = {}): ChristmasTree => ({
 });
 
 describe('트리의 자리', () => {
-  it('백스무 자리가 모두 다른 곳이고, 여든넷은 가지에, 나머지는 나무 아래 눈 위에 있다', () => {
+  it('백스무 자리가 모두 다른 곳이고, 층마다 가지 끝을 돌아가며 달린다', () => {
     const places = Array.from({ length: SLOTS }, (_, slot) => slotPlace(slot));
-    for (const [index, place] of places.entries()) {
+    const tiers = Array.from({ length: TIERS }, (_, at) => tierOf(at));
+    const hung = tiers.map(() => 0);
+    for (const place of places) {
+      // At the tips of a tier's hem: under the star, over the ground, clear of the needles.
       const reach = Math.hypot(place.at[0], place.at[2]);
-      expect(place.under).toBe(index >= BOUGH_SLOTS);
-      if (place.under) {
-        // On the snow, outside the lowest boughs.
-        expect(place.at[1]).toBe(0);
-        expect(reach).toBeGreaterThan(tierOf(TIERS - 1).radius + 0.3);
-        expect(reach).toBeLessThan(3);
-      } else {
-        // At the tips of a tier's hem: under the star, over the ground, clear of the needles.
-        const tier = Array.from({ length: TIERS }, (_, at) => tierOf(at)).find(({ hem }) => Math.abs(hem - place.at[1]) < 0.1)!;
-        expect(tier).toBeDefined();
-        expect(reach).toBeGreaterThan(tier.radius + 0.1);
-        expect(reach).toBeLessThan(tier.radius + 0.3);
-        expect(place.at[1]).toBeGreaterThan(TREE.skirt - 0.1);
-        expect(place.at[1]).toBeLessThan(TREE.height);
-      }
+      const tier = tiers.findIndex(({ hem }) => Math.abs(hem - place.at[1]) < 0.15);
+      expect(tier).toBeGreaterThanOrEqual(0);
+      hung[tier]!++;
+      expect(reach).toBeGreaterThan(tiers[tier]!.radius + 0.2);
+      expect(reach).toBeLessThan(TREE_REACH);
+      expect(place.at[1]).toBeGreaterThan(TREE.skirt - 0.15);
+      expect(place.at[1]).toBeLessThan(TREE.height);
       expect(Math.hypot(...place.out)).toBeCloseTo(1, 9);
     }
-    // No two gifts hang within a hand of each other.
+    // Every tier carries gifts, more the lower and wider it is.
+    expect(hung[0]).toBeGreaterThan(0);
+    for (let tier = 1; tier < TIERS; tier++) expect(hung[tier]!).toBeGreaterThan(hung[tier - 1]!);
+    // No two gifts hang within a gift's width of each other.
     for (let a = 0; a < SLOTS; a++) {
       for (let b = a + 1; b < SLOTS; b++) {
         const [p, q] = [places[a]!.at, places[b]!.at];
-        expect(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])).toBeGreaterThan(0.26);
+        expect(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2])).toBeGreaterThan(0.55);
       }
     }
+    // The tree with its gifts on stands within the lawn the island keeps for it.
+    expect(TREE_REACH).toBeLessThanOrEqual(CHRISTMAS_REACH);
   });
 
-  it('누른 곳에서 가장 가까운 빈 자리를 찾고, 가지를 누르면 가지에서, 바닥을 누르면 바닥에서 찾는다', () => {
+  it('누른 곳에서 가장 가까운 빈 자리를 찾는다', () => {
     const none = new Set<number>();
     for (const slot of [0, 17, 40, 83, 84, 100, 119]) expect(nearestFreeSlot(slotPlace(slot).at, none, SLOTS)).toBe(slot);
-    const taken = new Set([40]);
-    const next = nearestFreeSlot(slotPlace(40).at, taken, SLOTS)!;
-    expect(next).not.toBe(40);
-    expect(next).toBeLessThan(BOUGH_SLOTS);
-    expect(nearestFreeSlot([2.4, 0.05, 0.3], none, SLOTS)!).toBeGreaterThanOrEqual(BOUGH_SLOTS);
-    // The boughs full: a press on them finds the ground.
-    const boughs = new Set(Array.from({ length: BOUGH_SLOTS }, (_, slot) => slot));
-    expect(nearestFreeSlot(slotPlace(10).at, boughs, SLOTS)!).toBeGreaterThanOrEqual(BOUGH_SLOTS);
+    // A place taken: the one beside it on the same hem.
+    expect([39, 41]).toContain(nearestFreeSlot(slotPlace(40).at, new Set([40]), SLOTS));
+    // A press on the snow finds the lowest boughs.
+    expect(slotPlace(nearestFreeSlot([3.4, 0.05, 0.3], none, SLOTS)!).at[1]).toBeLessThan(TREE.skirt + 0.15);
     expect(nearestFreeSlot([0, 2, 0], new Set(Array.from({ length: SLOTS }, (_, slot) => slot)), SLOTS)).toBeNull();
     expect(firstFreeSlot(new Set([0, 1, 3]), SLOTS)).toBe(2);
     expect(firstFreeSlot(new Set(Array.from({ length: SLOTS }, (_, slot) => slot)), SLOTS)).toBeNull();
@@ -92,11 +88,11 @@ function Desk({ viewerId, ownerId, now }: { viewerId: string | null; ownerId: st
   const christmas = useChristmasTree('sol', viewerId);
   const desk = useTreeDesk({ username: 'sol', viewerId, ownerId, christmas });
   return (
-    <MemoryRouter>
+    <>
       <ChristmasCard desk={desk} now={now} />
       <ChristmasLetter desk={desk} />
       <output data-draft={desk.draft ? `${desk.draft.wrap}:${desk.draft.color}:${desk.draft.slot}` : ''} data-opening={desk.opening ?? ''} data-pick={desk.pickSlot ? 'on' : 'off'} />
-    </MemoryRouter>
+    </>
   );
 }
 
@@ -134,7 +130,7 @@ describe('크리스마스 트리 카드', () => {
     expect(output.dataset['draft']).toBe('');
     expect(output.dataset['pick']).toBe('off');
 
-    await press(button(container, '선물 달기'));
+    await press(button(container, '익명 선물 달기'));
     // The gift being wrapped shows on the tree at the first free place, and a press on the tree moves it.
     expect(output.dataset['draft']).toBe('box:red:2');
     expect(output.dataset['pick']).toBe('on');
@@ -153,7 +149,7 @@ describe('크리스마스 트리 카드', () => {
     const mine = container.querySelector('[aria-label="내가 단 선물"]')!;
     expect(mine.textContent).toContain('금색 종');
     expect(mine.textContent).toContain('메리 크리스마스');
-    expect(button(container, '선물 달기')?.textContent).toContain('2개 남음');
+    expect(button(container, '익명 선물 달기')?.textContent).toContain('2개 남음');
 
     await press(button(mine, '떼기'));
     await settle();
@@ -166,7 +162,7 @@ describe('크리스마스 트리 카드', () => {
     vi.spyOn(christmasApi, 'hang').mockRejectedValue(new ApiRequestError(409, 'slot_taken', '그 자리에는 벌써 선물이 달려 있어요.'));
     const { container } = await mount(<Desk viewerId="me" ownerId={null} now={BEFORE} />);
     await settle();
-    await press(button(container, '선물 달기'));
+    await press(button(container, '익명 선물 달기'));
     await type(container.querySelector('textarea')!, '안녕');
     await press(button(container, '달기'));
     await settle();
@@ -175,17 +171,26 @@ describe('크리스마스 트리 카드', () => {
     expect(container.querySelector('textarea')!.value).toBe('안녕');
   });
 
-  it('로그인하지 않은 손님에게는 로그인 길만, 다 단 손님에게는 단 선물만 보인다', async () => {
-    vi.spyOn(christmasApi, 'read').mockResolvedValue(treeOf({ left: 0 }));
+  it('로그인하지 않은 손님도 선물을 달고, 다 단 손님에게는 단 선물만 보인다', async () => {
+    const read = vi.spyOn(christmasApi, 'read').mockResolvedValue(treeOf());
+    const hang = vi.spyOn(christmasApi, 'hang').mockResolvedValue(treeOf({ gifts: [gift(0, { mine: true, message: '지나가다 들렀어요' })], left: 2 }));
     const guest = await mount(<Desk viewerId={null} ownerId={null} now={BEFORE} />);
     await settle();
-    expect(guest.container.querySelector('a')?.textContent).toBe('로그인하고 선물 달기');
-    expect(button(guest.container, '선물 달기')).toBeUndefined();
+    expect(guest.container.querySelector('a')).toBeNull();
+    await press(button(guest.container, '익명 선물 달기'));
+    await type(guest.container.querySelector('textarea')!, '지나가다 들렀어요');
+    await press(button(guest.container, '달기'));
+    await settle();
+    expect(hang).toHaveBeenCalledWith('sol', null, { slot: 0, wrap: 'box', color: 'red', message: '지나가다 들렀어요' });
+    expect(guest.container.querySelector('[aria-label="내가 단 선물"]')!.textContent).toContain('지나가다 들렀어요');
+    expect(button(guest.container, '익명 선물 달기')?.textContent).toContain('2개 남음');
     await guest.unmount();
+
+    read.mockResolvedValue(treeOf({ gifts: [gift(0, { mine: true, message: '하나' }), gift(1, { mine: true, message: '둘' }), gift(2, { mine: true, message: '셋' })], left: 0 }));
     const full = await mount(<Desk viewerId="me" ownerId={null} now={BEFORE} />);
     await settle();
-    expect(full.container.querySelector('a')).toBeNull();
-    expect(button(full.container, '선물 달기')).toBeUndefined();
+    expect(button(full.container, '익명 선물 달기')).toBeUndefined();
+    expect(full.container.querySelectorAll('[aria-label="내가 단 선물"] li')).toHaveLength(3);
   });
 
   it('주인은 크리스마스 전에는 수만 보고, 크리스마스에 하나씩 또는 모두 연다', async () => {

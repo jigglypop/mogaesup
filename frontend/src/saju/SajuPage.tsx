@@ -39,7 +39,7 @@ import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
 import { CareCard } from './ui/CareCard';
 import { CareGarden } from './scene/CareGarden';
-import { ChristmasTree, TREE_AT } from './scene/ChristmasTree';
+import { ChristmasTree, TREE_AT, TREE_TALL } from './scene/ChristmasTree';
 import { ChristmasCard, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
 import { Onboarding } from './ui/Onboarding';
 import { DecorCard, GiveFlagCard, type DecorSection, type Placing } from './ui/DecorCard';
@@ -300,7 +300,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   const care = useHomeCare(host && !waiting ? username : null, viewer?.id ?? null);
   // 크리스마스 트리: through December, on a 섬 with a home (see christmas).
   const christmas = useChristmasTree(host && !waiting ? username : null, viewer?.id ?? null);
-  const aimAtTree = useCallback(() => stage.current?.focusItem({ x: TREE_AT[0], z: TREE_AT[2] }), []);
+  const aimAtTree = useCallback(() => stage.current?.focusItem({ x: TREE_AT[0], z: TREE_AT[2] }, TREE_TALL), []);
   const treeDesk = useTreeDesk({ username, viewerId: viewer?.id ?? null, ownerId: view.isOwner ? view.profile.ownerId : null, christmas, onAim: aimAtTree });
   const treeCardId = useId();
   const building = route.kind === 'edit' || (route.kind === 'home' && view.isOwner && !host);

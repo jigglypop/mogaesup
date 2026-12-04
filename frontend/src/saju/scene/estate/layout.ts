@@ -172,10 +172,10 @@ const DOOR_X = 1;
 const HOUSE_AT: V2 = [0, -3];
 /** Open space beside the front lawn for the adopted dog, its bowl and the owner's flowerpot. */
 export const CARE_YARD: V2 = [-2.5, 3.35];
-/** Open lawn south-east of the yard, kept clear all year: the Christmas tree stands there through December. */
-export const CHRISTMAS_TREE: V2 = [4.8, 8.4];
-/** How far from its foot the tree, and the gifts laid under it, keep everything else. */
-export const CHRISTMAS_REACH = 3.1;
+/** Open lawn before the yard, beside the way to the door, kept clear all year: the Christmas tree stands there through December. */
+export const CHRISTMAS_TREE: V2 = [4.0, 7.7];
+/** How far from its foot the tree, with the gifts hung round its lowest boughs, keeps everything else. */
+export const CHRISTMAS_REACH = 3.8;
 /** How far apart the guardian's keepsakes need it to stand from anything: the dog and the furthest-reaching of them. */
 const GUARDIAN_REACH = 1.55;
 const QUARTER = Math.PI / 2;
@@ -400,11 +400,13 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   const bare: Estate['bare'] = [{ x: yard[0], z: yard[1], rx: 4.6, rz: 2.7 }];
   ground.take(...CARE_YARD, 1.15);
   ground.take(...CHRISTMAS_TREE, CHRISTMAS_REACH);
+  // Nothing tall grows just before it on the side the camera first looks from: the gifts on its near boughs are seen.
+  ground.take(CHRISTMAS_TREE[0] + 3.3, CHRISTMAS_TREE[1] + 3.3, 1.9);
   const guardianAt = relative(3.3, 5.3);
   put({ id: 'day:guardian', kind: 'guardian', part: 'day', by: 'guardian', at: guardianAt, reach: GUARDIAN_REACH, facing: Math.PI / 4 });
   const emblemReach = profile.house.symbol === 'tree' ? 1.2 : 1.15;
   put({ id: 'day:emblem', kind: 'emblem', part: 'day', by: 'estate', at: relative(6.2, 1.1), reach: emblemReach });
-  if (profile.house.accent) put({ id: 'day:keepsake', kind: 'keepsake', part: 'day', by: 'estate', at: relative(5.7, 7.4), reach: 0.7 });
+  if (profile.house.accent) put({ id: 'day:keepsake', kind: 'keepsake', part: 'day', by: 'estate', at: relative(6.7, 6.2), reach: 0.7 });
 
   // The stream, from the spring at the back to the mouth in front, east of the house.
   const mouthFeature = coast.feature('mouth');
@@ -429,7 +431,8 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
     ground.takeLine(path.line, width / 2 + 0.15);
     return path;
   };
-  const main = addPath('main', [[door[0], door[1] + 0.2], at(0.8, 6.8), at(-0.7, 11.8), at(0.5, 16.6), foot(2)], 1.05, 'stones');
+  // The way to the door bends west about the lawn kept for the tree.
+  const main = addPath('main', [[door[0], door[1] + 0.2], at(0.6, 4.2), at(-0.6, 7.6), at(-0.8, 11.6), at(0.5, 16.6), foot(2)], 1.05, 'stones');
   // The east way leaves the yard behind the guardian, so the dog and what it keeps stand clear of it.
   const east = addPath('east', [relative(5.2, 3.2), at(7.4, 0.3), at(11.0, -0.4), at(15.4, -0.7), foot(0)], 0.8, 'trodden');
   const west = addPath('west', [relative(-3.7, 4.3), at(-7.0, 0.3), at(-12.5, -0.3), at(-18.2, -0.4), foot(4)], 0.8, 'trodden');
@@ -580,8 +583,8 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
         continue;
       }
     } else {
-      // The hour's thing by the path, on the west of it where the yard's light falls: what the pillars put by the path.
-      const { at: point, heading } = pointAlong(main.line, 0.36);
+      // The hour's thing by the path, east of it and south of the lawn kept for the tree: what the pillars put by the path.
+      const { at: point, heading } = pointAlong(main.line, 0.56);
       prefer = [point[0] + Math.sin(heading) * 1.9, point[1] - Math.cos(heading) * 1.9];
       facing = QUARTER - heading + Math.PI / 2;
     }

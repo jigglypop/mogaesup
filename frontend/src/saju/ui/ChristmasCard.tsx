@@ -2,14 +2,13 @@ import './christmas.css';
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { Link } from 'react-router-dom';
-
 import { ApiRequestError, problemText } from '../../api/client';
 import { Icon } from '../../ui/icons';
 import { christmasApi, COLOR_NAMES, COLOR_PAINT, COLORS, firstFreeSlot, MESSAGE_MAX, treeDay, WRAP_NAMES, WRAPS, type ChristmasTree, type GiftColor, type GiftDraft, type GiftWrap, type TreeGift, type useChristmasTree } from '../christmas';
 
-// The tree's side of the page: what the one looking can do with it (wrap a gift and hang it, take their own down, or,
-// as its owner at Christmas, open what was hung), kept in one place for the card in the panel and the tree on the 섬.
+// The tree's side of the page: what the one looking can do with it (wrap a gift and hang it, signed in or not, take
+// their own down, or, as its owner at Christmas, open what was hung), kept in one place for the card in the panel and
+// the tree on the 섬.
 
 /** How long the light of a gift being opened plays on the tree (see ChristmasTree's burst). */
 const OPENING_MS = 1500;
@@ -31,7 +30,7 @@ type DeskOptions = {
 export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: DeskOptions) {
   const tree = christmas.value;
   const own = !!ownerId;
-  const canHang = !!tree && !!viewerId && !own && tree.left > 0;
+  const canHang = !!tree && !own && tree.left > 0;
   const [wrap, setWrap] = useState<GiftWrap>('box');
   const [color, setColor] = useState<GiftColor>('red');
   const [chosen, setChosen] = useState<number | null>(null);
@@ -90,7 +89,7 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: D
 
   const hang = useCallback(async () => {
     const words = message.trim();
-    if (!viewerId || slot === null || !words) return;
+    if (slot === null || !words) return;
     if (await change(() => christmasApi.hang(username, viewerId, { slot, wrap, color, message: words }))) {
       if (!alive.current) return;
       setWriting(false);
@@ -134,7 +133,6 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onAim }: D
   return {
     tree,
     own,
-    signedIn: !!viewerId,
     canHang,
     wrap,
     setWrap,
@@ -177,7 +175,6 @@ export function ChristmasCard({ desk, id, now = Date.now() }: { desk: TreeDesk; 
   const form = useId();
   if (!tree) return null;
   const day = treeDay(tree, now);
-  const hangable = now < Date.parse(tree.hangUntil);
   const mine = tree.gifts.filter((gift) => gift.mine);
   const sealed = tree.gifts.filter((gift) => !gift.opened);
   const words = desk.message.trim();
@@ -199,14 +196,9 @@ export function ChristmasCard({ desk, id, now = Date.now() }: { desk: TreeDesk; 
         </p>
       )}
 
-      {!desk.signedIn && hangable && (
-        <Link className="mg-btn is-small" to="/">
-          로그인하고 선물 달기
-        </Link>
-      )}
       {desk.canHang && !desk.writing && (
         <button type="button" className="mg-btn is-small" aria-expanded="false" aria-controls={form} onClick={() => desk.write(true)}>
-          <Icon name="plus" /> 선물 달기 <small>{tree.left}개 남음</small>
+          <Icon name="plus" /> 익명 선물 달기 <small>{tree.left}개 남음</small>
         </button>
       )}
       {desk.canHang && desk.writing && (

@@ -1,26 +1,28 @@
-//! 크리스마스 트리: through December a tree stands on every 사주 home's island, and members hang gifts on it for its
-//! owner. A gift is a wrapping, a place on the tree and a few words. Nobody is told who hung one, and the words stay
-//! sealed until Christmas (Seoul's), when the owner opens the gifts.
+//! 크리스마스 트리: through December a tree stands on every 사주 home's island, and anyone who sees the island hangs
+//! gifts on it for its owner, signed in or not. A gift is a wrapping, a place on the tree and a few words. Nobody is
+//! told who hung one, and the words stay sealed until Christmas (Seoul's), when the owner opens the gifts.
 use std::sync::{Arc, Mutex};
 
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::{
     AppState,
-    auth::{current_user, optional_user},
-    error::{ApiError, ApiResult, bad, conflict, not_found},
+    auth::{cookie, current_user, new_token, optional_user},
+    error::{ApiError, ApiResult, bad, conflict, internal, not_found},
     homes::{same_owner, visible_home},
-    security::rate_limit,
+    security::{client_address, rate_limit},
 };
 
 /// Places for gifts on and under one tree (the migration's check on `slot`), and how many one giver hangs on it.
@@ -30,8 +32,13 @@ const MESSAGE_MAX: usize = 200;
 const MESSAGE_LINES: usize = 6;
 const WRAPS: [&str; 6] = ["box", "sock", "bell", "star", "cane", "ball"];
 const COLORS: [&str; 6] = ["red", "green", "gold", "blue", "white", "pink"];
-/// Gifts one member hangs in the rate window (ten minutes), on every tree together.
+/// Gifts one member hangs in the rate window (ten minutes), on every tree together; and those hung without an account
+/// from one address.
 const HANGS_PER_WINDOW: u32 = 30;
+const GUEST_HANGS_PER_WINDOW: u32 = 12;
+/// The cookie a browser keeps once a gift was hung from it without an account (`__Host-` where cookies are Secure).
+const GUEST_COOKIE: &str = "mogaesup_gift";
+const HOST_GUEST_COOKIE: &str = "__Host-mogaesup_gift";
 
 const INVALID: ApiError = bad("invalid_gift", "선물의 포장과 자리, 글을 확인해 주세요.");
 const CLOSED: ApiError = conflict("christmas_closed", "지금은 선물을 달 수 없어요.");
@@ -91,6 +98,32 @@ pub fn season_at(now: DateTime<Utc>) -> Option<Season> {
     })
 }
 
+/// Who is at the tree: a member, the browser a gift was hung from without an account, both or neither.
+#[derive(Default)]
+struct Viewer {
+    member: Option<Uuid>,
+    /// What a guest's gifts are kept under: the hash of their browser's cookie.
+    guest: Option<Vec<u8>>,
+}
+
+fn guest_cookie(state: &AppState) -> &'static str {
+    if state.config.cookie_secure { HOST_GUEST_COOKIE } else { GUEST_COOKIE }
+}
+
+/// The guest token the request's browser keeps, when it is one this server gave.
+fn guest_token<'a>(state: &AppState, headers: &'a HeaderMap) -> Option<&'a str> {
+    cookie(headers, guest_cookie(state))
+        .filter(|token| token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn guest_key(token: &str) -> Vec<u8> {
+    Sha256::digest(token.as_bytes()).to_vec()
+}
+
+fn viewer_of(state: &AppState, headers: &HeaderMap, member: Option<Uuid>) -> Viewer {
+    Viewer { member, guest: guest_token(state, headers).map(guest_key) }
+}
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/homes/{username}/saju/christmas", get(view))
@@ -102,7 +135,7 @@ pub fn router() -> Router<AppState> {
 /// The tree of `owner` as `viewer` sees it at `now`: every gift's wrapping and place, never its giver. A gift's words
 /// are told to the one who hung it, and to the owner once it is Christmas and the gift is opened. Out of season, or on
 /// an island without a 사주 home, there is no tree (`season` is null).
-async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: Option<Uuid>) -> ApiResult<Json<Value>> {
+async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: &Viewer) -> ApiResult<Json<Value>> {
     let Some(season) = season_at(now) else { return Ok(Json(json!({"season": null}))) };
     let housed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM saju_homes WHERE owner_id = $1)")
         .bind(owner)
@@ -112,20 +145,21 @@ async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: Op
         return Ok(Json(json!({"season": null})));
     }
     let rows = sqlx::query(
-        "SELECT id, giver_id, slot, wrap, color, message, opened_at FROM saju_christmas_gifts
+        "SELECT id, giver_id, guest_key, slot, wrap, color, message, opened_at FROM saju_christmas_gifts
          WHERE owner_id = $1 AND season = $2 ORDER BY slot",
     )
     .bind(owner)
     .bind(season.year)
     .fetch_all(&mut *db)
     .await?;
-    let own = viewer == Some(owner);
+    let own = viewer.member == Some(owner);
     let open = now >= season.opens_at;
     let mut hung = 0;
     let gifts: Vec<Value> = rows
         .iter()
         .map(|row| {
-            let mine = viewer.is_some() && row.get::<Option<Uuid>, _>("giver_id") == viewer;
+            let mine = (viewer.member.is_some() && row.get::<Option<Uuid>, _>("giver_id") == viewer.member)
+                || (viewer.guest.is_some() && row.get::<Option<Vec<u8>>, _>("guest_key") == viewer.guest);
             if mine {
                 hung += 1;
             }
@@ -143,7 +177,7 @@ async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: Op
         })
         .collect();
     let free = i64::from(SLOTS) - gifts.len() as i64;
-    let left = if viewer.is_none() || own || now >= season.hang_until { 0 } else { (EACH - hung).min(free).max(0) };
+    let left = if own || now >= season.hang_until { 0 } else { (EACH - hung).min(free).max(0) };
     Ok(Json(json!({
         "season": season.year,
         "phase": if open { "open" } else { "hanging" },
@@ -158,14 +192,16 @@ async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: Op
 }
 
 async fn view(State(state): State<AppState>, headers: HeaderMap, Path(name): Path<String>) -> ApiResult<Json<Value>> {
-    let viewer = optional_user(&state, &headers).await?;
-    let (home, _) = visible_home(&state, &name, viewer.as_ref()).await?;
-    tree(&mut *state.db.acquire().await?, state.christmas.now(), home.owner_id, viewer.map(|user| user.id)).await
+    let member = optional_user(&state, &headers).await?;
+    let (home, _) = visible_home(&state, &name, member.as_ref()).await?;
+    let viewer = viewer_of(&state, &headers, member.map(|user| user.id));
+    tree(&mut *state.db.acquire().await?, state.christmas.now(), home.owner_id, &viewer).await
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Hang {
+    /// The member the page hangs it as; none when it is hung without an account.
     expected_giver_id: Option<Uuid>,
     slot: i32,
     wrap: String,
@@ -187,10 +223,16 @@ async fn hang(
     headers: HeaderMap,
     Path(name): Path<String>,
     Json(body): Json<Hang>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    let giver = current_user(&state, &headers).await?;
-    same_owner(body.expected_giver_id, giver.id)?;
-    let (home, own) = visible_home(&state, &name, Some(&giver)).await?;
+) -> ApiResult<Response> {
+    // A page that hangs as a member is answered only as that member; one that hangs without an account, only signed out.
+    let member = match body.expected_giver_id {
+        Some(_) => Some(current_user(&state, &headers).await?),
+        None => optional_user(&state, &headers).await?,
+    };
+    if let Some(member) = &member {
+        same_owner(body.expected_giver_id, member.id)?;
+    }
+    let (home, own) = visible_home(&state, &name, member.as_ref()).await?;
     if own {
         return Err(bad("own_tree", "내 트리에는 다른 사람이 선물을 달아 줘요."));
     }
@@ -203,7 +245,18 @@ async fn hang(
     {
         return Err(INVALID);
     }
-    rate_limit(&state, format!("saju-christmas:{}", giver.id), HANGS_PER_WINDOW)?;
+    match &member {
+        Some(member) => rate_limit(&state, format!("saju-christmas:{}", member.id), HANGS_PER_WINDOW)?,
+        None => {
+            rate_limit(&state, format!("saju-christmas-guest:{}", client_address(&headers)), GUEST_HANGS_PER_WINDOW)?
+        }
+    }
+    // A guest's browser is given a cookie with its first gift, and is known by it from then on.
+    let fresh = (member.is_none() && guest_token(&state, &headers).is_none()).then(new_token);
+    let viewer = Viewer {
+        member: member.as_ref().map(|member| member.id),
+        guest: fresh.as_deref().or_else(|| guest_token(&state, &headers)).map(guest_key),
+    };
     let mut tx = state.db.begin().await?;
     // The home's row is held while a gift is hung: two givers after the last place, or one giver's fourth gift from
     // another tab, are counted one after the other.
@@ -216,11 +269,13 @@ async fn hang(
         return Err(NO_HOME);
     }
     let (all, mine): (i64, i64) = sqlx::query_as(
-        "SELECT count(*), count(*) FILTER (WHERE giver_id = $3) FROM saju_christmas_gifts WHERE owner_id = $1 AND season = $2",
+        "SELECT count(*), count(*) FILTER (WHERE giver_id = $3 OR guest_key = $4) FROM saju_christmas_gifts
+         WHERE owner_id = $1 AND season = $2",
     )
     .bind(home.owner_id)
     .bind(season.year)
-    .bind(giver.id)
+    .bind(viewer.member)
+    .bind(viewer.guest.as_deref())
     .fetch_one(&mut *tx)
     .await?;
     if all >= i64::from(SLOTS) {
@@ -230,11 +285,12 @@ async fn hang(
         return Err(conflict("gift_limit", "한 트리에는 선물을 세 개까지 달 수 있어요."));
     }
     let hung: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO saju_christmas_gifts (owner_id, giver_id, season, slot, wrap, color, message, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (owner_id, season, slot) DO NOTHING RETURNING id",
+        "INSERT INTO saju_christmas_gifts (owner_id, giver_id, guest_key, season, slot, wrap, color, message, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (owner_id, season, slot) DO NOTHING RETURNING id",
     )
     .bind(home.owner_id)
-    .bind(giver.id)
+    .bind(viewer.member)
+    .bind(if viewer.member.is_none() { viewer.guest.as_deref() } else { None })
     .bind(season.year)
     .bind(body.slot)
     .bind(&body.wrap)
@@ -246,9 +302,20 @@ async fn hang(
     if hung.is_none() {
         return Err(conflict("slot_taken", "그 자리에는 벌써 선물이 달려 있어요."));
     }
-    let shown = tree(&mut tx, now, home.owner_id, Some(giver.id)).await?;
+    let shown = tree(&mut tx, now, home.owner_id, &viewer).await?;
     tx.commit().await?;
-    Ok((StatusCode::CREATED, shown))
+    let mut response = (StatusCode::CREATED, shown).into_response();
+    if let Some(token) = fresh {
+        // Kept until the tree comes down.
+        let secure = if state.config.cookie_secure { "; Secure" } else { "" };
+        let line = format!(
+            "{}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}",
+            guest_cookie(&state),
+            (season.ends_at - now).num_seconds().max(0)
+        );
+        response.headers_mut().append(header::SET_COOKIE, line.parse().map_err(internal)?);
+    }
+    Ok(response)
 }
 
 /// The giver takes back a gift nobody has opened yet, or the owner takes one off their tree.
@@ -257,22 +324,29 @@ async fn take_down(
     headers: HeaderMap,
     Path((name, id)): Path<(String, Uuid)>,
 ) -> ApiResult<Json<Value>> {
-    let user = current_user(&state, &headers).await?;
-    let (home, own) = visible_home(&state, &name, Some(&user)).await?;
+    let member = optional_user(&state, &headers).await?;
+    let viewer = viewer_of(&state, &headers, member.as_ref().map(|user| user.id));
+    if viewer.member.is_none() && viewer.guest.is_none() {
+        // Nobody the tree knows: answered as any request that needs an account is.
+        current_user(&state, &headers).await?;
+    }
+    let (home, own) = visible_home(&state, &name, member.as_ref()).await?;
     let mut tx = state.db.begin().await?;
     let gone = sqlx::query(
-        "DELETE FROM saju_christmas_gifts WHERE id = $1 AND owner_id = $2 AND ($3 OR (giver_id = $4 AND opened_at IS NULL))",
+        "DELETE FROM saju_christmas_gifts WHERE id = $1 AND owner_id = $2
+         AND ($3 OR (opened_at IS NULL AND (giver_id = $4 OR guest_key = $5)))",
     )
     .bind(id)
     .bind(home.owner_id)
     .bind(own)
-    .bind(user.id)
+    .bind(viewer.member)
+    .bind(viewer.guest.as_deref())
     .execute(&mut *tx)
     .await?;
     if gone.rows_affected() == 0 {
         return Err(NO_GIFT);
     }
-    let shown = tree(&mut tx, state.christmas.now(), home.owner_id, Some(user.id)).await?;
+    let shown = tree(&mut tx, state.christmas.now(), home.owner_id, &viewer).await?;
     tx.commit().await?;
     Ok(shown)
 }
@@ -305,7 +379,7 @@ async fn open(State(state): State<AppState>, headers: HeaderMap, Json(body): Jso
     if body.gift_id.is_some() && opened.rows_affected() == 0 {
         return Err(NO_GIFT);
     }
-    let shown = tree(&mut tx, now, owner.id, Some(owner.id)).await?;
+    let shown = tree(&mut tx, now, owner.id, &viewer_of(&state, &headers, Some(owner.id))).await?;
     tx.commit().await?;
     Ok(shown)
 }

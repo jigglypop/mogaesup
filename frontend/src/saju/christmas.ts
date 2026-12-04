@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, problemText } from '../api/client';
 
-// 크리스마스 트리: through December a tree stands on every 섬, and members hang gifts on it for its owner: a wrapping, a
-// place on the tree and a few words. Nobody is told who hung one, and the words stay sealed until Christmas, when the
-// owner opens the gifts (the server keeps the hours, Seoul's: server/src/saju_christmas.rs).
+// 크리스마스 트리: through December a tree stands on every 섬, and whoever sees the 섬 hangs gifts on it for its owner,
+// signed in or not: a wrapping, a place on the tree and a few words. Nobody is told who hung one, and the words stay
+// sealed until Christmas, when the owner opens the gifts (the server keeps the hours, Seoul's:
+// server/src/saju_christmas.rs).
 
 export const WRAPS = ['box', 'sock', 'bell', 'star', 'cane', 'ball'] as const;
 export type GiftWrap = (typeof WRAPS)[number];
@@ -30,7 +31,7 @@ export type TreeGift = {
   slot: number;
   wrap: GiftWrap;
   color: GiftColor;
-  /** Hung by the one looking. */
+  /** Hung by the one looking: as the member they are, or from this browser without an account. */
   mine: boolean;
   opened: boolean;
   /** Its words, for the one who hung it, and for the owner once it is opened. */
@@ -44,7 +45,7 @@ export type ChristmasTree = {
   opensAt: string;
   hangUntil: string;
   endsAt: string;
-  /** Places on and under the tree, and how many gifts one giver hangs. */
+  /** Places on the tree, and how many gifts one giver hangs. */
   slots: number;
   each: number;
   /** How many more the one looking may hang. */
@@ -58,8 +59,9 @@ const treeOf = (answer: Answer): ChristmasTree | null => (answer.season === null
 const path = (username: string) => `/homes/${encodeURIComponent(username)}/saju/christmas`;
 export const christmasApi = {
   read: (username: string, signal?: AbortSignal) => api<Answer>(path(username), { ...(signal ? { signal } : {}) }).then(treeOf),
-  hang: (username: string, expectedGiverId: string, gift: { slot: number; wrap: GiftWrap; color: GiftColor; message: string }) =>
-    api<Answer>(`${path(username)}/gifts`, { method: 'POST', body: { expectedGiverId, ...gift } }).then(treeOf),
+  /** Hangs a gift as the member `expectedGiverId`, or without an account when there is none. */
+  hang: (username: string, expectedGiverId: string | null, gift: { slot: number; wrap: GiftWrap; color: GiftColor; message: string }) =>
+    api<Answer>(`${path(username)}/gifts`, { method: 'POST', body: { ...(expectedGiverId ? { expectedGiverId } : {}), ...gift } }).then(treeOf),
   takeDown: (username: string, id: string) => api<Answer>(`${path(username)}/gifts/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(treeOf),
   /** Opens one gift on the owner's own tree, or every one of them without `giftId`. */
   open: (expectedOwnerId: string, giftId?: string) =>
@@ -69,9 +71,9 @@ export const christmasApi = {
 // The tree's own measure, in the island's metres about its foot: the scene draws it so and the card finds places by it.
 
 /** How tall the tree stands, how wide its boughs reach at their lowest, and how high above the ground those hang. */
-export const TREE = { height: 5.2, radius: 1.75, skirt: 0.85 } as const;
+export const TREE = { height: 9.6, radius: 2.9, skirt: 1.5 } as const;
 /** The boughs grow in tiers, each wider than the one above; gifts hang from the tips of each tier's hem. */
-export const TIERS = 5;
+export const TIERS = 6;
 /** Where the boughs end under the star. */
 export const CROWN = TREE.height * 0.95;
 
@@ -85,68 +87,43 @@ export function tierOf(tier: number): { hem: number; top: number; radius: number
   };
 }
 
-/** Gifts round each tier's hem, from the top: as many as its girth holds a hand apart. */
-const HEM_GIFTS = [6, 12, 17, 22, 27] as const;
-/** Places on the boughs; the rest of a tree's places lie on the snow about its foot. */
-export const BOUGH_SLOTS = 84;
+/** Gifts round each tier's hem, from the top: as many as its girth holds a hand apart. Together, every place a tree has. */
+const HEM_GIFTS = [8, 13, 18, 22, 27, 32] as const;
 /** How far out from a hem's tips a gift hangs, clear of the needles. */
-const HANG_OUT = 0.2;
-/** Rings of places on the snow, outside the lowest boughs: how far from the trunk, and how many on each. */
-const UNDER_RINGS = [
-  { radius: 2.3, count: 16 },
-  { radius: 2.8, count: 20 },
-] as const;
+const HANG_OUT = 0.3;
+/** How far from the trunk the tree reaches with its gifts on: its lowest hem, a gift hung from it, and that gift's own width. */
+export const TREE_REACH = tierOf(TIERS - 1).radius + HANG_OUT + 0.3;
 
 export type SlotPlace = {
-  /** Where the gift hangs from (on a bough), or lies (on the snow), about the tree's foot. */
+  /** Where the gift hangs from, about the tree's foot. */
   at: [number, number, number];
   /** The way out from the trunk there, on the ground. */
   out: [number, number];
-  /** On the snow under the tree, not on a bough. */
-  under: boolean;
 };
 
 /**
- * Where a place on the tree is: the first {@link BOUGH_SLOTS} go round the hems of the tiers from the top down, each
- * hem's gifts evenly about it and a little up and down by turns, and the rest lie in rings on the snow.
+ * Where a place on the tree is: round the hems of the tiers from the top down, each hem's gifts evenly about it and a
+ * little up and down by turns.
  */
 export function slotPlace(slot: number): SlotPlace {
-  let index = slot;
-  if (slot < BOUGH_SLOTS) {
-    for (const [tier, count] of HEM_GIFTS.entries()) {
-      if (index >= count) {
-        index -= count;
-        continue;
-      }
-      const { hem, radius } = tierOf(tier);
-      const angle = (index / count) * Math.PI * 2 + tier * 0.7;
-      const reach = radius + HANG_OUT;
-      return { at: [Math.cos(angle) * reach, hem + (index % 2 ? -0.06 : 0.04), Math.sin(angle) * reach], out: [Math.cos(angle), Math.sin(angle)], under: false };
-    }
-  }
-  index = slot - BOUGH_SLOTS;
-  for (const [ring, { radius, count }] of UNDER_RINGS.entries()) {
-    if (index < count || ring === UNDER_RINGS.length - 1) {
-      const angle = ((index % count) / count) * Math.PI * 2 + ring * 0.37;
-      return { at: [Math.cos(angle) * radius, 0, Math.sin(angle) * radius], out: [Math.cos(angle), Math.sin(angle)], under: true };
-    }
-    index -= count;
-  }
-  return { at: [0, 0, 0], out: [1, 0], under: true };
+  let index = Math.max(0, slot);
+  let tier = 0;
+  while (tier < TIERS - 1 && index >= HEM_GIFTS[tier]!) index -= HEM_GIFTS[tier++]!;
+  const count = HEM_GIFTS[tier]!;
+  const { hem, radius } = tierOf(tier);
+  const angle = (index / count) * Math.PI * 2 + tier * 0.7;
+  const reach = radius + HANG_OUT;
+  return { at: [Math.cos(angle) * reach, hem + (index % 2 ? -0.1 : 0.06), Math.sin(angle) * reach], out: [Math.cos(angle), Math.sin(angle)] };
 }
 
-/**
- * The free place nearest `point` (about the tree's foot) among `slots` places, or null when every one is taken. A
- * press on the boughs finds a place there before one on the ground, and the other way about.
- */
+/** The free place nearest `point` (about the tree's foot) among `slots` places, or null when every one is taken. */
 export function nearestFreeSlot(point: readonly [number, number, number], taken: ReadonlySet<number>, slots: number): number | null {
-  const high = point[1] > TREE.skirt * 0.6;
   let best: number | null = null;
   let least = Infinity;
   for (let slot = 0; slot < slots; slot++) {
     if (taken.has(slot)) continue;
-    const { at, under } = slotPlace(slot);
-    const away = Math.hypot(at[0] - point[0], at[1] - point[1], at[2] - point[2]) + (under === high ? 6 : 0);
+    const { at } = slotPlace(slot);
+    const away = Math.hypot(at[0] - point[0], at[1] - point[1], at[2] - point[2]);
     if (away < least) {
       least = away;
       best = slot;
@@ -155,7 +132,7 @@ export function nearestFreeSlot(point: readonly [number, number, number], taken:
   return best;
 }
 
-/** The first free place: down the boughs from the top, then the ground. */
+/** The first free place, down the boughs from the top. */
 export function firstFreeSlot(taken: ReadonlySet<number>, slots: number): number | null {
   for (let slot = 0; slot < slots; slot++) if (!taken.has(slot)) return slot;
   return null;
