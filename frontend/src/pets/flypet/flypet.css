@@ -1,0 +1,385 @@
+.flypet-page {
+  min-height: 100dvh;
+  background: var(--mg-surface);
+  color: var(--mg-ink);
+  font-family: var(--mg-font);
+  padding: var(--mg-edge);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+}
+
+.flypet-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--mg-glass-strong);
+  backdrop-filter: var(--mg-blur);
+  border: 1px solid var(--mg-hair);
+  border-radius: var(--mg-r-card);
+  box-shadow: var(--mg-shadow-soft);
+}
+
+.flypet-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.flypet-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.flypet-pill {
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+}
+
+.flypet-seg {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--mg-tint);
+  border-radius: var(--mg-r-control);
+  border: 1px solid var(--mg-hair);
+}
+
+.flypet-btn {
+  appearance: none;
+  border: 1px solid var(--mg-hair-strong);
+  background: var(--mg-card);
+  color: var(--mg-ink);
+  font-family: var(--mg-font);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 7px 12px;
+  border-radius: var(--mg-r-control);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.flypet-btn:hover {
+  background: var(--mg-glass-strong);
+  border-color: var(--mg-primary);
+}
+
+.flypet-btn:active {
+  transform: translateY(1px);
+}
+
+.flypet-btn.is-active {
+  background: var(--mg-primary);
+  color: var(--mg-primary-ink);
+  border-color: var(--mg-primary);
+}
+
+.flypet-btn.is-warn {
+  background: var(--mg-warn-soft);
+  color: var(--mg-warn);
+  border-color: var(--mg-warn);
+}
+
+.flypet-btn.is-bad {
+  background: var(--mg-bad-soft);
+  color: var(--mg-bad);
+  border-color: var(--mg-bad);
+}
+
+.flypet-btn.is-good {
+  background: var(--mg-good-soft);
+  color: var(--mg-good);
+  border-color: var(--mg-good);
+}
+
+.flypet-stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 460px;
+  background: var(--mg-card);
+  border: 1px solid var(--mg-hair-strong);
+  border-radius: var(--mg-r-panel);
+  box-shadow: var(--mg-shadow);
+  overflow: hidden;
+  display: flex;
+}
+
+.flypet-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 460px;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.flypet-hud-strip {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.flypet-hud-chip {
+  padding: 6px 10px;
+  border-radius: var(--mg-r-control);
+  background: var(--mg-glass-strong);
+  backdrop-filter: var(--mg-blur-menu);
+  border: 1px solid var(--mg-hair);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--mg-shadow-soft);
+}
+
+.flypet-hud-chip code {
+  font-family: var(--mg-mono);
+  font-weight: 600;
+}
+
+.flypet-brain-overlay {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 296px;
+  padding: 12px;
+  background: var(--mg-glass-strong);
+  backdrop-filter: var(--mg-blur);
+  border: 1px solid var(--mg-hair-strong);
+  border-radius: var(--mg-r-card);
+  box-shadow: var(--mg-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.flypet-brain-overlay.is-inline {
+  position: static;
+  width: auto;
+  padding: 10px;
+  background: var(--mg-glass);
+  border: 1px solid var(--mg-hair);
+  box-shadow: none;
+}
+
+.flypet-brain-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.flypet-brain-tag {
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  color: var(--mg-muted);
+}
+
+.flypet-brain-row {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
+.flypet-ring-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.flypet-ring-svg {
+  width: 96px;
+  height: 96px;
+}
+
+.flypet-ring-caption {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  color: var(--mg-muted);
+}
+
+.flypet-kc-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.flypet-sub-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-family: var(--mg-mono);
+  color: var(--mg-muted);
+}
+
+.flypet-kc-grid {
+  display: grid;
+  gap: 2px;
+}
+
+.flypet-kc-cell {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 2px;
+  background: var(--mg-tint);
+}
+
+.flypet-kc-cell.is-on {
+  background: var(--mg-primary);
+}
+
+.flypet-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.flypet-meter-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-family: var(--mg-mono);
+  margin-bottom: 2px;
+}
+
+.flypet-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--mg-tint);
+  overflow: hidden;
+}
+
+.flypet-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 80ms linear;
+}
+
+.flypet-bar-fill.is-good { background: var(--mg-good); }
+.flypet-bar-fill.is-bad { background: var(--mg-bad); }
+.flypet-bar-fill.is-primary { background: var(--mg-primary); }
+.flypet-bar-fill.is-warn { background: var(--mg-warn-dot); }
+.flypet-bar-fill.is-muted { background: var(--mg-muted); }
+
+.flypet-dn-foot {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  color: var(--mg-muted);
+  border-top: 1px solid var(--mg-hair);
+  padding-top: 6px;
+}
+
+.flypet-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--mg-glass-strong);
+  backdrop-filter: var(--mg-blur);
+  border: 1px solid var(--mg-hair);
+  border-radius: var(--mg-r-card);
+  box-shadow: var(--mg-shadow-soft);
+}
+
+.flypet-control-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.flypet-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-family: var(--mg-mono);
+  padding: 4px 10px;
+  background: var(--mg-tint);
+  border-radius: var(--mg-r-control);
+}
+
+.flypet-storage {
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  color: var(--mg-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flypet-error {
+  padding: 16px;
+  border-radius: var(--mg-r-card);
+  background: var(--mg-bad-soft);
+  color: var(--mg-bad);
+  border: 1px solid var(--mg-bad);
+  font-size: 13px;
+}
+
+/* Embedded island pet connectome section (CareCard & PetPanel) */
+.flypet-embed {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-embed-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.flypet-embed-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mg-muted);
+}
+
+.flypet-embed-status {
+  color: var(--mg-ink);
+  font-weight: 700;
+}
+
+.flypet-embed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.flypet-embed-actions .mg-btn {
+  flex: 1 1 auto;
+  min-width: 58px;
+}
+
+.flypet-xray-toggle[aria-pressed='true'] {
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+  border-color: var(--mg-primary);
+}

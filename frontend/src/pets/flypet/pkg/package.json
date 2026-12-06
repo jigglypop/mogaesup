@@ -1,0 +1,16 @@
+{
+  "name": "flypet-wasm",
+  "type": "module",
+  "description": "FlyWire v783 352-neuron 4-circuit connectome pet dynamics engine for WebAssembly",
+  "version": "0.1.0",
+  "files": [
+    "flypet_wasm_bg.wasm",
+    "flypet_wasm.js",
+    "flypet_wasm.d.ts"
+  ],
+  "main": "flypet_wasm.js",
+  "types": "flypet_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

@@ -4,9 +4,23 @@ import { problemText } from '../../api/client';
 import { petApi } from '../../api/endpoints';
 import type { PetBreed } from '../../api/types';
 import { BreedPicture, PET_NAME_MAX, petNameOk } from '../../pets/AdoptPet';
+import { FlyPetConnectomeControls } from '../../pets/flypet/FlyPetConnectomeControls';
+import { ACTION, flyPetManager, hashUserId } from '../../pets/flypet/flypetClient';
 import { careApi, growthStep, plantNames, plantStage, type HomeCare, type PlantSpecies, type useHomeCare } from '../care';
 
-export function CareCard({ username, ownerId, care }: { username: string; ownerId: string | null; care: ReturnType<typeof useHomeCare> }) {
+const BOWL_FLY_TARGET: readonly [number, number] = [0.85 / 0.72, 0.34 / 0.72];
+
+export function CareCard({
+  username,
+  ownerId,
+  viewerId = null,
+  care,
+}: {
+  username: string;
+  ownerId: string | null;
+  viewerId?: string | null;
+  care: ReturnType<typeof useHomeCare>;
+}) {
   const state = care.value;
   const [breeds, setBreeds] = useState<PetBreed[]>([]);
   const [breedId, setBreedId] = useState('');
@@ -63,9 +77,38 @@ export function CareCard({ username, ownerId, care }: { username: string; ownerI
           <p>{pet.fedToday ? '오늘 먹이 먹음' : '오늘 먹이 기다리는 중'} · {pet.pattedToday ? '오늘 쓰다듬음' : '오늘 쓰다듬기 전'}</p></div>
       </div>
       {ownerId && <div className="mg-care-actions">
-        <button type="button" className="mg-btn is-small" disabled={busy || pet.fedToday} onClick={() => void change(() => careApi.change(ownerId, { action: 'feed', petId: pet.id }))}>먹이 주기</button>
-        <button type="button" className="mg-btn is-small" disabled={busy || pet.pattedToday} onClick={() => void change(() => careApi.change(ownerId, { action: 'pat', petId: pet.id }))}>쓰다듬기</button>
+        <button
+          type="button"
+          className="mg-btn is-small"
+          disabled={busy || pet.fedToday}
+          onClick={() => {
+            flyPetManager.triggerAction(username, pet.id, ACTION.TREAT, {
+              targetX: BOWL_FLY_TARGET[0],
+              targetY: BOWL_FLY_TARGET[1],
+              userIdHash: hashUserId(viewerId ?? ownerId),
+            });
+            void change(() => careApi.change(ownerId, { action: 'feed', petId: pet.id }));
+          }}
+        >먹이 주기</button>
+        <button
+          type="button"
+          className="mg-btn is-small"
+          disabled={busy || pet.pattedToday}
+          onClick={() => {
+            flyPetManager.triggerAction(username, pet.id, ACTION.PET, {
+              userIdHash: hashUserId(viewerId ?? ownerId),
+            });
+            void change(() => careApi.change(ownerId, { action: 'pat', petId: pet.id }));
+          }}
+        >쓰다듬기</button>
       </div>}
+      <FlyPetConnectomeControls
+        islandId={username}
+        petId={pet.id}
+        breed={pet.breed}
+        userId={viewerId ?? ownerId}
+        treatTarget={BOWL_FLY_TARGET}
+      />
     </div>}
     {needsBreeds && ownerId && <form className="mg-care-item" onSubmit={event => {
       event.preventDefault();

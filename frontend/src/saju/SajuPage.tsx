@@ -655,7 +655,14 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           decor={
             <>
               {islandDecor && <DecorLayer {...islandDecor} selectedId={selectedId} />}
-              {!wide && care.value && <CareGarden care={care.value} />}
+              {!wide && care.value && (
+                <CareGarden
+                  care={care.value}
+                  islandId={username}
+                  viewerId={viewer?.id ?? null}
+                  targetRef={control}
+                />
+              )}
               {!wide && treeDesk.tree && treeSpot && <ChristmasTree tree={treeDesk.tree} at={treeSpot} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
               {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
               {walking && (
@@ -839,7 +846,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               viewer={viewer}
               profile={host?.profile ?? null}
               chartShared={chartShared}
-              care={<CareCard key={`${username}:${viewer?.id ?? ''}`} username={username} ownerId={view.isOwner ? view.profile.ownerId : null} care={care} />}
+              care={<CareCard key={`${username}:${viewer?.id ?? ''}`} username={username} ownerId={view.isOwner ? view.profile.ownerId : null} viewerId={viewer?.id ?? null} care={care} />}
               season={treeDesk.tree && <ChristmasCard id={treeCardId} desk={treeDesk} />}
               beach={<BeachControls ready={beachOpen && drawn} stage={stage} trip={trip} />}
               picture={

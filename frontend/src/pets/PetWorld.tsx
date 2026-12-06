@@ -12,6 +12,7 @@ import { useGameRoom } from '../games/room';
 import { groundHeightAt } from '../minihome/edit/objects';
 import { useLivePlayers } from '../minihome/live';
 import { PET_POLICY, PET_SCALE, petNpcId, type BreedInfo, type PetController, type PetWorldView } from './controller';
+import { ACTION, flyPetManager } from './flypet/flypetClient';
 import { BALL_RADIUS, type PetBody, type Vec3 } from './motor';
 import { clearNpcLayer, setNpcLayer } from './npcLayer';
 import type { PetHome, PetHomeState } from './persistence';
@@ -274,6 +275,7 @@ function IslandPet({ pet, controller, runtime, decorating }: IslandPetProps) {
         return pose ? live.set(pose.position[0], pose.position[1] + PAT_HEIGHT, pose.position[2]) : at;
       },
       onActivate: () => {
+        flyPetManager.triggerAction('default', pet.id, ACTION.PET);
         controller.feedback('pat');
         const { x, y, z } = runtime.stateManager.getActiveState().position;
         runtime.npcSimulation.face(id, [x, y, z]);

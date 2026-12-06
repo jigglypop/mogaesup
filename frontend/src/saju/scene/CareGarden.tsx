@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { useFrame } from '@react-three/fiber';
 import {
@@ -6,16 +6,34 @@ import {
   AnimationClip,
   AnimationMixer,
   Box3,
+  BoxGeometry,
+  CanvasTexture,
   Group,
   LoopRepeat,
   MeshBasicMaterial,
   Object3D,
+  SRGBColorSpace,
   SkinnedMesh,
   SphereGeometry,
+  Sprite,
+  SpriteMaterial,
   Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
+import {
+  ACTION,
+  flyPetManager,
+  hashUserId,
+  inferPresetFromBreed,
+} from '../../pets/flypet/flypetClient';
+import {
+  flyPetHeadingToYaw,
+  flyPetToIslandWorld,
+  islandWorldToFlyPet,
+  shortestAngleDelta,
+  type IslandYardBounds,
+} from '../../pets/flypet/islandBridge';
 import { growthStep, type HomeCare, type PlantSpecies } from '../care';
 import { Builder, type V3 } from './build';
 import { Built } from './Built';
@@ -23,13 +41,68 @@ import { loadDecorModel } from './decorModel';
 import { CARE_YARD } from './estate/layout';
 import { useStill } from './parts';
 import { MOVING } from './Static';
+import type { WalkerControl } from './Walkers';
 import { usePhotoAsset } from './works';
 
-// The owner's pet and potted plant in the front lawn: the dog naturally wanders around the yard (and perks up when
-// fed, patted or when the plant is watered), while the plant grows visibly taller and fuller with each watering.
+// The owner's pet and potted plant in the front lawn: the pet is driven by the FlyWire v783 352-neuron connectome
+// WASM engine (with a safe random-walk patrol fallback before WASM initializes or on load failure).
 const PET_SPOT: V3 = [CARE_YARD[0] + 0.4, 0, CARE_YARD[1]];
 const PLANT_SPOT: V3 = [CARE_YARD[0] - 0.58, 0, CARE_YARD[1]];
 const BOWL_SPOT: V3 = [CARE_YARD[0] + 0.85, 0, CARE_YARD[1] + 0.34];
+
+const YARD_BOUNDS: IslandYardBounds = {
+  originX: CARE_YARD[0],
+  originZ: CARE_YARD[1],
+  worldPerFlyMeter: 0.72,
+  radiusX: 2.25,
+  radiusZ: 1.95,
+  obstacles: [
+    { x: PLANT_SPOT[0], z: PLANT_SPOT[2], radius: 0.62 },
+    { x: BOWL_SPOT[0], z: BOWL_SPOT[2], radius: 0.46 },
+  ],
+};
+
+const HIT_BOX = new BoxGeometry(0.85, 0.85, 0.85);
+
+/** Minimal glass-style speech pill texture for vocalization / sleep status over the 3D pet. */
+function makeBubbleMaterial(text: string, accent: string): SpriteMaterial | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4;
+  const r = 24;
+  const x = 10;
+  const y = 10;
+  const w = 140;
+  const h = 44;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#1d1830';
+  ctx.font = '700 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1);
+  const texture = new CanvasTexture(canvas);
+  texture.colorSpace = SRGBColorSpace;
+  return new SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
+}
 
 const DROP_GEO = new SphereGeometry(0.036, 10, 8);
 const DROP_MAT = new MeshBasicMaterial({ color: '#7dd3fc', transparent: true, opacity: 0.85, depthWrite: false });
@@ -246,14 +319,20 @@ const petBox = new Box3();
 const petSize = new Vector3();
 
 /**
- * The owner's adopted pet: plays its idle/walk rig when available and naturally wanders around the front yard,
- * trotting further and hopping joyfully when fed, patted, or when the garden plant is watered.
+ * The island's adopted pet driven by `flypet-wasm` (FlyWire v783 352-neuron connectome).
+ * Falls back safely to the lightweight front-lawn patrol during initial WASM loading or on error.
  */
 function RoamingPet({
   pet,
+  islandId,
+  viewerId,
+  targetRef,
   wateredSignal,
 }: {
   pet: NonNullable<HomeCare['pet']>;
+  islandId: string;
+  viewerId: string | null;
+  targetRef?: RefObject<WalkerControl | null>;
   wateredSignal: number;
 }) {
   const still = useStill();
@@ -262,12 +341,61 @@ function RoamingPet({
     mixer: AnimationMixer | null;
     idle: AnimationAction | null;
     walk: AnimationAction | null;
+    sleep: AnimationAction | null;
+    vocal: AnimationAction | null;
   } | null>(null);
   const [failed, setFailed] = useState(false);
   usePhotoAsset(!!loaded || failed);
 
   // Pet grows slightly larger and livelier as bond (careDays) increases.
   const targetHeight = 0.72 + Math.min(0.14, pet.careDays * 0.02);
+  const preset = useMemo(() => inferPresetFromBreed(pet.breed), [pet.breed]);
+  const userIdHash = useMemo(() => hashUserId(viewerId), [viewerId]);
+
+  const wasmBound = useRef(false);
+  useEffect(() => {
+    if (still) return undefined;
+    let live = true;
+    let acquired = false;
+    const initialFly = islandWorldToFlyPet(PET_SPOT[0], PET_SPOT[2], YARD_BOUNDS);
+    void flyPetManager
+      .init()
+      .then(() => {
+        if (!live) return;
+        flyPetManager.acquire(islandId, pet.id, {
+          breed: pet.breed,
+          preset,
+          initialPos: initialFly,
+        });
+        acquired = true;
+        wasmBound.current = true;
+      })
+      .catch(() => {
+        wasmBound.current = false;
+      });
+    return () => {
+      live = false;
+      wasmBound.current = false;
+      if (acquired) {
+        flyPetManager.release(islandId, pet.id);
+      }
+    };
+  }, [islandId, pet.id, pet.breed, preset, still]);
+
+  const vocalMat = useMemo(
+    () => makeBubbleMaterial(preset === 'cat' ? '야옹!' : '멍!', '#c23a33'),
+    [preset],
+  );
+  const sleepMat = useMemo(() => makeBubbleMaterial('Zzz', '#6a4de0'), []);
+  useEffect(
+    () => () => {
+      vocalMat?.map?.dispose();
+      vocalMat?.dispose();
+      sleepMat?.map?.dispose();
+      sleepMat?.dispose();
+    },
+    [vocalMat, sleepMat],
+  );
 
   useEffect(() => {
     let live = true;
@@ -281,9 +409,13 @@ function RoamingPet({
           scene.animations.find((item) => wanted.includes(item.name.toLowerCase()));
         const idleClip = byName(['idle', 'stand', 'breathe']);
         const walkClip = byName(['walk', 'run', 'trot']);
+        const sleepClip = byName(['lie_hold', 'lie', 'sleep', 'sit_hold']);
+        const vocalClip = byName(['bark', 'jump']);
         let idle: AnimationAction | null = null;
         let walk: AnimationAction | null = null;
-        if (idleClip || walkClip) {
+        let sleep: AnimationAction | null = null;
+        let vocal: AnimationAction | null = null;
+        if (idleClip || walkClip || sleepClip || vocalClip) {
           mixer = new AnimationMixer(copy);
           if (idleClip) {
             idle = mixer.clipAction(inPlaceClip(idleClip));
@@ -293,6 +425,14 @@ function RoamingPet({
           if (walkClip) {
             walk = mixer.clipAction(inPlaceClip(walkClip));
             walk.setLoop(LoopRepeat, Infinity);
+          }
+          if (sleepClip) {
+            sleep = mixer.clipAction(inPlaceClip(sleepClip));
+            sleep.setLoop(LoopRepeat, Infinity);
+          }
+          if (vocalClip) {
+            vocal = mixer.clipAction(inPlaceClip(vocalClip));
+            vocal.setLoop(LoopRepeat, Infinity);
           }
           mixer.setTime(0);
           copy.updateMatrixWorld(true);
@@ -307,7 +447,7 @@ function RoamingPet({
           part.castShadow = true;
           part.receiveShadow = true;
         });
-        setLoaded({ object: copy, mixer, idle, walk });
+        setLoaded({ object: copy, mixer, idle, walk, sleep, vocal });
       },
       () => {
         if (live) setFailed(true);
@@ -322,7 +462,8 @@ function RoamingPet({
 
   const holder = useRef<Group>(null);
   const body = useRef<Group>(null);
-  const activeClip = useRef<'idle' | 'walk'>('idle');
+  const bubble = useRef<Sprite>(null);
+  const activeClip = useRef<'idle' | 'walk' | 'sleep' | 'vocal'>('idle');
   const moodBoost = (pet.fedToday ? 1 : 0) + (pet.pattedToday ? 1 : 0);
 
   const roam = useRef({
@@ -341,16 +482,34 @@ function RoamingPet({
     prevWater: wateredSignal,
   });
 
-  // React cheerfully when fed, patted, or when the garden plant is watered.
+  // React cheerfully when fed, patted, or when the garden plant is watered, forwarding pulses to FlyPet.
   useEffect(() => {
     const state = roam.current;
-    const cared = (pet.fedToday && !state.prevFed) || (pet.pattedToday && !state.prevPat);
+    const newlyFed = pet.fedToday && !state.prevFed;
+    const newlyPat = pet.pattedToday && !state.prevPat;
     const watered = wateredSignal > state.prevWater;
-    if (cared || watered) {
+    if (newlyFed) {
+      const [bx, by] = islandWorldToFlyPet(BOWL_SPOT[0], BOWL_SPOT[2], YARD_BOUNDS);
+      flyPetManager.triggerAction(islandId, pet.id, ACTION.TREAT, {
+        targetX: bx,
+        targetY: by,
+        userIdHash,
+      });
+    }
+    if (newlyPat) {
+      flyPetManager.triggerAction(islandId, pet.id, ACTION.PET, { userIdHash });
+    }
+    if (newlyFed || newlyPat || watered) {
       state.celebrate = 1.8;
       state.wait = 0.25;
       if (watered) {
-        // Trot over near the freshly watered plant to inspect it.
+        const [px, py] = islandWorldToFlyPet(PLANT_SPOT[0] + 0.52, PLANT_SPOT[2] + 0.42, YARD_BOUNDS);
+        flyPetManager.triggerAction(islandId, pet.id, ACTION.CALL, {
+          targetX: px,
+          targetY: py,
+          userIdHash,
+          strength: 0.75,
+        });
         state.goalX = PLANT_SPOT[0] + 0.52;
         state.goalZ = PLANT_SPOT[2] + 0.42;
         state.mode = 'walk';
@@ -359,7 +518,7 @@ function RoamingPet({
     state.prevFed = pet.fedToday;
     state.prevPat = pet.pattedToday;
     state.prevWater = wateredSignal;
-  }, [pet.fedToday, pet.pattedToday, wateredSignal]);
+  }, [pet.fedToday, pet.pattedToday, wateredSignal, islandId, pet.id, userIdHash]);
 
   const nextRandom = () => {
     roam.current.seed = (roam.current.seed * 1664525 + 1013904223) >>> 0;
@@ -373,7 +532,6 @@ function RoamingPet({
       const dist = 0.38 + Math.sqrt(nextRandom()) * (radius - 0.38);
       const gx = CARE_YARD[0] + Math.cos(angle) * dist;
       const gz = CARE_YARD[1] + Math.sin(angle) * dist * 0.85;
-      // Keep clear of the plant pot and the food bowl.
       const farPlant = Math.hypot(gx - PLANT_SPOT[0], gz - PLANT_SPOT[2]) > 0.62;
       const farBowl = Math.hypot(gx - BOWL_SPOT[0], gz - BOWL_SPOT[2]) > 0.46;
       if (farPlant && farBowl) return [gx, gz] as const;
@@ -390,74 +548,156 @@ function RoamingPet({
       group.rotation.set(0, 0.35, 0);
       inner.position.y = 0;
       inner.rotation.set(0, 0, 0);
+      inner.scale.setScalar(1);
+      if (bubble.current) bubble.current.visible = false;
       return;
     }
 
     const delta = Math.min(0.1, elapsed);
     const state = roam.current;
-    const speed = moodBoost >= 2 ? 1.05 : moodBoost === 1 ? 0.88 : 0.64;
-
+    const t = clock.elapsedTime;
     if (state.celebrate > 0) state.celebrate = Math.max(0, state.celebrate - delta);
 
-    if (state.mode === 'idle') {
-      state.wait -= delta;
-      if (state.wait <= 0) {
-        const [gx, gz] = pickGoal();
-        state.goalX = gx;
-        state.goalZ = gz;
-        state.mode = 'walk';
+    let wantClip: 'idle' | 'walk' | 'sleep' | 'vocal' = 'idle';
+    let lift = 0;
+    let waddle = 0;
+    let scaleY = 1;
+    let scaleXZ = 1;
+    let mixerRate = 1;
+    let bubbleMode: 'none' | 'vocal' | 'sleep' = 'none';
+
+    const canUseWasm = wasmBound.current && flyPetManager.has(islandId, pet.id);
+    const snap = canUseWasm
+      ? (() => {
+          const walkerAt = targetRef?.current?.at;
+          const [ownerX, ownerY] = walkerAt
+            ? islandWorldToFlyPet(walkerAt[0], walkerAt[2], YARD_BOUNDS)
+            : islandWorldToFlyPet(PET_SPOT[0], PET_SPOT[2], YARD_BOUNDS);
+          return flyPetManager.step(islandId, pet.id, {
+            dt: delta,
+            ownerX,
+            ownerY,
+            userIdHash,
+            externalLoop: true,
+          });
+        })()
+      : null;
+
+    if (snap) {
+      const [wx, wz] = flyPetToIslandWorld(snap.x, snap.y, YARD_BOUNDS);
+      const blend = Math.min(1, delta * 10);
+      state.x += (wx - state.x) * blend;
+      state.z += (wz - state.z) * blend;
+      const targetYaw = flyPetHeadingToYaw(snap.heading);
+      state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * 9);
+
+      if (snap.is_sleeping) {
+        wantClip = 'sleep';
+        const breath = Math.sin(t * 1.45) * 0.022;
+        scaleXZ = loaded?.sleep ? 1 + breath * 0.6 : 1.07 + breath;
+        scaleY = loaded?.sleep ? 1 - breath * 0.5 : 0.74 - breath;
+        waddle = snap.cpg_wave * 0.03;
+        bubbleMode = 'sleep';
+      } else if (snap.vocal_active) {
+        wantClip = 'vocal';
+        lift = Math.abs(Math.sin(t * 11)) * 0.11;
+        waddle = snap.cpg_wave * 0.1;
+        bubbleMode = 'vocal';
+      } else if (snap.speed > 0.08) {
+        wantClip = 'walk';
+        mixerRate = 0.85 + snap.speed * 0.65;
+        state.hop += delta * (8 + snap.speed * 4);
+        lift = (loaded?.walk ? 0 : Math.abs(Math.sin(state.hop)) * 0.07) + Math.abs(snap.cpg_wave) * 0.025;
+        waddle = Math.sin(state.hop) * (loaded?.walk ? 0.02 : 0.055) + snap.cpg_wave * 0.09;
+      } else {
+        wantClip = 'idle';
+        lift = Math.abs(snap.cpg_wave) * 0.032;
+        waddle = snap.cpg_wave * 0.11 + Math.sin(t * 2.1) * 0.014;
+      }
+
+      if (state.celebrate > 0 && !snap.is_sleeping) {
+        lift += Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.18;
       }
     } else {
-      const dx = state.goalX - state.x;
-      const dz = state.goalZ - state.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 0.06) {
-        state.mode = 'idle';
-        state.wait = (moodBoost > 0 ? 1.3 : 2.6) + nextRandom() * 2.4;
+      // Safe fallback patrol before WASM finishes loading or if WASM failed
+      const speed = moodBoost >= 2 ? 1.05 : moodBoost === 1 ? 0.88 : 0.64;
+      if (state.mode === 'idle') {
+        state.wait -= delta;
+        if (state.wait <= 0) {
+          const [gx, gz] = pickGoal();
+          state.goalX = gx;
+          state.goalZ = gz;
+          state.mode = 'walk';
+        }
       } else {
-        const targetYaw = Math.atan2(dx, dz);
-        const turn = Math.atan2(Math.sin(targetYaw - state.yaw), Math.cos(targetYaw - state.yaw));
-        state.yaw += turn * Math.min(1, delta * 7.5);
-        const step = Math.min(dist, speed * delta);
-        state.x += (dx / dist) * step;
-        state.z += (dz / dist) * step;
+        const dx = state.goalX - state.x;
+        const dz = state.goalZ - state.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.06) {
+          state.mode = 'idle';
+          state.wait = (moodBoost > 0 ? 1.3 : 2.6) + nextRandom() * 2.4;
+        } else {
+          const targetYaw = Math.atan2(dx, dz);
+          state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * 7.5);
+          const step = Math.min(dist, speed * delta);
+          state.x += (dx / dist) * step;
+          state.z += (dz / dist) * step;
+        }
+      }
+      wantClip = state.mode;
+      mixerRate = state.mode === 'walk' ? 1.15 : 1;
+      if (state.celebrate > 0) {
+        lift = Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.22;
+        waddle = Math.sin(state.celebrate * 16) * 0.08;
+      } else if (state.mode === 'walk') {
+        state.hop += delta * (moodBoost > 0 ? 12 : 9.5);
+        lift = loaded?.walk ? 0 : Math.abs(Math.sin(state.hop)) * 0.075;
+        waddle = Math.sin(state.hop) * (loaded?.walk ? 0.025 : 0.065);
+      } else {
+        waddle = Math.sin(t * 2.2) * 0.02;
       }
     }
 
     // Crossfade rigged clips if present.
     if (loaded?.mixer) {
-      const want = state.mode;
-      if (want !== activeClip.current) {
-        const from = activeClip.current === 'walk' ? loaded.walk : loaded.idle;
-        const to = want === 'walk' ? (loaded.walk ?? loaded.idle) : loaded.idle;
+      const actionOf = (mode: 'idle' | 'walk' | 'sleep' | 'vocal') => {
+        if (mode === 'walk') return loaded.walk ?? loaded.idle;
+        if (mode === 'sleep') return loaded.sleep ?? loaded.idle;
+        if (mode === 'vocal') return loaded.vocal ?? loaded.idle;
+        return loaded.idle;
+      };
+      if (wantClip !== activeClip.current) {
+        const from = actionOf(activeClip.current);
+        const to = actionOf(wantClip);
         if (to && to !== from) {
           to.reset().play();
           if (from) from.crossFadeTo(to, 0.22, false);
         }
-        activeClip.current = want;
+        activeClip.current = wantClip;
       }
-      loaded.mixer.update(delta * (state.mode === 'walk' ? 1.15 : 1));
+      loaded.mixer.update(delta * mixerRate);
     }
 
     group.position.set(state.x, 0, state.z);
     group.rotation.y = state.yaw;
-
-    // Joyful hop when cared for, cute bouncy trot when walking without a walk clip, soft breathing when resting.
-    let lift = 0;
-    let waddle = 0;
-    if (state.celebrate > 0) {
-      lift = Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.22;
-      waddle = Math.sin(state.celebrate * 16) * 0.08;
-    } else if (state.mode === 'walk') {
-      state.hop += delta * (moodBoost > 0 ? 12 : 9.5);
-      lift = loaded?.walk ? 0 : Math.abs(Math.sin(state.hop)) * 0.075;
-      waddle = Math.sin(state.hop) * (loaded?.walk ? 0.025 : 0.065);
-    } else {
-      const t = clock.elapsedTime;
-      waddle = Math.sin(t * 2.2) * 0.02;
-    }
     inner.position.y = lift;
     inner.rotation.z = waddle;
+    inner.scale.set(scaleXZ, scaleY, scaleXZ);
+
+    const sprite = bubble.current;
+    if (sprite) {
+      if (bubbleMode === 'vocal' && vocalMat) {
+        if (sprite.material !== vocalMat) sprite.material = vocalMat;
+        sprite.visible = true;
+        sprite.position.y = targetHeight + 0.34 + Math.sin(t * 8) * 0.04;
+      } else if (bubbleMode === 'sleep' && sleepMat) {
+        if (sprite.material !== sleepMat) sprite.material = sleepMat;
+        sprite.visible = true;
+        sprite.position.y = targetHeight + 0.24 + Math.sin(t * 1.8) * 0.05;
+      } else {
+        sprite.visible = false;
+      }
+    }
   });
 
   return (
@@ -465,17 +705,45 @@ function RoamingPet({
       <group ref={body}>
         {loaded ? <primitive object={loaded.object} /> : failed ? <DogFallback /> : null}
       </group>
+      <sprite ref={bubble} visible={false} position={[0, targetHeight + 0.3, 0]} scale={[0.72, 0.29, 1]} />
+      <mesh
+        geometry={HIT_BOX}
+        position={[0, targetHeight * 0.5, 0]}
+        visible={false}
+        onClick={(event) => {
+          event.stopPropagation();
+          roam.current.celebrate = 1.2;
+          flyPetManager.triggerAction(islandId, pet.id, ACTION.PET, { userIdHash });
+        }}
+      />
     </group>
   );
 }
 
-export function CareGarden({ care }: { care: HomeCare }) {
+export function CareGarden({
+  care,
+  islandId = 'default',
+  viewerId = null,
+  targetRef,
+}: {
+  care: HomeCare;
+  islandId?: string;
+  viewerId?: string | null;
+  targetRef?: RefObject<WalkerControl | null>;
+}) {
   const wateredSignal = care.plant ? care.plant.wateredDays * 2 + (care.plant.wateredToday ? 1 : 0) : 0;
   return (
     <>
       {care.pet && (
         <>
-          <RoamingPet key={care.pet.modelUrl} pet={care.pet} wateredSignal={wateredSignal} />
+          <RoamingPet
+            key={`${islandId}:${care.pet.id}:${care.pet.modelUrl}`}
+            pet={care.pet}
+            islandId={islandId}
+            viewerId={viewerId}
+            targetRef={targetRef}
+            wateredSignal={wateredSignal}
+          />
           <FoodBowl fed={care.pet.fedToday} />
         </>
       )}

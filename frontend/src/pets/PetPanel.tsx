@@ -20,6 +20,8 @@ import { AdoptPet, BreedPicture, PET_NAME_MAX, petNameOk } from './AdoptPet';
 import type { PetCommand } from './brain/senses';
 import type { PetController, PetStatus } from './controller';
 import type { PetFeedback } from './drives';
+import { FlyPetConnectomeControls } from './flypet/FlyPetConnectomeControls';
+import { ACTION, flyPetManager, hashUserId, type ActionCode } from './flypet/flypetClient';
 import { ACTIVITY_LABEL } from './motor';
 import { createPetHome, type PetHome, type PetHomeState } from './persistence';
 
@@ -61,6 +63,10 @@ export type PetIsland = {
   setOpen: (open: boolean) => void;
   /** An owner's chat line, for their pet when it is a command, praise or "안돼". */
   chat: (line: string) => void;
+  /** Active island identifier (username) for per-island connectome storage scoping. */
+  username?: string;
+  /** Active user identifier for Mushroom Body user signature hashing. */
+  ownerId?: string;
 };
 
 const EMPTY = () => () => {};
@@ -78,7 +84,7 @@ export function usePetIsland({ username, ownerId, isOwner }: { username: string;
   const state = useSyncExternalStore(home?.subscribe ?? EMPTY, home?.getState ?? NONE, home?.getState ?? NONE);
   const [open, setOpen] = useState(false);
   const chat = useCallback((line: string) => void home?.getState().controller?.chat(line), [home]);
-  return { home, state, open, setOpen, chat };
+  return { home, state, open, setOpen, chat, username, ownerId };
 }
 
 /** Whether the owner's 펫 button shows: a breed to adopt, or a pet already. */
@@ -119,7 +125,17 @@ export function PetSheet({ pets, playerRef }: { pets: PetIsland; playerRef: RefO
     );
   }
   if (!state.controller) return null;
-  return <PetPanel home={home} state={state} controller={state.controller} spot={spot} onClose={close} />;
+  return (
+    <PetPanel
+      home={home}
+      state={state}
+      controller={state.controller}
+      spot={spot}
+      onClose={close}
+      islandId={pets.username}
+      userId={pets.ownerId}
+    />
+  );
 }
 
 type PetPanelProps = {
@@ -128,10 +144,12 @@ type PetPanelProps = {
   controller: PetController;
   spot: () => { x: number; z: number } | null;
   onClose: () => void;
+  islandId?: string;
+  userId?: string | null;
 };
 
 /** The owner's pet: what it is doing, how it feels, the commands with how well each is learned, and feedback. */
-export function PetPanel({ home, state, controller, spot, onClose }: PetPanelProps) {
+export function PetPanel({ home, state, controller, spot, onClose, islandId = 'default', userId = null }: PetPanelProps) {
   const status = useSyncExternalStore(
     useCallback((listener: () => void) => controller.subscribe(listener), [controller]),
     () => controller.status(),
@@ -287,7 +305,13 @@ export function PetPanel({ home, state, controller, spot, onClose }: PetPanelPro
                 aria-pressed={status.command === command}
                 aria-keyshortcuts={String(index + 1)}
                 disabled={locked}
-                onClick={() => (command === 'fetch' ? controller.throwBall() : controller.command(command))}
+                onClick={() => {
+                  const userIdHash = hashUserId(userId);
+                  if (command === 'come') flyPetManager.triggerAction(islandId, pet.id, ACTION.CALL, { userIdHash });
+                  else if (command === 'fetch') flyPetManager.triggerAction(islandId, pet.id, ACTION.PLAY, { userIdHash });
+                  if (command === 'fetch') controller.throwBall();
+                  else controller.command(command);
+                }}
               >
                 <span>{COMMAND_LABEL[command]}</span>
                 {status.mastery && <small aria-label={`숙련도 ${status.mastery[command]}%`}>{status.mastery[command]}%</small>}
@@ -302,12 +326,37 @@ export function PetPanel({ home, state, controller, spot, onClose }: PetPanelPro
                 className={`mg-btn is-small${entry.kind === 'treat' ? ' is-primary' : ''}`}
                 aria-keyshortcuts={entry.key ? entry.key.toUpperCase() : undefined}
                 disabled={locked || (entry.kind === 'treat' && !status.canTreat)}
-                onClick={() => controller.feedback(entry.kind)}
+                onClick={() => {
+                  const userIdHash = hashUserId(userId);
+                  const mapped: ActionCode =
+                    entry.kind === 'treat'
+                      ? ACTION.TREAT
+                      : entry.kind === 'praise'
+                        ? ACTION.PET
+                        : ACTION.STARTLE;
+                  flyPetManager.triggerAction(islandId, pet.id, mapped, { userIdHash });
+                  controller.feedback(entry.kind);
+                }}
               >
                 {entry.label}
               </button>
             ))}
           </div>
+          <FlyPetConnectomeControls
+            islandId={islandId}
+            petId={pet.id}
+            breed={pet.breedInfo.label}
+            userId={userId}
+            disabled={locked}
+            onAction={(code) => {
+              if (locked) return;
+              if (code === ACTION.CALL) controller.command('come');
+              else if (code === ACTION.PET) controller.feedback('pat');
+              else if (code === ACTION.TREAT && status.canTreat) controller.feedback('treat');
+              else if (code === ACTION.PLAY) controller.throwBall();
+              else if (code === ACTION.STARTLE) controller.feedback('scold');
+            }}
+          />
         </>
       )}
       {state.conflict && (

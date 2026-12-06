@@ -31,6 +31,7 @@ const TarotPage = lazy(() => import('./tarot/TarotPage'));
 const TarotArtPage = lazy(() => import('./tarot/TarotArtPage'));
 const IslandsPage = lazy(() => import('./pages/IslandsPage').then((module) => ({ default: module.IslandsPage })));
 const SharedIslandPage = lazy(() => import('./pages/IslandsPage').then((module) => ({ default: module.SharedIslandPage })));
+const FlyPetPage = lazy(() => import('./pets/flypet/FlyPetPage'));
 
 /** Old studio addresses: the wardrobe is `/character` now, the factory screens live under `/admin/studio`. */
 function StudioRedirect() {
@@ -117,6 +118,7 @@ if (root) {
             />
             <Route path="/islands" element={<Suspense fallback={<Loading />}><IslandsPage /></Suspense>} />
             <Route path="/island/:slug" element={<Suspense fallback={<Loading />}><SharedIslandPage /></Suspense>} />
+            <Route path="/flypet" element={<Suspense fallback={<Loading />}><FlyPetPage /></Suspense>} />
             <Route path="/tarot" element={<Suspense fallback={<Loading />}><TarotPage /></Suspense>} />
             <Route path="/saju/*" element={<SajuRedirect />} />
             <Route path="/:slug/*" element={<UsernameRoute />} />
