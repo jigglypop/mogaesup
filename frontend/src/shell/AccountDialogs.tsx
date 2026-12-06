@@ -8,7 +8,7 @@ import { useAuth } from '../auth/AuthProvider';
 import { useFocusTrap } from '../ui/focus';
 
 /** A modal dialog over the page, closed by Escape; the keyboard stays inside it and goes back where it was after. */
-function Modal({ titleId, busy = false, onClose, children }: { titleId: string; busy?: boolean; onClose: () => void; children: ReactNode }) {
+export function Modal({ titleId, busy = false, onClose, children }: { titleId: string; busy?: boolean; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDivElement>(null);
   useFocusTrap(dialog);
   return createPortal(

@@ -37,7 +37,7 @@ export default function TarotPage() {
   useEffect(() => {
     const controller = new AbortController();
     setProblem('');
-    tarotApi.deck(controller.signal).then(setDeck, (error: unknown) => {
+    tarotApi.deck(controller.signal).then((answer) => setDeck(answer.cards), (error: unknown) => {
       if (!controller.signal.aborted) setProblem(problemText(error));
     });
     return () => controller.abort();

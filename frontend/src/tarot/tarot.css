@@ -68,4 +68,10 @@
 .mg-tarot-art-list li { display: grid; align-content: start; gap: 8px; }
 .mg-tarot-art-list small { font-size: var(--mg-t-note); color: var(--mg-muted); }
 .mg-tarot-art-list small[data-state='failed'] { color: var(--mg-bad); }
-.mg-tarot-portrait { width: 160px; height: 160px; border-radius: var(--mg-r-card); border: 1px solid var(--mg-hair); }
+.mg-tarot-pick { display: block; width: 100%; padding: 0; border: 0; border-radius: 14px; background: none; text-align: inherit; }
+.mg-tarot-pick[aria-pressed='true'] { box-shadow: 0 0 0 3px var(--mg-primary); }
+.mg-tarot-pick:disabled { opacity: 0.7; }
+/* Where the deck's character is dropped. */
+.mg-tarot-drop { display: grid; justify-items: center; gap: 10px; padding: 20px 16px; border: 2px dashed var(--mg-hair-strong); border-radius: var(--mg-r-card); background: var(--mg-tint); color: var(--mg-muted); font-size: var(--mg-t-aside); font-weight: var(--mg-w-bold); }
+.mg-tarot-drop[data-over] { border-color: var(--mg-primary); background: var(--mg-primary-soft); color: var(--mg-primary); }
+.mg-tarot-drop img { width: 120px; height: 120px; border-radius: 16px; object-fit: cover; background: var(--mg-surface); }

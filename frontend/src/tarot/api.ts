@@ -1,6 +1,7 @@
 import { api } from '../api/client';
 
-// 타로 (server/src/tarot.rs): the deck's seventy-eight cards, each drawn from a guardian dog, and readings of a draw.
+// 타로 (server/src/tarot.rs): the deck's seventy-eight cards, each drawn from the deck's one character, and readings
+// of a draw.
 
 export type Suit = 'major' | 'wands' | 'cups' | 'swords' | 'pentacles';
 export type TarotCard = {
@@ -12,13 +13,14 @@ export type TarotCard = {
   /** What it says upright, and reversed. */
   upright: string;
   reversed: string;
-  /** The guardian dog its picture is drawn from: `01` … `20`. */
-  dog: string;
   imageUrl: string | null;
   /** The last try at its picture; null when none was asked for. */
   art: 'pending' | 'ready' | 'failed' | null;
   failure: string | null;
 };
+
+/** The deck, and the picture of its character that the cards are drawn from (null until an administrator puts one up). */
+export type TarotDeck = { cards: TarotCard[]; characterUrl: string | null };
 
 export type Spread = 'one' | 'three';
 /** Where the cards of a spread lie, in the order they are turned. */
@@ -37,13 +39,15 @@ export type TarotReading = {
 };
 
 export const tarotApi = {
-  deck: (signal?: AbortSignal) => api<{ cards: TarotCard[] }>('/tarot/deck', { ...(signal ? { signal } : {}) }).then((answer) => answer.cards),
+  deck: (signal?: AbortSignal) => api<TarotDeck>('/tarot/deck', { ...(signal ? { signal } : {}) }),
   /** Asks for a reading of the member's draw: it comes back pending. */
   read: (expectedUserId: string, question: string, spread: Spread, cards: readonly Drawn[]) =>
     api<TarotReading>('/tarot/readings', { method: 'POST', body: { expectedUserId, question, spread, cards } }),
   reading: (id: string, signal?: AbortSignal) => api<TarotReading>(`/tarot/readings/${encodeURIComponent(id)}`, { ...(signal ? { signal } : {}) }),
-  /** Has the card's picture drawn from a dog's portrait (a square picture as a `data:` URL): a paid call. */
-  draw: (id: string, image: string) => api<{ id: string; art: 'pending' }>(`/tarot/cards/${encodeURIComponent(id)}/art`, { method: 'PUT', body: { image } }),
+  /** Puts up the picture of the deck's character (a 1024px square as a `data:` URL): an administrator's. */
+  character: (image: string) => api<TarotDeck>('/tarot/character', { method: 'PUT', body: { image } }),
+  /** Has the card's picture drawn from the deck's character: a paid call, an administrator's. */
+  draw: (id: string) => api<{ id: string; art: 'pending' }>(`/tarot/cards/${encodeURIComponent(id)}/art`, { method: 'PUT' }),
 };
 
 /** A whole number from 0 up to (not including) `below`, as evenly as the browser's own randomness gives. */

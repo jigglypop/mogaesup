@@ -45,6 +45,7 @@ const REFERENCED: &str = r"SELECT url FROM (
     UNION SELECT model_url FROM pet_breeds UNION SELECT thumbnail_url FROM pet_breeds
     UNION SELECT model_url FROM user_looks UNION SELECT thumbnail_url FROM homes UNION SELECT avatar_url FROM users
     UNION SELECT url FROM saju_pictures UNION SELECT image_url FROM tarot_cards
+    UNION SELECT image_url FROM tarot_character
     UNION SELECT unnest(model_refs) FROM home_worlds WHERE model_refs_revision = revision
     UNION SELECT '/models/' || found[1]
       FROM (SELECT data FROM home_worlds WHERE model_refs_revision IS DISTINCT FROM revision) unread,

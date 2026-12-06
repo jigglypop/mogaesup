@@ -6,7 +6,7 @@ const SUITS = ['wands', 'cups', 'swords', 'pentacles'] as const;
 const deck: TarotCard[] = [
   ...Array.from({ length: 22 }, (_, number) => ({ id: `major-${String(number).padStart(2, '0')}`, suit: 'major' as const, number })),
   ...SUITS.flatMap((suit) => Array.from({ length: 14 }, (_, index) => ({ id: `${suit}-${String(index + 1).padStart(2, '0')}`, suit, number: index + 1 }))),
-].map((card) => ({ ...card, name: card.id, upright: '', reversed: '', dog: '01', imageUrl: null, art: null, failure: null }));
+].map((card) => ({ ...card, name: card.id, upright: '', reversed: '', imageUrl: null, art: null, failure: null }));
 
 describe('타로 덱', () => {
   it('섞으면 일흔여덟 장이 한 번씩, 다른 순서로 놓이고 더러는 뒤집혀 있다', () => {

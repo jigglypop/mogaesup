@@ -97,34 +97,39 @@ async fn a_deck_is_drawn_from_the_dogs_and_a_members_draw_is_read() {
     let deck = app.call("GET", "/api/tarot/deck", None, None).await.body;
     let cards = deck["cards"].as_array().unwrap();
     assert_eq!(cards.len(), 78);
-    assert_eq!(
-        (cards[0]["id"].as_str(), cards[0]["name"].as_str(), cards[0]["dog"].as_str()),
-        (Some("major-00"), Some("바보"), Some("01"))
-    );
+    assert_eq!((cards[0]["id"].as_str(), cards[0]["name"].as_str()), (Some("major-00"), Some("바보")));
+    assert_eq!(deck["characterUrl"], Value::Null);
     assert_eq!(
         (cards[77]["suit"].as_str(), cards[77]["number"].as_u64(), &cards[77]["imageUrl"]),
         (Some("pentacles"), Some(14), &Value::Null)
     );
 
-    // A card's picture: only for an operator who may spend, from a portrait of the right size.
+    // The deck's character: an administrator's to put up, a square picture of the size the cards are drawn from.
     let art = "/api/tarot/cards/major-00/art";
+    let character = "/api/tarot/character";
     let body = || Some(json!({"image": portrait()}));
-    assert_eq!(app.call("PUT", art, body(), None).await.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(app.call("PUT", art, body(), Some(&member)).await.status, StatusCode::FORBIDDEN);
-    // Spending on generation elsewhere is not enough: the deck is the administrators' to draw.
-    assert_eq!(app.call("PUT", art, body(), Some(&spender)).await.status, StatusCode::FORBIDDEN);
-    // No card is drawn before the first, which every other is matched to.
-    assert_eq!(
-        app.call("PUT", "/api/tarot/cards/cups-03/art", body(), Some(&operator)).await.body["code"],
-        "style_first"
-    );
-    assert_eq!(
-        app.call("PUT", "/api/tarot/cards/major-99/art", body(), Some(&operator)).await.body["code"],
-        "card_not_found"
-    );
+    assert_eq!(app.call("PUT", character, body(), None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.call("PUT", character, body(), Some(&member)).await.status, StatusCode::FORBIDDEN);
+    // Spending on generation elsewhere is not enough: the deck is the administrators'.
+    assert_eq!(app.call("PUT", character, body(), Some(&spender)).await.status, StatusCode::FORBIDDEN);
     let small = json!({"image": "data:image/png;base64,AAAA"});
-    assert_eq!(app.call("PUT", art, Some(small), Some(&operator)).await.status, StatusCode::BAD_REQUEST);
-    assert_eq!(app.call("PUT", art, body(), Some(&operator)).await.status, StatusCode::ACCEPTED);
+    assert_eq!(app.call("PUT", character, Some(small), Some(&operator)).await.status, StatusCode::BAD_REQUEST);
+    // No card is drawn before there is a character to draw it from.
+    assert_eq!(app.call("PUT", art, None, Some(&operator)).await.body["code"], "no_character");
+    let put = app.call("PUT", character, body(), Some(&operator)).await;
+    assert_eq!(put.status, StatusCode::OK);
+    assert!(put.body["characterUrl"].as_str().unwrap().starts_with("/models/"));
+
+    // A card's picture: only for an administrator.
+    assert_eq!(app.call("PUT", art, None, None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(app.call("PUT", art, None, Some(&member)).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(app.call("PUT", art, None, Some(&spender)).await.status, StatusCode::FORBIDDEN);
+    let missing = app.call("PUT", "/api/tarot/cards/major-99/art", None, Some(&operator)).await;
+    assert_eq!(missing.body["code"], "card_not_found");
+    // No card is drawn before the first, which every other is matched to.
+    let early = app.call("PUT", "/api/tarot/cards/cups-03/art", None, Some(&operator)).await;
+    assert_eq!(early.body["code"], "style_first");
+    assert_eq!(app.call("PUT", art, None, Some(&operator)).await.status, StatusCode::ACCEPTED);
     let drawn = settled(&app, |deck| deck["cards"][0]["art"] == "ready", "/api/tarot/deck", None).await;
     let url = drawn["cards"][0]["imageUrl"].as_str().unwrap();
     assert!(url.starts_with("/models/") && url.ends_with(".webp"));
@@ -139,9 +144,9 @@ async fn a_deck_is_drawn_from_the_dogs_and_a_members_draw_is_read() {
         );
         assert!(sent.contains("name=\"image\";") && !sent.contains("Two pictures are given"));
     }
-    // A later card goes with the first card's picture beside the dog's portrait, and the same style in words.
+    // A later card goes with the first card's picture beside the character's, and the same style in words.
     assert_eq!(
-        app.call("PUT", "/api/tarot/cards/cups-03/art", body(), Some(&operator)).await.status,
+        app.call("PUT", "/api/tarot/cards/cups-03/art", None, Some(&operator)).await.status,
         StatusCode::ACCEPTED
     );
     settled(
