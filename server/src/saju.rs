@@ -48,7 +48,7 @@ pub fn router() -> Router<AppState> {
 
 /// A stored home as the app reads it, with the house its owner chose in place of the chart's (`house`) when the row
 /// was read with it (`d.house`).
-fn home(row: &PgRow) -> Value {
+pub(crate) fn home(row: &PgRow) -> Value {
     let mut home = json!({
         "name": row.get::<String, _>("saju_name"),
         "birth": {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { Link, useSearchParams } from 'react-router-dom';
 
@@ -7,6 +7,9 @@ import type { HomeSummary } from '../api/types';
 import { initialOf, PageShell, toneOf } from '../shell/Shell';
 import { Icon } from '../ui/icons';
 import { appendHomes, EXPLORE_PAGE, nextCursor, searchOf, type ExploreCursor } from './explore';
+
+/** A 사주 home's picture reads its chart: the chart's tables load with the first one shown. */
+const ExploreIsland = lazy(() => import('./ExploreIsland'));
 
 /** How long the typing rests before the list asks the server. */
 const SEARCH_REST_MS = 300;
@@ -170,8 +173,12 @@ export function ExplorePage() {
                   <span className="mg-avatar is-round" data-tone={toneOf(home.username)} aria-hidden="true">
                     {home.avatarUrl ? <img src={home.avatarUrl} alt="" loading="lazy" /> : initialOf(home.ownerName)}
                   </span>
+                ) : home.saju ? (
+                  <Suspense fallback={<span className="mg-island-sky" data-sky={skyOf(home.username)} aria-hidden="true" />}>
+                    <ExploreIsland saju={home.saju} sky={skyOf(home.username)} />
+                  </Suspense>
                 ) : (
-                  <span className="mg-island-sky" data-sky={skyOf(home.username)} aria-hidden="true"><span>{home.emoji}</span></span>
+                  <span className="mg-island-sky is-lot" data-sky={skyOf(home.username)}><span>빈 터</span></span>
                 )}
                 <span className="mg-island-info">
                   <b>{people ? home.ownerName : `${home.ownerName}의 섬`}</b>

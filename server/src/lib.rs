@@ -37,6 +37,8 @@ pub mod slim;
 pub mod social;
 pub mod studio;
 pub mod studio_power;
+mod tarot;
+mod tarot_deck;
 #[cfg(test)]
 #[path = "../tests/fixtures/character.rs"]
 mod test_glb;
@@ -194,6 +196,8 @@ pub fn router(state: AppState) -> Router {
         .merge(saju_islands::router().layer(small()))
         // The reading route keeps a body limit of its own, and the picture route reads its body itself.
         .merge(saju_made::router())
+        // A card's art comes with a dog's portrait, read by the route itself.
+        .merge(tarot::router())
         .merge(catalog::router())
         .merge(factory::router())
         .merge(looks::router())

@@ -101,7 +101,17 @@
 .mg-island-sky[data-sky='3'] { background: var(--mg-sky-3); }
 .mg-island-sky[data-sky='4'] { background: var(--mg-sky-4); }
 .mg-island-sky::after { content: ''; position: absolute; left: 12%; right: 12%; bottom: 18px; height: 34px; border-radius: 50%; background: var(--mg-island-shade); filter: blur(6px); }
-.mg-island-sky span { position: relative; z-index: 1; font-size: 56px; line-height: 1; }
+.mg-island-sky.is-lot span { position: relative; z-index: 1; font-size: var(--mg-t-aside); font-weight: var(--mg-w-bold); color: var(--mg-muted); }
+/* An island with a 사주 home: its element's colours, its element's mark, and the house and dog its chart gives. */
+.mg-island-sky.is-home { --el: var(--mg-primary); --el-soft: var(--mg-primary-soft); --el-ink: var(--mg-primary); align-content: center; gap: 12px; background: linear-gradient(180deg, var(--el-soft), var(--mg-card)); }
+.mg-island-sky.is-home[data-element='wood'] { --el: var(--mg-wood); --el-soft: var(--mg-wood-soft); --el-ink: var(--mg-wood-ink); }
+.mg-island-sky.is-home[data-element='fire'] { --el: var(--mg-fire); --el-soft: var(--mg-fire-soft); --el-ink: var(--mg-fire-ink); }
+.mg-island-sky.is-home[data-element='earth'] { --el: var(--mg-earth); --el-soft: var(--mg-earth-soft); --el-ink: var(--mg-earth-ink); }
+.mg-island-sky.is-home[data-element='metal'] { --el: var(--mg-metal); --el-soft: var(--mg-metal-soft); --el-ink: var(--mg-metal-ink); }
+.mg-island-sky.is-home[data-element='water'] { --el: var(--mg-water); --el-soft: var(--mg-water-soft); --el-ink: var(--mg-water-ink); }
+.mg-island-sky.is-home::after { display: none; }
+.mg-island-mark { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 22px; background: var(--mg-glass-strong); color: var(--el-ink); box-shadow: var(--mg-shadow-soft); }
+.mg-island-tags { max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--mg-t-aside); font-weight: var(--mg-w-bold); color: var(--el-ink); }
 .mg-island-info { display: grid; gap: 4px; padding: 14px 16px 16px; }
 .mg-island-info b { font-size: var(--mg-t-lead); font-weight: var(--mg-w-heavy); }
 .mg-island-info small { font-size: var(--mg-t-aside); color: var(--mg-muted); }
@@ -131,7 +141,10 @@
   .mg-islands { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
   .mg-island-sky { height: 96px; }
   .mg-island-sky::after { bottom: 12px; height: 22px; }
-  .mg-island-sky span { font-size: 40px; }
+  .mg-island-sky.is-home { gap: 6px; }
+  .mg-island-mark { width: 48px; height: 48px; border-radius: 16px; }
+  .mg-island-mark svg { width: 28px; height: 28px; }
+  .mg-island-tags { font-size: var(--mg-t-note); }
   .mg-island-info { padding: 10px 12px 12px; }
   .mg-island-info b, .mg-island-info small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mg-island-meta { flex-wrap: wrap; gap: 2px 8px; }

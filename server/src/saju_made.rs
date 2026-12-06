@@ -51,7 +51,7 @@ const READING_REQUEST_BYTES: usize = 64 * 1024;
 pub const PICTURE_EDGE: u32 = 1024;
 pub const MAX_PICTURE_BYTES: usize = 3 * 1024 * 1024;
 /// A picture request: the picture as base64 and the fields around it.
-const MAX_PICTURE_REQUEST_BYTES: usize = MAX_PICTURE_BYTES.div_ceil(3) * 4 + 4096;
+pub(crate) const MAX_PICTURE_REQUEST_BYTES: usize = MAX_PICTURE_BYTES.div_ceil(3) * 4 + 4096;
 /// The largest side a drawn picture may come back with.
 const MAX_DRAWN_EDGE: u32 = 4096;
 /// Requests for a reading or a picture one member may make in the rate window (ten minutes).
@@ -564,14 +564,14 @@ async fn draw(State(state): State<AppState>, headers: HeaderMap, body: Body) -> 
 
 /// A picture's kind, read from its first bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Format {
+pub(crate) enum Format {
     Webp,
     Png,
     Jpeg,
 }
 
 impl Format {
-    fn media_type(self) -> &'static str {
+    pub(crate) fn media_type(self) -> &'static str {
         match self {
             Self::Webp => "image/webp",
             Self::Png => "image/png",
@@ -580,7 +580,7 @@ impl Format {
     }
 
     /// As the model store names its files.
-    fn extension(self) -> &'static str {
+    pub(crate) fn extension(self) -> &'static str {
         match self {
             Self::Webp => "webp",
             Self::Png => "png",
@@ -618,7 +618,7 @@ fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// What `bytes` say they are and how large, from their header alone: nothing is decoded.
-fn picture_header(bytes: &[u8]) -> Option<(Format, u32, u32)> {
+pub(crate) fn picture_header(bytes: &[u8]) -> Option<(Format, u32, u32)> {
     if bytes.get(..4) == Some(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         let (width, height) = webp_size(bytes)?;
         return Some((Format::Webp, width, height));
@@ -633,14 +633,14 @@ fn picture_header(bytes: &[u8]) -> Option<(Format, u32, u32)> {
 }
 
 /// The island picture to draw again.
-struct Island {
-    bytes: Vec<u8>,
-    format: Format,
+pub(crate) struct Island {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) format: Format,
 }
 
 /// The picture in `data`, a `data:image/webp;base64,` (or PNG, JPEG) URL, if it is what it says it is and exactly
 /// [`PICTURE_EDGE`] on each side. Its size is checked before it is decoded, on a blocking thread.
-async fn island(data: String) -> ApiResult<Island> {
+pub(crate) async fn island(data: String) -> ApiResult<Island> {
     const KINDS: [(&str, Format); 3] = [
         ("data:image/webp;base64,", Format::Webp),
         ("data:image/png;base64,", Format::Png),
@@ -886,7 +886,7 @@ impl Task {
                 let file_name = format!("island.{}", island.format.extension());
                 let image =
                     Image { bytes: &island.bytes, file_name: &file_name, media_type: island.format.media_type() };
-                let drawn = openai::edit_image(&state.http, openai, key, image, PICTURE_PROMPT).await?;
+                let drawn = openai::edit_image(&state.http, openai, key, image, PICTURE_PROMPT, "1024x1024").await?;
                 let sides = 1..=MAX_DRAWN_EDGE;
                 let (format, width, height) = picture_header(&drawn)
                     .filter(|(_, width, height)| sides.contains(width) && sides.contains(height))

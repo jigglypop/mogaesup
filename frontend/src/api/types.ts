@@ -77,6 +77,8 @@ export type HomeSummary = Pick<HomeProfile, 'username' | 'ownerName' | 'avatarUr
   total: number;
   /** The owner's id, the next page's `beforeId`; missing from a server older than it. */
   ownerId?: string;
+  /** The 사주 home on the island, as its village shows it; null (or missing, from an older server) without one. */
+  saju?: SajuHome | null;
 };
 
 /**

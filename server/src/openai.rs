@@ -191,23 +191,38 @@ pub struct Image<'a> {
     pub media_type: &'a str,
 }
 
-/// `POST {base}/images/edits` (multipart): `image` drawn again after `prompt`, 1024×1024 at configured quality, as WebP.
-/// The picture's bytes, or why there are none.
+/// `POST {base}/images/edits` (multipart): `image` drawn again after `prompt`, `size` (`1024x1024`, or `1024x1536`
+/// upright) at configured quality, as WebP. The picture's bytes, or why there are none.
 pub async fn edit_image(
     http: &reqwest::Client,
     openai: &OpenAi,
     key: &str,
     image: Image<'_>,
     prompt: &str,
+    size: &str,
+) -> Result<Vec<u8>, Failure> {
+    edit_images(http, openai, key, &[image], prompt, size).await
+}
+
+/// As [`edit_image`], drawn from several pictures at once (the prompt says what each is for): one goes as `image`,
+/// more as `image[]`, in the order given.
+pub async fn edit_images(
+    http: &reqwest::Client,
+    openai: &OpenAi,
+    key: &str,
+    images: &[Image<'_>],
+    prompt: &str,
+    size: &str,
 ) -> Result<Vec<u8>, Failure> {
     let fields = [
         ("model", openai.picture_model.as_str()),
         ("prompt", prompt),
-        ("size", "1024x1024"),
+        ("size", size),
         ("quality", openai.picture_quality.as_str()),
         ("output_format", "webp"),
     ];
-    let (content_type, body) = multipart(&fields, "image", &image);
+    let name = if images.len() == 1 { "image" } else { "image[]" };
+    let (content_type, body) = multipart(&fields, name, images);
     let call = http
         .post(format!("{}/images/edits", openai.base_url))
         .bearer_auth(key)
@@ -219,25 +234,28 @@ pub async fn edit_image(
     STANDARD.decode(encoded).map_err(|_| Failure::BadOutput)
 }
 
-/// A `multipart/form-data` body of text `fields` and one file under `name`, with its Content-Type. The boundary is
-/// random, so no part holds it.
-fn multipart(fields: &[(&str, &str)], name: &str, file: &Image<'_>) -> (String, Vec<u8>) {
+/// A `multipart/form-data` body of text `fields` and each of `files` under `name`, with its Content-Type. The boundary
+/// is random, so no part holds it.
+fn multipart(fields: &[(&str, &str)], name: &str, files: &[Image<'_>]) -> (String, Vec<u8>) {
     let boundary = format!("mogaesup-{}", Uuid::new_v4().simple());
-    let mut body = Vec::with_capacity(file.bytes.len() + 4096);
+    let mut body = Vec::with_capacity(files.iter().map(|file| file.bytes.len()).sum::<usize>() + 4096);
     for (field, value) in fields {
         body.extend_from_slice(
             format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"\r\n\r\n{value}\r\n").as_bytes(),
         );
     }
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
-            file.file_name, file.media_type
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(file.bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    for file in files {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                file.file_name, file.media_type
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(file.bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
@@ -312,7 +330,7 @@ mod tests {
     #[test]
     fn a_multipart_body_holds_each_field_and_the_file_between_its_boundaries() {
         let image = Image { bytes: b"RIFF\x00\x00WEBP", file_name: "island.webp", media_type: "image/webp" };
-        let (content_type, body) = multipart(&[("model", "m"), ("size", "1024x1024")], "image", &image);
+        let (content_type, body) = multipart(&[("model", "m"), ("size", "1024x1024")], "image", &[image]);
         let boundary = content_type.strip_prefix("multipart/form-data; boundary=").unwrap();
         let text = String::from_utf8_lossy(&body);
         assert!(

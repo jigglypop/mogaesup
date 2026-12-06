@@ -1,0 +1,71 @@
+/* 타로: the page that draws from the deck and the operator's page that has the cards drawn, in the app's glass tokens. */
+
+.mg-tarot { display: grid; gap: 16px; }
+.mg-tarot-ask { display: grid; gap: 12px; width: min(520px, 100%); }
+.mg-tarot-ask .mg-btn.is-primary { justify-self: start; height: 44px; padding: 0 24px; }
+.mg-tarot-count { margin: 0; font-size: var(--mg-t-lead); font-weight: var(--mg-w-heavy); }
+.mg-tarot-count b { margin-inline-start: 8px; color: var(--mg-primary); }
+.mg-tarot-question { margin: 0; font-size: var(--mg-t-title); font-weight: var(--mg-w-heavy); overflow-wrap: anywhere; }
+
+/* A card, two wide by three tall, whatever lies on it. */
+.mg-tarot-card { display: grid; grid-template-rows: minmax(0, 1fr) auto; width: 100%; aspect-ratio: 2 / 3.3; overflow: hidden; border: 1px solid var(--mg-hair-strong); border-radius: 12px; background: var(--mg-tarot-face); box-shadow: var(--mg-shadow-soft); }
+.mg-tarot-card.is-back { grid-template-rows: 1fr; place-items: center; aspect-ratio: 2 / 3; border-color: var(--mg-tarot-back-line); background: var(--mg-tarot-back); }
+.mg-tarot-back-mark { width: 46%; aspect-ratio: 1; overflow: hidden; border-radius: 28%; opacity: 0.9; }
+.mg-tarot-back-mark svg { display: block; width: 100%; height: 100%; }
+.mg-tarot-art { display: grid; min-height: 0; overflow: hidden; }
+.mg-tarot-art img { width: 100%; height: 100%; object-fit: cover; }
+.mg-tarot-card[data-reversed] .mg-tarot-art img { transform: rotate(180deg); }
+.mg-tarot-plain { display: grid; place-content: center; justify-items: center; gap: 4px; color: var(--mg-tarot-ink); }
+.mg-tarot-plain b { font-size: var(--mg-t-display); font-weight: var(--mg-w-heavy); line-height: 1; }
+.mg-tarot-plain small { font-size: var(--mg-t-note); font-weight: var(--mg-w-bold); }
+.mg-tarot-card[data-suit='wands'] { --mg-tarot-ink: var(--mg-fire-ink); }
+.mg-tarot-card[data-suit='cups'] { --mg-tarot-ink: var(--mg-water-ink); }
+.mg-tarot-card[data-suit='swords'] { --mg-tarot-ink: var(--mg-metal-ink); }
+.mg-tarot-card[data-suit='pentacles'] { --mg-tarot-ink: var(--mg-warn); }
+.mg-tarot-name { padding: 6px 4px; border-top: 1px solid var(--mg-hair); font-size: var(--mg-t-aside); font-weight: var(--mg-w-heavy); text-align: center; color: var(--mg-ink); background: var(--mg-card); }
+
+/* The deck face down: every card to press. */
+.mg-tarot-pile { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 8px; }
+.mg-tarot-slot { padding: 0; border: 0; background: none; border-radius: 12px; transition: transform 0.15s ease, opacity 0.15s ease; }
+@media (hover: hover) {
+  .mg-tarot-slot:not(:disabled):hover { transform: translateY(-6px); }
+}
+.mg-tarot-slot:disabled { opacity: 0.25; }
+
+/* The cards drawn, each in its place with what it says there. */
+.mg-tarot-spread { display: grid; grid-template-columns: repeat(var(--count, 3), minmax(0, 1fr)); gap: 20px; margin: 0; padding: 0; list-style: none; }
+.mg-tarot-spread[data-count='1'] { --count: 1; width: min(320px, 100%); }
+.mg-tarot-spread li { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.mg-tarot-spread .mg-tarot-card { width: min(240px, 100%); justify-self: center; animation: mg-tarot-turn 0.5s ease-out backwards; }
+.mg-tarot-spread li:nth-child(2) .mg-tarot-card { animation-delay: 0.15s; }
+.mg-tarot-spread li:nth-child(3) .mg-tarot-card { animation-delay: 0.3s; }
+@keyframes mg-tarot-turn { from { opacity: 0; transform: rotateY(90deg); } }
+.mg-tarot-place { font-size: var(--mg-t-aside); font-weight: var(--mg-w-heavy); color: var(--mg-primary); text-align: center; }
+.mg-tarot-way { font-size: var(--mg-t-aside); color: var(--mg-muted); }
+.mg-tarot-body { margin: 0; font-size: var(--mg-t-body); line-height: 1.6; }
+.mg-tarot-signin { justify-self: start; }
+.mg-tarot-writing { display: flex; align-items: center; gap: 12px; font-size: var(--mg-t-body); font-weight: var(--mg-w-bold); color: var(--mg-muted); }
+.mg-tarot-reading { display: grid; gap: 10px; padding: 16px 18px; border-radius: var(--mg-r-card); background: var(--mg-card); border: 1px solid var(--mg-hair); }
+.mg-tarot-reading p { margin: 0; font-size: var(--mg-t-body); line-height: 1.65; }
+.mg-tarot-reading .mg-tarot-summary { font-size: var(--mg-t-lead); font-weight: var(--mg-w-bold); }
+@media (max-width: 720px) {
+  .mg-tarot-spread { grid-template-columns: 1fr; }
+  .mg-tarot-spread li { grid-template-columns: 112px minmax(0, 1fr); column-gap: 12px; }
+  .mg-tarot-spread li > .mg-tarot-place { grid-column: 1 / -1; text-align: start; }
+  .mg-tarot-spread li > .mg-tarot-card { grid-row: 2 / span 2; }
+  .mg-tarot-spread li > .mg-tarot-body { grid-column: 2; }
+  .mg-tarot-pile { grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-tarot-spread .mg-tarot-card { animation: none; }
+  .mg-tarot-slot { transition: none; }
+}
+
+/* The operator's page: every card with its picture, or none yet. */
+.mg-tarot-art-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.mg-tarot-art-head p { margin: 0; margin-inline-end: auto; font-size: var(--mg-t-body); font-weight: var(--mg-w-bold); }
+.mg-tarot-art-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.mg-tarot-art-list li { display: grid; align-content: start; gap: 8px; }
+.mg-tarot-art-list small { font-size: var(--mg-t-note); color: var(--mg-muted); }
+.mg-tarot-art-list small[data-state='failed'] { color: var(--mg-bad); }
+.mg-tarot-portrait { width: 160px; height: 160px; border-radius: var(--mg-r-card); border: 1px solid var(--mg-hair); }

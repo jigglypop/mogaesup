@@ -27,6 +27,8 @@ const AdminPage = lazy(() => import('./pages/AdminPage').then((module) => ({ def
 const PermissionsPage = lazy(() => import('./pages/permissions/PermissionsPage'));
 // A 섬 brings its own 3D scene and the chart calculation; they load with the first one opened.
 const SajuPage = lazy(() => import('./saju/SajuPage'));
+const TarotPage = lazy(() => import('./tarot/TarotPage'));
+const TarotArtPage = lazy(() => import('./tarot/TarotArtPage'));
 const IslandsPage = lazy(() => import('./pages/IslandsPage').then((module) => ({ default: module.IslandsPage })));
 const SharedIslandPage = lazy(() => import('./pages/IslandsPage').then((module) => ({ default: module.SharedIslandPage })));
 
@@ -104,6 +106,7 @@ if (root) {
                 </Suspense>
               }
             />
+            <Route path="/admin/tarot" element={<Suspense fallback={<Loading />}><TarotArtPage /></Suspense>} />
             <Route
               path="/admin/*"
               element={
@@ -114,6 +117,7 @@ if (root) {
             />
             <Route path="/islands" element={<Suspense fallback={<Loading />}><IslandsPage /></Suspense>} />
             <Route path="/island/:slug" element={<Suspense fallback={<Loading />}><SharedIslandPage /></Suspense>} />
+            <Route path="/tarot" element={<Suspense fallback={<Loading />}><TarotPage /></Suspense>} />
             <Route path="/saju/*" element={<SajuRedirect />} />
             <Route path="/:slug/*" element={<UsernameRoute />} />
             <Route path="*" element={<Navigate to="/" replace />} />

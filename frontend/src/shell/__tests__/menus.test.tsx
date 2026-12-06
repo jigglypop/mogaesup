@@ -62,9 +62,9 @@ describe('앱의 메뉴', () => {
     const { container, unmount } = await mount(page());
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="내 메뉴"]')!.click());
     const items = [...container.querySelectorAll('[role=menu] > a, [role=menu] > button')].map((item) => item.textContent?.trim());
-    expect(items).toEqual(['내 집', '비밀번호 바꾸기', '다른 기기에서 모두 로그아웃', '로그아웃', '회원 탈퇴']);
+    expect(items).toEqual(['내 집', '타로', '비밀번호 바꾸기', '다른 기기에서 모두 로그아웃', '로그아웃', '회원 탈퇴']);
     expect([...container.querySelectorAll('[role=menuitemradio]')].map((item) => item.textContent)).toEqual(['밝게', '어둡게', '기기 설정']);
-    expect(hrefs(container.querySelector('[role=menu]')!)).toEqual(['/@mogae']);
+    expect(hrefs(container.querySelector('[role=menu]')!)).toEqual(['/@mogae', '/tarot']);
     await unmount();
   });
 
@@ -73,7 +73,7 @@ describe('앱의 메뉴', () => {
     const { container, unmount } = await mount(page());
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="내 메뉴"]')!.click());
     const items = [...container.querySelectorAll('[role=menuitem]')].map((item) => item.textContent?.trim());
-    expect(items).toEqual(['내 집', '로그아웃', '회원 탈퇴']);
+    expect(items).toEqual(['내 집', '타로', '로그아웃', '회원 탈퇴']);
     await unmount();
   });
 

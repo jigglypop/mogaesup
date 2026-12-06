@@ -14,8 +14,9 @@ export function AdminTabs() {
     { to: '/admin/catalog', label: '카탈로그', open: can(user, 'catalog_editor') },
     { to: '/admin/permissions', label: '권한', open: can(user, 'admin') },
     { to: '/admin/studio', label: '캐릭터 공장', open: can(user, 'operator') },
+    { to: '/admin/tarot', label: '타로 카드', open: can(user, 'admin') },
   ].filter((tab) => tab.open);
-  const current = ['/admin/catalog', '/admin/permissions', '/admin/studio'].find((path) => pathname.startsWith(path)) ?? '/admin';
+  const current = ['/admin/catalog', '/admin/permissions', '/admin/studio', '/admin/tarot'].find((path) => pathname.startsWith(path)) ?? '/admin';
   return (
     <nav className="mg-tabs is-fit mg-admin-tabs" aria-label="운영">
       {tabs.map((tab) => (

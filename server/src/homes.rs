@@ -468,10 +468,13 @@ impl Page {
 /// every [`LISTED_EVERY`], ties by owner, so the pages a cursor (`before`, `beforeId`) walks stay put. Without
 /// `beforeId` the cursor stands before every owner of its time (the nil id is the least), so rows of that very time are
 /// not shown again.
+/// A public island and, where its owner has built one, the 사주 home on it (as the village shows it to anyone).
 const LISTING_SELECT: &str =
     "SELECT h.owner_id, u.username, u.display_name AS owner_name, u.avatar_url, h.title, h.status_message,
-       h.emoji, h.updated_at, h.visits_total
+       h.emoji, h.updated_at, h.visits_total, s.owner_id IS NOT NULL AS housed, s.name AS saju_name, s.calendar,
+       s.birth_year, s.birth_month, s.birth_day, s.leap_month, s.birth_time, s.gender, d.house
      FROM homes h JOIN users u ON u.id = h.owner_id
+     LEFT JOIN saju_homes s ON s.owner_id = h.owner_id LEFT JOIN saju_decor d ON d.owner_id = h.owner_id
      WHERE h.visibility = 'public' AND (h.updated_at, h.owner_id) < ($1, $2)";
 const LISTING_ORDER: &str = "ORDER BY h.updated_at DESC, h.owner_id DESC LIMIT $3";
 
@@ -526,6 +529,7 @@ async fn list(State(state): State<AppState>, headers: HeaderMap, Query(page): Qu
                 "emoji": row.get::<String, _>("emoji"),
                 "updatedAt": row.get::<DateTime<Utc>, _>("updated_at"),
                 "total": row.get::<i64, _>("visits_total"),
+                "saju": row.get::<bool, _>("housed").then(|| crate::saju::home(row)),
             })
         })
         .collect();

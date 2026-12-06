@@ -416,6 +416,9 @@ function UserMenu() {
             <Link role="menuitem" to={home} onClick={() => setOpen(false)}>
               <Icon name="home" /> 내 집
             </Link>
+            <Link role="menuitem" to="/tarot" onClick={() => setOpen(false)}>
+              <Icon name="moon" /> 타로
+            </Link>
             <div className="mg-menu-row" role="group" aria-label="화면 밝기">
               <span aria-hidden="true">화면</span>
               <div className="mg-tabs">

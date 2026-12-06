@@ -143,6 +143,11 @@
   --mg-sea: url('/backdrop/sea-dawn.svg') center / cover no-repeat, linear-gradient(180deg, #a3a4f4, #fff2dc 55%, #7f9fe6);
   /* How much of it shows through behind a page of cards. */
   --mg-sea-wash: 0.62;
+  /* A 타로 card: its face, the letters on a face without a picture, and its back. */
+  --mg-tarot-face: #fbf6ea;
+  --mg-tarot-ink: #5b3fd8;
+  --mg-tarot-back: linear-gradient(160deg, #7c5cf0, #4a31c6);
+  --mg-tarot-back-line: rgba(255, 255, 255, 0.5);
   /* Behind a modal dialog, over the page. */
   --mg-scrim: rgba(20, 16, 36, 0.32);
 
@@ -294,6 +299,10 @@
   --mg-surface: #151622;
   --mg-sea: url('/backdrop/sea-night.svg') center / cover no-repeat, linear-gradient(180deg, #0d0f2e, #4a3f8a 55%, #0e1133);
   --mg-sea-wash: 0.5;
+  --mg-tarot-face: #2a2646;
+  --mg-tarot-ink: #c9bbf5;
+  --mg-tarot-back: linear-gradient(160deg, #5a45c0, #2c1f7e);
+  --mg-tarot-back-line: rgba(255, 255, 255, 0.22);
   --mg-scrim: rgba(0, 0, 0, 0.5);
 
   /* The glass balloon follows the glass by itself; 비눗방울's light letters need a darker bubble, dark enough over sand
