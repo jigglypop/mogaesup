@@ -50,6 +50,8 @@ export type ChristmasTree = {
   /** How many more the one looking may hang: every free place, for anyone but the owner while gifts are taken. */
   left: number;
   gifts: TreeGift[];
+  /** Where its owner moved it to, about the island's middle; null (or missing) while it stands on its own lawn. */
+  at?: [number, number] | null;
 };
 /** Out of season, or on an island without a home, there is no tree. */
 type Answer = ChristmasTree | { season: null };
@@ -65,6 +67,9 @@ export const christmasApi = {
   /** Opens one gift on the owner's own tree, or every one of them without `giftId`. */
   open: (expectedOwnerId: string, giftId?: string) =>
     api<Answer>('/homes/me/saju/christmas/open', { method: 'POST', body: { expectedOwnerId, ...(giftId ? { giftId } : {}) } }).then(treeOf),
+  /** Moves the owner's tree to `at` on their island, or back to its lawn with null. */
+  place: (expectedOwnerId: string, at: readonly [number, number] | null) =>
+    api<Answer>('/homes/me/saju/christmas/place', { method: 'PUT', body: { expectedOwnerId, at } }).then(treeOf),
 };
 
 // The tree's own measure, in the island's metres about its foot: the scene draws it so and the card finds places by it.

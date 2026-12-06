@@ -392,18 +392,19 @@ export function CatalogTable({ items, problem, onRetry, imports, busy, onPatch, 
         shown.length > 0 && (
           <div className="mg-table-wrap">
             <table className="mg-table mg-admin-table">
+              <caption className="mg-sr">카탈로그</caption>
               <thead>
                 <tr>
-                  <th aria-label="고르기" />
-                  <th aria-label="그림" />
-                  <th>이름 · ID</th>
-                  <th>이모지</th>
-                  <th>순서</th>
-                  <th>동작</th>
-                  <th>출처</th>
-                  <th>사용</th>
-                  <th>상태</th>
-                  <th aria-label="더 보기" />
+                  <th scope="col" aria-label="고르기" />
+                  <th scope="col" aria-label="그림" />
+                  <th scope="col">이름 · ID</th>
+                  <th scope="col">이모지</th>
+                  <th scope="col">순서</th>
+                  <th scope="col">동작</th>
+                  <th scope="col">출처</th>
+                  <th scope="col">사용</th>
+                  <th scope="col">상태</th>
+                  <th scope="col" aria-label="더 보기" />
                 </tr>
               </thead>
               <tbody>

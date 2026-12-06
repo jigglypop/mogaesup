@@ -12,6 +12,22 @@
   --mg-font: 'Gaesup Sans', 'Pretendard', -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
   --mg-mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Consolas, monospace;
 
+  /* Type. Six sizes of text: a mark's small letters, a caption, an aside, the page's own, a heading or a strong
+     line, a panel's or dialog's title. Then a big character (a pillar's 한자, an initial in its tile), a page's title,
+     and a field on a touch screen (iOS zooms the page into anything smaller). Three weights over the plain one. */
+  --mg-t-fine: 11px;
+  --mg-t-note: 12px;
+  --mg-t-aside: 13px;
+  --mg-t-body: 14px;
+  --mg-t-lead: 15px;
+  --mg-t-title: 17px;
+  --mg-t-glyph: 22px;
+  --mg-t-display: 28px;
+  --mg-t-input: 16px;
+  --mg-w-medium: 650;
+  --mg-w-bold: 750;
+  --mg-w-heavy: 850;
+
   --mg-ink: #1d1830;
   --mg-muted: #5d5675;
   --mg-primary: #6a4de0;
@@ -122,6 +138,11 @@
   --mg-field: rgba(255, 255, 255, 0.82);
   --mg-tint: rgba(29, 24, 48, 0.05);
   --mg-surface: #f4f2f8;
+  /* The sea behind the way in and the pages: wooded islands at dawn (at night in the dark theme), over the colours it
+     is painted in until it arrives. */
+  --mg-sea: url('/backdrop/sea-dawn.svg') center / cover no-repeat, linear-gradient(180deg, #a3a4f4, #fff2dc 55%, #7f9fe6);
+  /* How much of it shows through behind a page of cards. */
+  --mg-sea-wash: 0.62;
   /* Behind a modal dialog, over the page. */
   --mg-scrim: rgba(20, 16, 36, 0.32);
 
@@ -271,6 +292,8 @@
   --mg-field: rgba(12, 11, 22, 0.55);
   --mg-tint: rgba(255, 255, 255, 0.06);
   --mg-surface: #151622;
+  --mg-sea: url('/backdrop/sea-night.svg') center / cover no-repeat, linear-gradient(180deg, #0d0f2e, #4a3f8a 55%, #0e1133);
+  --mg-sea-wash: 0.5;
   --mg-scrim: rgba(0, 0, 0, 0.5);
 
   /* The glass balloon follows the glass by itself; 비눗방울's light letters need a darker bubble, dark enough over sand

@@ -39,7 +39,8 @@ import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
 import { CareCard } from './ui/CareCard';
 import { CareGarden } from './scene/CareGarden';
-import { ChristmasTree, TREE_AT, TREE_TALL } from './scene/ChristmasTree';
+import { ChristmasTree, TREE_TALL } from './scene/ChristmasTree';
+import { estateHomeOf, landingsOf } from './scene/estateHome';
 import { ChristmasCard, ChristmasComposer, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
 import { Onboarding } from './ui/Onboarding';
 import { DecorCard, GiveFlagCard, type DecorSection, type Placing } from './ui/DecorCard';
@@ -300,13 +301,44 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   const care = useHomeCare(host && !waiting ? username : null, viewer?.id ?? null);
   // 크리스마스 트리: through December, on a 섬 with a home (see christmas).
   const christmas = useChristmasTree(host && !waiting ? username : null, viewer?.id ?? null);
-  const aimAtTree = useCallback(() => stage.current?.focusItem({ x: TREE_AT[0], z: TREE_AT[2] }, TREE_TALL), []);
+  // Where the tree stands: where its owner moved it to if the island has room for it there, else its own lawn. The
+  // canvas lays the same island out (see HomeEstate), so the two agree.
+  const landings = useMemo(() => landingsOf(bridges.map((bridge) => bridge.to)), [bridges]);
+  const movedTree = christmas.value?.at ?? null;
+  const [movedX, movedZ] = movedTree ?? [null, null];
+  const treeWanted = useMemo<readonly [number, number] | null>(() => (movedX === null || movedZ === null ? null : [movedX, movedZ]), [movedX, movedZ]);
+  const hostReading = host?.profile.reading ?? null;
+  const hostHouse = host?.profile.house ?? null;
+  const treeSpot = useMemo(
+    () => (christmas.value && hostReading && hostHouse ? estateHomeOf(hostReading, landings, hostHouse, treeWanted ? [treeWanted[0], treeWanted[1]] : null).tree : null),
+    [christmas.value, hostReading, hostHouse, landings, treeWanted],
+  );
+  const treeFits = useCallback(
+    (at: readonly [number, number]) => {
+      if (!hostReading || !hostHouse) return false;
+      const laid = estateHomeOf(hostReading, landings, hostHouse, [at[0], at[1]]).tree;
+      return laid[0] === at[0] && laid[1] === at[1];
+    },
+    [hostReading, hostHouse, landings],
+  );
+  const aimAtTree = useCallback(() => {
+    if (treeSpot) stage.current?.focusItem({ x: treeSpot[0], z: treeSpot[1] }, TREE_TALL);
+  }, [treeSpot]);
   // A gift begins to be wrapped: the camera turns to the tree, and a phone's sheet folds away from under the composer.
   const beginGift = useCallback(() => {
     aimAtTree();
     if (!fits) setPanelOpen(false);
   }, [aimAtTree, fits, setPanelOpen]);
-  const treeDesk = useTreeDesk({ username, viewerId: viewer?.id ?? null, ownerId: view.isOwner ? view.profile.ownerId : null, christmas, onCompose: beginGift });
+  // The tree begins to be moved: a phone's sheet folds away from over the 섬.
+  const beginTreeMove = useCallback(() => {
+    if (!fits) setPanelOpen(false);
+  }, [fits, setPanelOpen]);
+  const treeDesk = useTreeDesk({ username, viewerId: viewer?.id ?? null, ownerId: view.isOwner ? view.profile.ownerId : null, christmas, onCompose: beginGift, onMove: beginTreeMove, fits: treeFits });
+  const { moveTo: moveTreeTo } = treeDesk;
+  const placeTree = useCallback(
+    ({ x, z }: { x: number; z: number }) => void moveTreeTo([Math.round(x * 100) / 100, Math.round(z * 100) / 100]),
+    [moveTreeTo],
+  );
   const treeCardId = useId();
   const building = route.kind === 'edit' || (route.kind === 'home' && view.isOwner && !host);
   // 다리 보기: the stage shows the visitor's own home and this one, 이웃, together. It ends with the visit.
@@ -467,7 +499,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
 
   // The home's room: everyone signed in here walks its island as their own guardian dog, and what they say shows over
   // them. The viewer's dog walks where they press the island's ground.
-  const walking = !!viewer && !wide && !placing && !brush && !leavingGift;
+  const movingTree = treeDesk.moving && !wide && !placing && !brush && !leavingGift;
+  const walking = !!viewer && !wide && !placing && !brush && !leavingGift && !movingTree;
   const myDog = myProfile?.guardian.dog ?? '02';
   const start = useMemo<[number, number, number]>(() => {
     const seed = [...(viewer?.id ?? '')].reduce((sum, char) => sum + char.charCodeAt(0), 0);
@@ -605,8 +638,9 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           inset={cover}
           flag={flag}
           focus={wide ? null : username}
-          onVisit={placing || brush || leavingGift ? undefined : visit}
-          onPlace={placing ? placeAt : leavingGift ? leaveAt : undefined}
+          onVisit={placing || brush || leavingGift || movingTree ? undefined : visit}
+          onPlace={placing ? placeAt : leavingGift ? leaveAt : movingTree ? placeTree : undefined}
+          treeAt={treeWanted}
           onPaint={brush ? paintCells : undefined}
           terrain={islandDecor?.terrain ?? 'default'}
           tiles={islandDecor?.tiles ?? NO_TILES}
@@ -622,7 +656,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
             <>
               {islandDecor && <DecorLayer {...islandDecor} selectedId={selectedId} />}
               {!wide && care.value && <CareGarden care={care.value} />}
-              {!wide && treeDesk.tree && <ChristmasTree tree={treeDesk.tree} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
+              {!wide && treeDesk.tree && treeSpot && <ChristmasTree tree={treeDesk.tree} at={treeSpot} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
               {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
               {walking && (
                 <Walkers
@@ -678,6 +712,14 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
             </button>
           </p>
         )}
+        {movingTree && (
+          <p className="mg-saju-elsewhere mg-glass" role="status">
+            {treeDesk.problem || '트리를 세울 곳을 눌러 주세요'}
+            <button className="mg-btn is-small" onClick={treeDesk.cancelMove}>
+              취소
+            </button>
+          </p>
+        )}
         {canDecorate && (
           <button className="mg-btn mg-saju-edit" type="button" aria-controls={decorId} disabled={!islandDecor} onClick={showDecor}>
             <Icon name="brush" /> <span>꾸미기</span>
@@ -691,12 +733,15 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         )}
         {!wide && <ChristmasComposer desk={treeDesk} />}
         {host && !wide && view.isOwner && <SavePicture name={host.resident.name} profile={host.profile} decor={islandDecor} />}
-        <div className="mg-saju-zoom mg-glass" role="group" aria-label="확대와 축소">
+        <div className="mg-saju-zoom mg-glass" role="group" aria-label="화면">
           <button className="mg-icon-btn is-quiet" aria-label="축소" onClick={() => stage.current?.zoomBy(1 / ZOOM_STEP)}>
             <Icon name="minus" />
           </button>
           <button className="mg-icon-btn is-quiet" aria-label="확대" onClick={() => stage.current?.zoomBy(ZOOM_STEP)}>
             <Icon name="plus" />
+          </button>
+          <button className="mg-icon-btn is-quiet" aria-label="처음 위치로" title="처음 위치로" onClick={() => stage.current?.resetView()}>
+            <Icon name="compass" />
           </button>
         </div>
         {/* The folded panel opens from the end of this row under a sheet, and from a column's head beside one. */}

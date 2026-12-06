@@ -1014,6 +1014,31 @@ pub async fn revoke(db: &PgPool, tuple: &Tuple, actor: Actor<'_>, reason: &str) 
     Ok(deleted)
 }
 
+/// Removes every grant on the home of `owner`, who is leaving, and audits each as the server's own change.
+pub(crate) async fn forget_home(db: &mut PgConnection, owner: Uuid) -> sqlx::Result<()> {
+    let rows = sqlx::query(
+        "DELETE FROM auth_tuples WHERE object_type = 'home' AND object_id = $1
+         RETURNING relation, subject_type, subject_id, subject_relation",
+    )
+    .bind(owner.to_string())
+    .fetch_all(&mut *db)
+    .await?;
+    for row in rows {
+        sqlx::query(
+            "INSERT INTO auth_audit (action, object_type, object_id, relation, subject_type, subject_id, subject_relation,
+             actor_id, actor, reason) VALUES ('revoke', 'home', $1, $2, $3, $4, $5, NULL, 'server', '회원 탈퇴')",
+        )
+        .bind(owner.to_string())
+        .bind(row.get::<String, _>("relation"))
+        .bind(row.get::<String, _>("subject_type"))
+        .bind(row.get::<String, _>("subject_id"))
+        .bind(row.get::<Option<String>, _>("subject_relation"))
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -178,6 +178,8 @@ type EstateProps = {
   onBoard?: (() => void) | undefined;
   /** The guardian is away from its place: its owner walks the island as it (see Walkers). */
   guardianAway?: boolean;
+  /** Where the owner moved the Christmas tree to (see estateHomeOf). */
+  tree?: readonly [number, number] | null;
 };
 
 /**
@@ -204,15 +206,20 @@ function Estate({
   notes = NO_NOTES,
   onBoard,
   guardianAway = false,
+  tree = null,
 }: EstateProps) {
   const { reading, house, guardian } = profile;
   // The landings as a key: a new list of the same landings lays the estate out no differently.
   const landings = bridges ? bridges.join() : null;
-  const estate = useMemo(() => estateHomeOf(reading, landings === null ? undefined : landings.split(',').filter(Boolean).map(Number), house), [reading, landings, house]);
+  const [treeX, treeZ] = tree ?? [null, null];
+  const estate = useMemo(
+    () => estateHomeOf(reading, landings === null ? undefined : landings.split(',').filter(Boolean).map(Number), house, treeX === null || treeZ === null ? null : [treeX, treeZ]),
+    [reading, landings, house, treeX, treeZ],
+  );
   const parts = useMemo<Piece[]>(() => {
     return estateParts(estate, { lush, paint: lawnOf(estate, house.style, terrain), house: () => buildHouse(house, lush) });
   }, [estate, lush, house, terrain]);
-  const build = useParts(parts, turn, reading, `${landings ?? ''}|${lush}|${house.style}|${house.accent}|${house.symbol}|${house.roof ?? ''}|${terrain}`);
+  const build = useParts(parts, turn, reading, `${landings ?? ''}|${lush}|${house.style}|${house.accent}|${house.symbol}|${house.roof ?? ''}|${terrain}|${estate.tree.join()}`);
   const dog = useDog(guardian.dog);
   const charms = guardian.charms.map((item) => item.charm).join('+');
   const board = estate.placements.find((placement) => placement.kind === 'guestbook');

@@ -28,6 +28,7 @@ import type {
   LayoutInterpretation,
   LayoutCapabilities,
   PasswordChange,
+  Leave,
   PasswordConfirm,
   ProfileChanges,
   RealtimeTicket,
@@ -86,6 +87,11 @@ export function homesPath({ limit, before, beforeId, q, scope }: HomeListQuery =
 export const authApi = {
   googleAvailable: () => api<{ available: boolean }>(`/auth/google?origin=${encodeURIComponent(location.origin)}`),
   googleStart: (next: string | null) => api<{ url: string }>('/auth/google', { method: 'POST', body: { next } }),
+  /**
+   * Google's page for the signed-in member to take a Google sign-in as their own; it comes back to `next` by way of the
+   * sign-in page, which says how it went. `replace` lets the account that Google made on its own go for it.
+   */
+  googleLink: (next: string, replace: boolean) => api<{ url: string }>('/auth/google', { method: 'POST', body: { next, link: true, replace } }),
   kakaoAvailable: () => api<{ available: boolean }>(`/auth/kakao?origin=${encodeURIComponent(location.origin)}`),
   kakaoStart: (next: string | null) => api<{ url: string }>('/auth/kakao', { method: 'POST', body: { next } }),
   me: () => api<{ user: User | null }>('/auth/me'),
@@ -103,6 +109,8 @@ export const authApi = {
    */
   logoutOthers: (body: PasswordConfirm) => api<{ ended: number }>('/auth/logout-others', { method: 'POST', body, startsOver: true }),
   realtimeTicket: () => api<RealtimeTicket>('/auth/realtime-ticket', { method: 'POST' }),
+  /** 204 once the account is removed with everything kept for it; this browser is signed out. */
+  leave: (body: Leave) => api<void>('/auth/leave', { method: 'POST', body }),
 };
 
 export const homeApi = {

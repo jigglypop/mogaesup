@@ -2,17 +2,16 @@
 .mg-loading { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; }
 .mg-progress.is-indeterminate i { width: 40%; animation: mg-slide 1.3s ease-in-out infinite; }
 .mg-loading-card { display: grid; justify-items: center; gap: 10px; padding: 32px 44px; text-align: center; }
-.mg-loading-card b { font-size: 17px; font-weight: 800; }
-.mg-loading-card small { min-height: 1.2em; color: var(--mg-muted); font-size: 14px; }
+.mg-loading-card b { font-size: var(--mg-t-title); font-weight: var(--mg-w-heavy); }
+.mg-loading-card small { min-height: 1.2em; color: var(--mg-muted); font-size: var(--mg-t-body); }
 .mg-loading-card .mg-brand-mark { width: 44px; height: 44px; border-radius: 14px; animation: mg-bob 2.4s ease-in-out infinite; }
-.mg-loading-card .mg-brand-mark svg { width: 24px; height: 24px; }
 .mg-loading-card .mg-brand-mark.is-still { animation: none; }
 @keyframes mg-bob { 50% { transform: translateY(-5px) rotate(-4deg); } }
 @keyframes mg-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
 
 .mg-auth {
   position: relative;
-  /* Its own stacking context, so the island sea backdrop behind it paints above the body's wash. */
+  /* Its own stacking context, so the sea behind it paints above the body's wash. */
   isolation: isolate;
   /* The visible height: 100vh on a phone includes the address bar, which would push the card off centre. */
   min-height: 100vh;
@@ -26,19 +25,14 @@
   position: fixed;
   inset: 0;
   z-index: -1;
-  background:
-    radial-gradient(60vmax 50vmax at 18% 20%, rgba(255, 255, 255, 0.22), transparent 65%),
-    linear-gradient(180deg, rgba(20, 44, 68, 0.08) 0%, rgba(16, 36, 58, 0.24) 100%),
-    url('/backdrop/island-sea.webp') center / cover no-repeat,
-    linear-gradient(180deg, #9dd8ef 0%, #58b8d1 52%, #2f89ad 100%);
+  background: var(--mg-sea);
 }
-:root[data-theme='dark'] .mg-auth::before { filter: brightness(0.55) saturate(1.05); }
 .mg-auth-shell {
   width: min(860px, 100%);
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   gap: 20px;
-  align-items: center;
+  align-items: start;
 }
 .mg-auth-intro {
   display: grid;
@@ -51,35 +45,15 @@
   gap: 14px;
 }
 .mg-auth-brand-row .mg-brand-mark { width: 46px; height: 46px; border-radius: 15px; flex: none; }
-.mg-auth-brand-row .mg-brand-mark svg { width: 24px; height: 24px; }
-.mg-auth-brand { font-size: 28px; font-weight: 850; letter-spacing: -0.04em; line-height: 1.15; }
-.mg-auth-tagline { margin-top: 2px; font-size: 14px; font-weight: 700; color: var(--mg-primary); }
-.mg-auth-desc { font-size: 15px; line-height: 1.6; color: var(--mg-ink); }
-.mg-auth-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.mg-auth-points li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-  padding: 12px 14px;
-  border-radius: var(--mg-r-card);
-  background: var(--mg-card);
-  border: 1px solid var(--mg-hair);
-}
-.mg-auth-points b { display: block; font-size: 14px; font-weight: 800; line-height: 1.3; }
-.mg-auth-points small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--mg-muted); }
-.mg-auth-point-icon {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  flex: none;
-}
-.mg-auth-point-icon svg { width: 18px; height: 18px; }
-.mg-auth-point-icon.is-wood { background: var(--mg-wood-soft); color: var(--mg-wood-ink); }
-.mg-auth-point-icon.is-water { background: var(--mg-water-soft); color: var(--mg-water-ink); }
-.mg-auth-point-icon.is-earth { background: var(--mg-earth-soft); color: var(--mg-earth-ink); }
+.mg-auth-brand { font-size: var(--mg-t-display); font-weight: var(--mg-w-heavy); letter-spacing: -0.04em; line-height: 1.15; }
+.mg-auth-tagline { margin-top: 2px; font-size: var(--mg-t-body); font-weight: var(--mg-w-bold); color: var(--mg-primary); }
+.mg-auth-desc { font-size: var(--mg-t-lead); line-height: 1.6; color: var(--mg-ink); }
+/* What the village is, in three lines under one another: a rule between them, no tile and no card of their own. */
+.mg-auth-points { list-style: none; margin: 0; padding: 0; display: grid; }
+.mg-auth-points li { display: grid; gap: 2px; padding: 12px 0; border-top: 1px solid var(--mg-hair-strong); }
+.mg-auth-points li:last-child { padding-bottom: 0; }
+.mg-auth-points b { font-size: var(--mg-t-body); font-weight: var(--mg-w-heavy); line-height: 1.3; }
+.mg-auth-points small { font-size: var(--mg-t-aside); line-height: 1.45; color: var(--mg-muted); }
 .mg-auth-card { width: 100%; display: grid; gap: 16px; padding: 30px; }
 .mg-auth-form { display: grid; gap: 14px; }
 .mg-auth-form .mg-btn.is-primary { height: 46px; margin-top: 4px; }
@@ -87,8 +61,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--mg-t-note);
+  font-weight: var(--mg-w-bold);
   color: var(--mg-muted);
 }
 .mg-auth-divider::before,
@@ -99,10 +73,10 @@
   background: var(--mg-hair-strong);
 }
 .mg-auth-social { display: grid; gap: 10px; }
-.mg-google-btn { height: 44px; gap: 9px; }
+.mg-google-btn { height: 44px; gap: 8px; }
 .mg-kakao-btn {
   height: 44px;
-  gap: 9px;
+  gap: 8px;
   background: #fee500;
   border-color: transparent;
   color: #191919;
@@ -128,10 +102,10 @@
 .mg-island-sky[data-sky='4'] { background: var(--mg-sky-4); }
 .mg-island-sky::after { content: ''; position: absolute; left: 12%; right: 12%; bottom: 18px; height: 34px; border-radius: 50%; background: var(--mg-island-shade); filter: blur(6px); }
 .mg-island-sky span { position: relative; z-index: 1; font-size: 56px; line-height: 1; }
-.mg-island-info { display: grid; gap: 3px; padding: 14px 16px 16px; }
-.mg-island-info b { font-size: 15px; font-weight: 800; }
-.mg-island-info small { font-size: 13px; color: var(--mg-muted); }
-.mg-island-meta { display: flex; gap: 10px; margin-top: 4px; font-size: 13px; font-weight: 700; color: var(--mg-muted); }
+.mg-island-info { display: grid; gap: 4px; padding: 14px 16px 16px; }
+.mg-island-info b { font-size: var(--mg-t-lead); font-weight: var(--mg-w-heavy); }
+.mg-island-info small { font-size: var(--mg-t-aside); color: var(--mg-muted); }
+.mg-island-meta { display: flex; gap: 10px; margin-top: 4px; font-size: var(--mg-t-aside); font-weight: var(--mg-w-bold); color: var(--mg-muted); }
 /* A list that did not load: why, and a way to ask again. */
 .mg-explore-error { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; }
 .mg-search.mg-explore-search { display: flex; flex: 1 1 180px; max-width: 360px; margin-inline-start: auto; }
@@ -166,27 +140,27 @@
 .mg-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .mg-column { display: grid; align-content: start; gap: 10px; padding: 14px; min-height: 280px; background: var(--mg-glass); }
 .mg-column > header { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px; }
-.mg-column > header b { font-size: 14px; font-weight: 800; }
-.mg-column > header span { font-size: 13px; font-weight: 750; color: var(--mg-muted); }
+.mg-column > header b { font-size: var(--mg-t-body); font-weight: var(--mg-w-heavy); }
+.mg-column > header span { font-size: var(--mg-t-aside); font-weight: var(--mg-w-bold); color: var(--mg-muted); }
 .mg-admin-card { display: grid; gap: 10px; padding: 12px; border-radius: 16px; background: var(--mg-card); border: 1px solid var(--mg-hair); justify-items: start; }
 .mg-admin-card.is-draft { border: 2px solid var(--mg-primary); }
 .mg-admin-card.is-row { grid-template-columns: auto 1fr auto; align-items: center; }
 .mg-admin-card.is-row > div { display: grid; min-width: 0; }
 .mg-admin-card-main { display: flex; gap: 12px; align-items: flex-start; }
 .mg-admin-card-main > div { display: grid; gap: 2px; min-width: 0; }
-.mg-admin-card small { font-size: 13px; color: var(--mg-muted); }
-.mg-admin-card .mg-warn-text { color: var(--mg-warn); font-weight: 700; }
-.mg-admin-thumb { display: grid; place-items: center; width: 64px; height: 64px; flex: none; border-radius: 14px; overflow: hidden; background: var(--mg-primary-soft); font-size: 28px; }
-.mg-admin-card.is-row .mg-admin-thumb { width: 44px; height: 44px; border-radius: 12px; font-size: 20px; }
+.mg-admin-card small { font-size: var(--mg-t-aside); color: var(--mg-muted); }
+.mg-admin-card .mg-warn-text { color: var(--mg-warn); font-weight: var(--mg-w-bold); }
+.mg-admin-thumb { display: grid; place-items: center; width: 64px; height: 64px; flex: none; border-radius: 14px; overflow: hidden; background: var(--mg-primary-soft); font-size: var(--mg-t-display); }
+.mg-admin-card.is-row .mg-admin-thumb { width: 44px; height: 44px; border-radius: 12px; font-size: var(--mg-t-glyph); }
 .mg-admin-thumb img { width: 100%; height: 100%; object-fit: contain; }
 .mg-clips { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .mg-table-wrap { overflow-x: auto; }
-.mg-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.mg-table th { text-align: left; padding: 8px 10px; font-size: 13px; color: var(--mg-muted); font-weight: 800; border-bottom: 1px solid var(--mg-hair-strong); }
+.mg-table { width: 100%; border-collapse: collapse; font-size: var(--mg-t-body); }
+.mg-table th { text-align: left; padding: 8px 10px; font-size: var(--mg-t-aside); color: var(--mg-muted); font-weight: var(--mg-w-heavy); border-bottom: 1px solid var(--mg-hair-strong); }
 .mg-table td { padding: 8px 10px; border-bottom: 1px solid var(--mg-hair); vertical-align: middle; }
-.mg-table .mg-admin-thumb { width: 40px; height: 40px; border-radius: 10px; font-size: 20px; }
-.mg-table code { font-family: var(--mg-mono); font-size: 13px; }
+.mg-table .mg-admin-thumb { width: 40px; height: 40px; border-radius: 10px; font-size: var(--mg-t-glyph); }
+.mg-table code { font-family: var(--mg-mono); font-size: var(--mg-t-aside); }
 
 @media (max-width: 1100px) {
   .mg-board { grid-template-columns: 1fr; }

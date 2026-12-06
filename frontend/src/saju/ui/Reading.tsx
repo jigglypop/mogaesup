@@ -561,7 +561,7 @@ export function ReadingCard({ part, state, owner, onAsk, onReload, report }: {
       <div className="mg-saju-reading-head">
         <h2 className="mg-heading">{title}</h2>
         <button className="mg-btn is-small is-primary" onClick={() => triggerAsk(false)}>
-          <Icon name="sparkle" /> {ASK_LABELS[part]}
+          <Icon name="edit" /> {ASK_LABELS[part]}
         </button>
       </div>
     </section>

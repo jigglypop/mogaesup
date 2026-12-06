@@ -46,7 +46,7 @@ const { stage, api } = vi.hoisted(() => ({
 vi.mock('../scene/Stage', () => ({
   Stage: (props: StageProps) => {
     stage.props = props;
-    useImperativeHandle(props.ref, () => ({ zoomBy: (factor: number) => void stage.zooms.push(factor), focusItem: () => undefined, followSubject: () => undefined }), []);
+    useImperativeHandle(props.ref, () => ({ zoomBy: (factor: number) => void stage.zooms.push(factor), focusItem: () => undefined, followSubject: () => undefined, resetView: () => undefined }), []);
     return <div className="stage">{props.pins}</div>;
   },
 }));
@@ -527,8 +527,8 @@ describe('섬 화면', () => {
 
   it('확대와 축소 단추는 캔버스에 그만큼 다가가고 물러나라고 한다', async () => {
     const { container, unmount } = await open('/@sol');
-    const zoom = container.querySelector('[aria-label="확대와 축소"]')!;
-    expect([...zoom.querySelectorAll('button')].map((item) => item.getAttribute('aria-label'))).toEqual(['축소', '확대']);
+    const zoom = container.querySelector('[aria-label="화면"]')!;
+    expect([...zoom.querySelectorAll('button')].map((item) => item.getAttribute('aria-label'))).toEqual(['축소', '확대', '처음 위치로']);
     await act(async () => zoom.querySelector<HTMLButtonElement>('[aria-label="확대"]')!.click());
     await act(async () => zoom.querySelector<HTMLButtonElement>('[aria-label="축소"]')!.click());
     expect(stage.zooms.map((factor) => factor > 1)).toEqual([true, false]);

@@ -10,8 +10,8 @@
   text-align: center;
   color: var(--mg-ink);
 }
-.mg-wake b { font-size: 15px; font-weight: 800; letter-spacing: -0.02em; }
-.mg-wake small { font-size: 12px; font-weight: 650; color: var(--mg-muted); font-variant-numeric: tabular-nums; }
+.mg-wake b { font-size: var(--mg-t-lead); font-weight: var(--mg-w-heavy); letter-spacing: -0.02em; }
+.mg-wake small { font-size: var(--mg-t-note); font-weight: var(--mg-w-medium); color: var(--mg-muted); font-variant-numeric: tabular-nums; }
 .mg-wake.is-inline { margin: 0 auto 16px; }
 
 .mg-wake-bar {
@@ -38,7 +38,7 @@
 }
 
 .mg-studio-power { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.mg-studio-power p { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 750; color: var(--mg-ink); }
+.mg-studio-power p { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--mg-t-aside); font-weight: var(--mg-w-bold); color: var(--mg-ink); }
 .mg-studio-power .mg-wake-bar { width: 72px; }
 .mg-studio-power .mg-error { flex-basis: 100%; }
 .mg-admin > .mg-studio-power { margin: -4px 0 16px; }

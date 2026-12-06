@@ -8,7 +8,7 @@ import type { Season } from '../mulsang';
 import { BRIDGE_FOOT, Coast, HOME_HALF, LANDINGS, type Jetty, type Landing } from './estate/coast';
 import { seasonPaint } from './estate/draw';
 import type { GroundPaint } from './estate/ground';
-import { estateOf, type Estate, type EstatePath, type Placement } from './estate/layout';
+import { CHRISTMAS_REACH, estateOf, type Estate, type EstatePath, type Placement } from './estate/layout';
 import { lengthOf, nearestOn, pointAlong, type V2 } from './estate/lines';
 import { groundOf } from './homes';
 import { noise2 } from './noise';
@@ -253,7 +253,60 @@ export function landingsOf(spots: readonly { x: number; z: number }[]): number[]
   return [...found].sort((a, b) => a - b);
 }
 
-/** The page's own island for `reading`: its estate, laid on the rounded square the lake knows, about `house` if given. */
-export function estateHomeOf(reading: Reading, bridges: readonly number[] = [1, 3, 5, 7], house?: House): Estate {
-  return onSquare(estateOf(reading, { bridges, half: HOME_HALF, ...(house ? { house } : {}) }));
+/** Whether (x, z) lies within `limit` of the line. */
+function byLine(line: readonly V2[], x: number, z: number, limit: number): boolean {
+  for (let index = 1; index < line.length; index++) {
+    const [ax, az] = line[index - 1]!;
+    const [bx, bz] = line[index]!;
+    const span = (bx - ax) ** 2 + (bz - az) ** 2;
+    const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / span)) : 0;
+    if (Math.hypot(x - ax - (bx - ax) * t, z - az - (bz - az) * t) < limit) return true;
+  }
+  return false;
+}
+
+/** How far about its foot the Christmas tree needs the ground itself: its trunk and stand, and the gifts under its lowest boughs. */
+const TREE_FOOT = 2.2;
+
+/**
+ * Whether the Christmas tree can stand where `estate` has it: its snow on firm ground and off the house, the stream
+ * and the ponds, its foot off the ways and clear of whatever else stands where it stands whatever is beside it. What
+ * is planted about the island makes room for the tree by itself.
+ */
+export function treeStands(estate: Estate): boolean {
+  const [x, z] = estate.tree;
+  if (estate.coast.inside(x, z) < CHRISTMAS_REACH + 0.3) return false;
+  const { at, footprint, door } = estate.house;
+  const out = Math.hypot(Math.max(at[0] - footprint.left - x, 0, x - at[0] - footprint.right), Math.max(at[1] - footprint.back - z, 0, z - at[1] - footprint.front));
+  if (out < CHRISTMAS_REACH - 0.4 || Math.hypot(door[0] - x, door[1] - z) < CHRISTMAS_REACH + 0.4) return false;
+  if (byLine(estate.stream.line, x, z, CHRISTMAS_REACH + Math.max(...estate.stream.width) / 2)) return false;
+  if (estate.ponds.some((pond) => Math.hypot((x - pond.x) / (pond.rx + CHRISTMAS_REACH), (z - pond.z) / (pond.rz + CHRISTMAS_REACH)) < 1)) return false;
+  if (estate.paths.some((path) => byLine(path.line, x, z, path.width / 2 + 1.2))) return false;
+  return !estate.placements.some((placement) => {
+    if (placement.kind === 'house' || placement.kind === 'lamp') return false;
+    if (placement.along) return byLine(placement.along, x, z, TREE_FOOT * 0.7);
+    return placement.reach > 0 && Math.hypot(placement.at[0] - x, placement.at[1] - z) < TREE_FOOT + Math.min(placement.reach, 2);
+  });
+}
+
+/** The last few islands laid out, by their reading: the page and the canvas ask for the same one. */
+const laid = new WeakMap<Reading, Map<string, Estate>>();
+
+/**
+ * The page's own island for `reading`: its estate, laid on the rounded square the lake knows, about `house` if given.
+ * With `tree`, the Christmas tree stands there when it can (see {@link treeStands}), and on its lawn when it cannot:
+ * `tree` of the estate says which. Nobody changes an estate once it is laid.
+ */
+export function estateHomeOf(reading: Reading, bridges: readonly number[] = [1, 3, 5, 7], house?: House, tree?: V2 | null): Estate {
+  const key = `${bridges.join()}|${house ? `${house.style}|${house.roof ?? ''}|${house.accent ?? ''}|${house.symbol}` : ''}|${tree ? tree.join() : ''}`;
+  let kept = laid.get(reading);
+  if (!kept) laid.set(reading, (kept = new Map()));
+  const known = kept.get(key);
+  if (known) return known;
+  const lay = (at?: V2) => onSquare(estateOf(reading, { bridges, half: HOME_HALF, ...(house ? { house } : {}), ...(at ? { tree: at } : {}) }));
+  const moved = tree ? lay(tree) : null;
+  const estate = moved && treeStands(moved) ? moved : tree ? estateHomeOf(reading, bridges, house) : lay();
+  if (kept.size >= 6) kept.clear();
+  kept.set(key, estate);
+  return estate;
 }

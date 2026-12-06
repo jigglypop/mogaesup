@@ -166,6 +166,7 @@ pub fn router(state: AppState) -> Router {
         .route("/logout", post(auth::logout))
         .route("/logout-others", post(auth::logout_others))
         .route("/password", post(auth::change_password))
+        .route("/leave", post(auth::leave))
         .route("/me", get(auth::me))
         .route("/realtime-ticket", post(auth::realtime_ticket))
         .layer(DefaultBodyLimit::max(4096))

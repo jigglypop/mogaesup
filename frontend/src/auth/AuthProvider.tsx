@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { authApi } from '../api/endpoints';
-import type { Credentials, Registration, User } from '../api/types';
+import type { Credentials, Leave, Registration, User } from '../api/types';
 import { clearDrafts } from './drafts';
 import { followSession, SESSION_RETRY_MS, SESSION_UNREACHABLE_AFTER } from './session';
 import {
@@ -30,6 +30,8 @@ type AuthValue = {
   /** The server set a session cookie on return from Google. Other tabs must follow the new cookie. */
   announceSignIn: () => void;
   logout: () => Promise<void>;
+  /** Removes the account for good (see `authApi.leave`) and signs this browser out. */
+  leave: (body: Leave) => Promise<void>;
   /** The name the account shows, after it was saved. */
   nameAs: (displayName: string) => void;
   /** The profile picture the account shows, after it was put up (a site path) or taken down (null). */
@@ -75,7 +77,7 @@ const changeMark = (renewed = false) => {
 
 const sameMember = (a: User, b: User) =>
   a.id === b.id && a.username === b.username && a.displayName === b.displayName && a.role === b.role
-  && a.hasPassword === b.hasPassword && (a.permissions ?? []).join() === (b.permissions ?? []).join();
+  && a.hasPassword === b.hasPassword && a.hasGoogle === b.hasGoogle && (a.permissions ?? []).join() === (b.permissions ?? []).join();
 
 /**
  * Asks the server who the session cookie belongs to, then follows sign-in and sign-out, in other tabs too. While the
@@ -346,6 +348,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       announceSignIn: () => { mark.current = changeMark(); },
       logout: async () => {
         await change(authApi.logout, () => null, true);
+      },
+      leave: async (body) => {
+        await change(() => authApi.leave(body), () => null, true);
       },
       nameAs,
       pictureAs,

@@ -6,7 +6,7 @@ import { flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { problemText } from '../api/client';
-import { socialApi } from '../api/endpoints';
+import { authApi, socialApi } from '../api/endpoints';
 import type { IlchonRequest, User } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useSignInPath } from '../auth/signIn';
@@ -15,6 +15,7 @@ import { saveUnsavedWork } from '../auth/sessionWork';
 import { Icon } from '../ui/icons';
 import { useTheme, type ThemeChoice } from '../ui/theme';
 import { leaveFor } from './leaving';
+import { GoogleLinkDialog, LeaveDialog, type GoogleLinkOutcome } from './AccountDialogs';
 import { PasswordDialog, type PasswordAction } from './PasswordDialog';
 import { BrandMark } from '../ui/BrandMark';
 
@@ -309,6 +310,8 @@ const THEMES: { value: ThemeChoice; label: string }[] = [
 
 /** Signing out drops what is held for the member here; it asks first when that loses edits nobody saved. */
 const UNSAVED_QUESTION = '저장하지 못한 변경이 있어요. 로그아웃하면 사라져요. 계속할까요?';
+/** Going to Google's page and back loads the page again. */
+const LEAVE_PAGE_QUESTION = '저장하지 못한 변경이 있어요. Google로 다녀오면 사라져요. 계속할까요?';
 
 function UserMenu() {
   const { user, lapsed, logout } = useAuth();
@@ -321,12 +324,40 @@ function UserMenu() {
   const [error, setError] = useState('');
   /** What the password dialog is open for, if it is. */
   const [password, setPassword] = useState<PasswordAction | null>(null);
+  const [leavingForGood, setLeavingForGood] = useState(false);
   const pending = useRef(false);
   const userId = user?.id ?? null;
   useEffect(() => {
     setError('');
     setPassword(null);
+    setLeavingForGood(false);
   }, [userId]);
+  // Linking Google: offered where the site signs in with Google and this account has none yet. How a try at it went
+  // comes back on the page it left from (the sign-in page hands it over: see AuthPage).
+  const location = useLocation();
+  const here = `${location.pathname}${location.search}`;
+  const linked = (location.state as { googleLink?: GoogleLinkOutcome } | null)?.googleLink ?? null;
+  const [canLink, setCanLink] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const offersLink = !!user && user.hasGoogle === false;
+  useEffect(() => {
+    if (!open || !offersLink) return undefined;
+    let live = true;
+    authApi.googleAvailable().then(
+      ({ available }) => { if (live) setCanLink(available); },
+      () => {},
+    );
+    return () => { live = false; };
+  }, [open, offersLink]);
+  const linkGoogle = async () => {
+    if (linking) return;
+    setLinking(true); setError('');
+    try {
+      if (!(await saveUnsavedWork()) && !window.confirm(LEAVE_PAGE_QUESTION)) return setLinking(false);
+      const { url } = await authApi.googleLink(here, false);
+      window.location.assign(url);
+    } catch (problem) { setError(problemText(problem)); setLinking(false); }
+  };
   // What went wrong last time is not news when the menu opens again.
   useEffect(() => {
     if (!open) return;
@@ -405,8 +436,24 @@ function UserMenu() {
                 </button>
               </>
             )}
+            {offersLink && canLink && (
+              <button role="menuitem" aria-disabled={linking || undefined} onClick={() => void linkGoogle()}>
+                <Icon name="link" /> {linking ? 'Google 여는 중…' : 'Google 계정 연결'}
+              </button>
+            )}
             <button role="menuitem" aria-disabled={leaving || undefined} onClick={() => void signOut()}>
               <Icon name="logout" /> {leaving ? '로그아웃 중…' : '로그아웃'}
+            </button>
+            <button
+              role="menuitem"
+              aria-haspopup="dialog"
+              onClick={() => {
+                trigger.current?.focus();
+                setOpen(false);
+                setLeavingForGood(true);
+              }}
+            >
+              <Icon name="trash" /> 회원 탈퇴
             </button>
           </div>
           {/* A menu holds only its items; what went wrong with one is said beside it. */}
@@ -414,6 +461,8 @@ function UserMenu() {
         </div>
       )}
       {password && <PasswordDialog action={password} onClose={() => setPassword(null)} />}
+      {leavingForGood && <LeaveDialog user={user} onClose={() => setLeavingForGood(false)} onLeft={() => navigate('/')} />}
+      {linked && <GoogleLinkDialog result={linked} next={here} onClose={() => navigate(here, { replace: true, state: null })} />}
     </div>
   );
 }

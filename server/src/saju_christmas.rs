@@ -8,7 +8,7 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use chrono::{DateTime, Datelike, FixedOffset, TimeZone, Utc};
 use serde::Deserialize;
@@ -44,6 +44,7 @@ const CLOSED: ApiError = conflict("christmas_closed", "지금은 선물을 달 �
 const NO_HOME: ApiError = conflict("no_home", "사주 집이 있는 섬에만 트리가 서요.");
 const NOT_YET: ApiError = conflict("not_yet", "선물은 12월 25일부터 열 수 있어요.");
 const NO_GIFT: ApiError = not_found("gift_not_found", "없는 선물이에요.");
+const NO_TREE: ApiError = conflict("no_tree", "지금은 트리가 서 있지 않아요.");
 
 /// The time the tree goes by: the server's own, unless one is set (a test, or `CHRISTMAS_NOW` for a look at another day
 /// on a local server).
@@ -129,6 +130,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/homes/{username}/saju/christmas/gifts", post(hang))
         .route("/api/homes/{username}/saju/christmas/gifts/{id}", delete(take_down))
         .route("/api/homes/me/saju/christmas/open", post(open))
+        .route("/api/homes/me/saju/christmas/place", put(place))
 }
 
 /// The tree of `owner` as `viewer` sees it at `now`: every gift's wrapping and place, never its giver. A gift's words
@@ -173,7 +175,13 @@ async fn tree(db: &mut PgConnection, now: DateTime<Utc>, owner: Uuid, viewer: &V
         .collect();
     // How many more the one looking may hang: every free place, for anyone but the owner while gifts are taken.
     let left = if own || now >= season.hang_until { 0 } else { (i64::from(SLOTS) - gifts.len() as i64).max(0) };
+    let at: Option<(f64, f64)> = sqlx::query_as("SELECT x, z FROM saju_christmas_trees WHERE owner_id = $1")
+        .bind(owner)
+        .fetch_optional(&mut *db)
+        .await?;
     Ok(Json(json!({
+        // Where the owner moved the tree to, about the island's middle; null on the lawn the island keeps for it.
+        "at": at.map(|(x, z)| [x, z]),
         "season": season.year,
         "phase": if open { "open" } else { "hanging" },
         "opensAt": season.opens_at,
@@ -363,6 +371,56 @@ async fn open(State(state): State<AppState>, headers: HeaderMap, Json(body): Jso
     .await?;
     if body.gift_id.is_some() && opened.rows_affected() == 0 {
         return Err(NO_GIFT);
+    }
+    let shown = tree(&mut tx, now, owner.id, &viewer_of(&state, &headers, Some(owner.id))).await?;
+    tx.commit().await?;
+    Ok(shown)
+}
+
+/// How far from the island's middle a tree may be put, either way: the island's own half and a little. Whether the
+/// spot is open ground is the island's to say, which the page lays out: a spot it cannot use stands the tree on its lawn.
+const PLACE_MOST: f64 = 34.0;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Place {
+    expected_owner_id: Uuid,
+    /// The tree's foot, about the island's middle; none puts it back on its lawn.
+    at: Option<[f64; 2]>,
+}
+
+/// The owner moves their tree, with every gift on it, to another spot on their island.
+async fn place(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Place>) -> ApiResult<Json<Value>> {
+    let owner = current_user(&state, &headers).await?;
+    same_owner(Some(body.expected_owner_id), owner.id)?;
+    rate_limit(&state, format!("christmas-place:{}", owner.id), 60)?;
+    let now = state.christmas.now();
+    season_at(now).ok_or(NO_TREE)?;
+    let mut tx = state.db.begin().await?;
+    match body.at {
+        Some([x, z]) => {
+            if !(x.is_finite() && z.is_finite() && x.abs() <= PLACE_MOST && z.abs() <= PLACE_MOST) {
+                return Err(bad("invalid_place", "트리를 세울 자리가 올바르지 않아요."));
+            }
+            let moved = sqlx::query(
+                "INSERT INTO saju_christmas_trees (owner_id, x, z) SELECT owner_id, $2, $3 FROM saju_homes WHERE owner_id = $1
+                 ON CONFLICT (owner_id) DO UPDATE SET x = EXCLUDED.x, z = EXCLUDED.z, updated_at = now()",
+            )
+            .bind(owner.id)
+            .bind(x)
+            .bind(z)
+            .execute(&mut *tx)
+            .await?;
+            if moved.rows_affected() == 0 {
+                return Err(NO_HOME);
+            }
+        }
+        None => {
+            sqlx::query("DELETE FROM saju_christmas_trees WHERE owner_id = $1")
+                .bind(owner.id)
+                .execute(&mut *tx)
+                .await?;
+        }
     }
     let shown = tree(&mut tx, now, owner.id, &viewer_of(&state, &headers, Some(owner.id))).await?;
     tx.commit().await?;

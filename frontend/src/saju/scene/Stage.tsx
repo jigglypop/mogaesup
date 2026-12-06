@@ -222,7 +222,7 @@ const DRUM = new CylinderGeometry(1, 1, 1, 48);
  * can be visited: the lake lights its own waves (see the Ocean), since a ring laid over them showed only between them. Memoized: the
  * page around the canvas renders again for every line in a guestbook, and a home is a great deal to go over.
  */
-const Plot = memo(function Plot({ home, island, kind, turn, focused, lush, onVisit, terrain = 'default', tiles, landings, notes, onBoard, guardianAway = false }: { home: StageHome; island: StageIsland; kind: IslandKind; turn: number; focused: boolean; lush: boolean; onVisit: ((id: string) => void) | undefined; terrain?: Terrain; tiles?: readonly TerrainCell[]; landings?: readonly number[]; notes?: readonly GuestNote[]; onBoard?: (() => void) | undefined; guardianAway?: boolean }) {
+const Plot = memo(function Plot({ home, island, kind, turn, focused, lush, onVisit, terrain = 'default', tiles, landings, notes, onBoard, guardianAway = false, tree = null }: { home: StageHome; island: StageIsland; kind: IslandKind; turn: number; focused: boolean; lush: boolean; onVisit: ((id: string) => void) | undefined; terrain?: Terrain; tiles?: readonly TerrainCell[]; landings?: readonly number[]; notes?: readonly GuestNote[]; onBoard?: (() => void) | undefined; tree?: readonly [number, number] | null; guardianAway?: boolean }) {
   const [hovered, setHovered] = useState(false);
   const canvas = useThree((state) => state.gl.domElement);
   const works = useContext(WorksContext);
@@ -273,7 +273,7 @@ const Plot = memo(function Plot({ home, island, kind, turn, focused, lush, onVis
         <Harbor origin={origin} lush={lush} turn={turn} />
       ) : home.profile ? (
         kind === 'home' ? (
-          <HomeEstate profile={home.profile} origin={origin} terrain={terrain} {...(tiles ? { tiles } : {})} playful={focused} lush={lush} turn={turn} bridges={landings} {...(notes ? { notes } : {})} onBoard={onBoard} guardianAway={guardianAway} />
+          <HomeEstate profile={home.profile} origin={origin} terrain={terrain} {...(tiles ? { tiles } : {})} playful={focused} lush={lush} turn={turn} bridges={landings} {...(notes ? { notes } : {})} onBoard={onBoard} guardianAway={guardianAway} tree={tree} />
         ) : (
           <Diorama profile={home.profile} origin={origin} playful={focused} lush={lush} turn={turn} kind={kind} />
         )
@@ -620,6 +620,8 @@ export type StageHandle = {
   /** Turns the camera to what stands at `spot`; to its middle when it is `tall` (metres), so all of it is in view. */
   focusItem: (spot: Spot, tall?: number) => void;
   followSubject: () => void;
+  /** The picture as the page first showed it: where it looked from, how far and which way. */
+  resetView: () => void;
 };
 
 /** Solid meshes under a world, kept for a short while so a press does not walk the whole tree again. */
@@ -693,6 +695,8 @@ type StageProps = {
   follow?: (() => readonly [number, number, number] | null) | undefined;
   /** The page's own island's guardian is away: its owner walks the island as that dog. */
   guardianAway?: boolean;
+  /** Where the owner of the page's own island moved its Christmas tree to; null or missing while it stands on its lawn. */
+  treeAt?: readonly [number, number] | null;
   /** Laid over the picture, under the labels: what the scene places over it (the walkers' names and clouds). */
   overlay?: ReactNode;
 };
@@ -728,17 +732,17 @@ function groundAt(camera: Camera | null, box: DOMRect, x: number, y: number, hei
 
 /**
  * The village's canvas. It draws while it is on screen, and holds still for a viewer who asked for less motion. A drag,
- * or a finger, turns the camera about what it shows all the way round and tilts it between a low look across the water
- * and one nearly straight down, as two fingers turning about each other turn it and two fingers moved up or down
- * together tilt it; a drag with the right button or with shift held, or two fingers moved together, moves what the
- * camera looks at about the village, as a map is moved. The wheel (toward the pointer), two fingers pinching, or the
+ * or a finger, moves what the camera looks at about the village, as a map is moved (two fingers moved together do
+ * too); a drag with the right button or with shift held turns the camera about what it shows all the way round and
+ * tilts it between a low look across the water and one nearly straight down, as two fingers turning about each other
+ * turn it and two fingers moved up or down together tilt it. The wheel (toward the pointer), two fingers pinching, or the
  * page's own buttons (through `ref`) zoom it in and out. With a walker of the viewer's own (`follow`) the camera keeps
  * it in the middle, turning and zooming about it, until the picture is moved by hand. The keys move it too: W A S D or the arrows forward, back and to either side as it faces, Q and E turn
  * it, R and F (or Page Up and Page Down) raise and lower it, + and - zoom, Home puts it back. A press on something
  * standing on the island in view brings the camera to it and in close; a double press on the water puts it back where
  * it began.
  */
-export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, flag = null, focus, onVisit, pins, decor, terrain = 'default', tiles, onPlace, onPaint, onSelectItem, onOpenPhoto, notes, onBoard, onWalk, follow, overlay, guardianAway = false }: StageProps) {
+export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, flag = null, focus, onVisit, pins, decor, terrain = 'default', tiles, onPlace, onPaint, onSelectItem, onOpenPhoto, notes, onBoard, onWalk, follow, overlay, guardianAway = false, treeAt = null }: StageProps) {
   const box = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const gaze = useRef<Gaze>({ ...UNMOVED, pan: { ...UNMOVED.pan } });
@@ -846,6 +850,10 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
         touched.current = performance.now();
         gaze.current.zoom = Math.max(CLOSE_IN, gaze.current.zoom);
         following.current = true;
+      },
+      resetView: () => {
+        touched.current = performance.now();
+        reset();
       },
     }),
     [],
@@ -1002,7 +1010,7 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
     }
     const right = event.pointerType === 'mouse' && event.button === 2;
     if (event.pointerType === 'mouse' && event.button !== 0 && !right) return;
-    // Laying a terrain, the left button (or a finger) picks cells; the picture still moves with the right one or shift.
+    // Laying a terrain, the left button (or a finger) picks cells; the picture still turns with the right one or shift.
     if (onPaint && !right && !event.shiftKey) {
       const spot = homeSpot(event.clientX, event.clientY);
       if (spot) {
@@ -1012,8 +1020,9 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
         return;
       }
     }
-    // The left button (or a finger) turns the camera about what it shows; the right one, or shift, moves the picture.
-    drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, fromX: event.clientX, fromY: event.clientY, kept: false, turn: !(right || event.shiftKey), click: !(right || event.shiftKey) };
+    // The left button (or a finger) moves the picture, as a map is moved; the right one, or shift, turns the camera
+    // about what it shows (two fingers turning about each other do too).
+    drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, fromX: event.clientX, fromY: event.clientY, kept: false, turn: right || event.shiftKey, click: !(right || event.shiftKey) };
   };
   const release = (event: PointerEvent<HTMLDivElement>) => {
     const picked = painting.current;
@@ -1265,7 +1274,7 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
         >
           <Scene frame={frame} snap={still} gaze={gaze} inset={cover} islands={islands} mood={mood} quality={quality} still={still} onWarm={warmed} onReady={shown} village={village}>
             {homes.map((home, index) => (
-              <Plot key={`${home.id}:${home.profile ? 'home' : 'lot'}`} home={home} island={islands[index]!} kind={kindAt(index)} turn={index} focused={home.id === focus} lush={lush} onVisit={onVisit} {...(index === 0 ? { terrain, ...(tiles ? { tiles } : {}), landings, ...(notes ? { notes } : {}), onBoard, guardianAway } : {})} />
+              <Plot key={`${home.id}:${home.profile ? 'home' : 'lot'}`} home={home} island={islands[index]!} kind={kindAt(index)} turn={index} focused={home.id === focus} lush={lush} onVisit={onVisit} {...(index === 0 ? { terrain, ...(tiles ? { tiles } : {}), landings, ...(notes ? { notes } : {}), onBoard, guardianAway, tree: treeAt } : {})} />
             ))}
             {bridges.map((bridge) => (
               <Bridge key={`${bridge.to.id}:${bridge.colors.join()}`} from={[bridge.from.x, bridge.from.z]} to={[bridge.to.x, bridge.to.z]} colors={bridge.colors} tone={bridge.compat.tone} />

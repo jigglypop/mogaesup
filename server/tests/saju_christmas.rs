@@ -223,3 +223,49 @@ async fn a_tree_is_seen_by_those_who_see_the_home() {
     );
     app.cleanup().await;
 }
+
+/// The owner moves their tree, and puts it back; anyone who sees the island is told where it stands.
+#[tokio::test]
+async fn the_owner_moves_the_tree_and_everyone_sees_where_it_stands() {
+    let app = TestApp::new(None).await;
+    app.state.christmas.set(at("2026-12-10T12:00:00+09:00"));
+    let host = app.register("mover", "주인").await;
+    let guest = app.register("looker", "손님").await;
+    let (owner, other) = (app.user_id("mover").await, app.user_id("looker").await);
+    let place = "/api/homes/me/saju/christmas/place";
+    let read = "/api/homes/mover/saju/christmas";
+    let to = |owner: uuid::Uuid, at: Value| json!({"expectedOwnerId": owner, "at": at});
+    // No home, no tree to move.
+    assert_eq!(app.call("PUT", place, Some(to(owner, json!([1.5, -2.0]))), Some(&host)).await.body["code"], "no_home");
+    let birth =
+        json!({"calendar":"solar", "year":1990, "month":5, "day":5, "leapMonth":false, "time":null, "gender":"female"});
+    let build = json!({"expectedOwnerId": owner, "name": "솔", "birth": birth});
+    assert_eq!(app.call("PUT", "/api/homes/me/saju", Some(build), Some(&host)).await.status, StatusCode::OK);
+    assert_eq!(app.call("GET", read, None, None).await.body["at"], Value::Null);
+
+    assert_eq!(
+        app.call("PUT", place, Some(to(owner, json!([1.5, -2.0]))), None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        app.call("PUT", place, Some(to(owner, json!([1.5, -2.0]))), Some(&guest)).await.body["code"],
+        "owner_changed"
+    );
+    assert_eq!(
+        app.call("PUT", place, Some(to(owner, json!([90.0, 0.0]))), Some(&host)).await.body["code"],
+        "invalid_place"
+    );
+    let moved = app.call("PUT", place, Some(to(owner, json!([-12.5, 8.25]))), Some(&host)).await;
+    assert_eq!((moved.status, &moved.body["at"]), (StatusCode::OK, &json!([-12.5, 8.25])));
+    assert_eq!(app.call("GET", read, None, Some(&guest)).await.body["at"], json!([-12.5, 8.25]));
+    // The guest's own island has no home: their place is theirs alone to ask for, and there is nothing there.
+    assert_eq!(app.call("PUT", place, Some(to(other, json!([1.0, 1.0]))), Some(&guest)).await.body["code"], "no_home");
+    let again = app.call("PUT", place, Some(to(owner, json!([3.0, 4.0]))), Some(&host)).await;
+    assert_eq!(again.body["at"], json!([3.0, 4.0]));
+    let back = app.call("PUT", place, Some(to(owner, Value::Null)), Some(&host)).await;
+    assert_eq!((back.status, &back.body["at"]), (StatusCode::OK, &Value::Null));
+
+    app.state.christmas.set(at("2027-02-01T12:00:00+09:00"));
+    assert_eq!(app.call("PUT", place, Some(to(owner, json!([3.0, 4.0]))), Some(&host)).await.body["code"], "no_tree");
+    app.cleanup().await;
+}

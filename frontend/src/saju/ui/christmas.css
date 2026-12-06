@@ -2,11 +2,13 @@
    in the app's glass tokens. */
 
 .mg-xmas .mg-heading { display: flex; align-items: baseline; gap: 8px; }
-.mg-xmas .mg-heading small { font-family: var(--mg-mono); font-size: 12px; font-weight: 800; color: var(--mg-accent); }
-.mg-xmas-count { margin: 0; font-size: 0.9rem; color: var(--mg-muted); }
-.mg-xmas-count b { color: var(--mg-ink); font-weight: 850; }
+.mg-xmas .mg-heading small { font-family: var(--mg-mono); font-size: var(--mg-t-note); font-weight: var(--mg-w-heavy); color: var(--mg-accent); }
+.mg-xmas-count { margin: 0; font-size: var(--mg-t-body); color: var(--mg-muted); }
+.mg-xmas-count b { color: var(--mg-ink); font-weight: var(--mg-w-heavy); }
 .mg-xmas > .mg-btn { justify-self: start; }
-.mg-xmas .mg-btn small { font-weight: 700; opacity: 0.72; }
+.mg-xmas-move { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mg-xmas-move span { font-size: var(--mg-t-aside); font-weight: var(--mg-w-bold); color: var(--mg-primary); }
+.mg-xmas .mg-btn small { font-weight: var(--mg-w-bold); opacity: 0.72; }
 
 .mg-xmas-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 .mg-xmas-picks .mg-chip { cursor: pointer; }
@@ -16,13 +18,13 @@
 .mg-xmas-color .mg-xmas-swatch { width: 22px; height: 22px; }
 .mg-xmas-swatch { display: inline-block; flex: none; width: 16px; height: 16px; border: 3px solid; border-radius: 5px; box-sizing: border-box; vertical-align: -2px; }
 .mg-xmas-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mg-xmas-row small { font-family: var(--mg-mono); font-size: 11.5px; color: var(--mg-muted); }
+.mg-xmas-row small { font-family: var(--mg-mono); font-size: var(--mg-t-note); color: var(--mg-muted); }
 
 .mg-xmas-gifts { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.mg-xmas-gifts li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 9px 0; border-block-start: 1px solid var(--mg-hair); }
+.mg-xmas-gifts li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 0; border-block-start: 1px solid var(--mg-hair); }
 .mg-xmas-gifts li > .mg-xmas-swatch { width: 20px; height: 20px; }
-.mg-xmas-gifts b { font-size: 0.86rem; font-weight: 800; }
-.mg-xmas-gifts p { margin: 2px 0 0; font-size: 0.9rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mg-xmas-gifts b { font-size: var(--mg-t-aside); font-weight: var(--mg-w-heavy); }
+.mg-xmas-gifts p { margin: 2px 0 0; font-size: var(--mg-t-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mg-xmas-gifts li:not([data-opened]) b { color: var(--mg-muted); }
 
 /* The gift being wrapped: over the open water above the dock's row, at its left, clear of the tree in the middle. */
@@ -40,7 +42,7 @@
 }
 @keyframes mg-xmas-rise { from { opacity: 0; transform: translateY(8px); } }
 .mg-xmas-compose header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mg-xmas-compose h3 { margin: 0; font-size: 0.95rem; font-weight: 850; }
+.mg-xmas-compose h3 { margin: 0; font-size: var(--mg-t-lead); font-weight: var(--mg-w-heavy); }
 .mg-xmas-compose header .mg-icon-btn { margin-inline-end: -8px; }
 .mg-xmas-compose textarea.mg-field { height: auto; min-height: 76px; padding: 10px 12px; resize: none; line-height: 1.45; }
 .mg-xmas-compose .mg-error { margin: 0; }
@@ -68,8 +70,8 @@
   animation: mg-saju-pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
 }
 .mg-saju-world.has-panel .mg-xmas-letter { left: calc(50% - (var(--mg-side) + var(--mg-edge)) / 2); }
-.mg-xmas-letter h3 { margin: 0; font-size: 0.86rem; font-weight: 800; color: var(--mg-muted); }
-.mg-xmas-letter p { margin: 0; font-size: 1rem; font-weight: 650; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mg-xmas-letter h3 { margin: 0; font-size: var(--mg-t-aside); font-weight: var(--mg-w-heavy); color: var(--mg-muted); }
+.mg-xmas-letter p { margin: 0; font-size: var(--mg-t-lead); font-weight: var(--mg-w-medium); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mg-xmas-letter > .mg-icon-btn { position: absolute; top: 8px; right: 8px; }
 @media (max-width: 720px) {
   .mg-xmas-letter, .mg-saju-world.has-panel .mg-xmas-letter { top: calc(var(--mg-edge) + 60px); left: 50%; }
@@ -80,7 +82,7 @@
 
 /* The tree's button in the dock: its day until Christmas beside its name. */
 .mg-saju-dock > .mg-saju-xmas-open { flex: none; color: var(--mg-primary); }
-.mg-saju-xmas-open small { font-family: var(--mg-mono); font-size: 11.5px; font-weight: 800; color: var(--mg-accent); }
+.mg-saju-xmas-open small { font-family: var(--mg-mono); font-size: var(--mg-t-note); font-weight: var(--mg-w-heavy); color: var(--mg-accent); }
 @media (max-width: 720px) {
   .mg-saju-xmas-open span { display: none; }
 }

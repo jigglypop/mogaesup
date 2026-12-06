@@ -63,6 +63,12 @@ fn nonce(verifier: &str) -> String {
 #[derive(Deserialize)]
 pub(crate) struct Start {
     next: Option<String>,
+    /// The account signed in here takes this Google sign-in as its own, instead of signing in with it.
+    #[serde(default)]
+    link: bool,
+    /// Linking, the Google-only account that already holds the Google identity may be removed for it.
+    #[serde(default)]
+    replace: bool,
 }
 
 pub(crate) async fn start(
@@ -76,6 +82,7 @@ pub(crate) async fn start(
         return Err(UNAVAILABLE);
     }
     rate_limit(&state, format!("google-login-start:{}", client_address(&headers)), 60)?;
+    let linking = if body.link { Some(auth::current_user(&state, &headers).await?) } else { None };
     let state_id = Uuid::new_v4();
     let verifier = auth::new_token();
     let proof = challenge(&verifier);
@@ -89,6 +96,14 @@ pub(crate) async fn start(
         .bind(next)
         .execute(&state.db)
         .await?;
+    if let Some(user) = linking {
+        sqlx::query("INSERT INTO google_link_requests (state, user_id, replace_other) VALUES ($1,$2,$3)")
+            .bind(state_id)
+            .bind(user.id)
+            .bind(body.replace)
+            .execute(&state.db)
+            .await?;
+    }
     let mut url = reqwest::Url::parse(AUTH_URL).expect("fixed Google authorization endpoint");
     url.query_pairs_mut()
         .append_pair("client_id", &google.client_id)
@@ -213,6 +228,56 @@ async fn sign_in(state: &AppState, headers: &HeaderMap, subject: &str) -> ApiRes
     auth::session(state, headers, user, &hash, None, StatusCode::OK).await
 }
 
+/// How linking Google to an account came out, as the landing page is told it (`?google=`).
+enum Linked {
+    Done,
+    /// The Google identity belongs to another account, one made by signing in with Google alone: `username`.
+    Taken(String),
+    /// It belongs to an account that cannot be removed for this (one with a password or another sign-in), or the
+    /// account asking already has another Google identity.
+    InUse,
+}
+
+/// Gives the Google identity `subject` to the account `user_id`. Held by a Google-only account already, it moves only
+/// when `replace` says that account may go, which removes it with its island (see [`auth::erase_account`]).
+async fn link(state: &AppState, user_id: Uuid, subject: &str, replace: bool) -> ApiResult<Linked> {
+    let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 28112026))").bind(subject).execute(&mut *tx).await?;
+    let holder: Option<(Uuid, String, bool)> = sqlx::query_as(
+        "SELECT u.id, u.username,
+           LEFT(u.password_hash, 1) = '!' AND NOT EXISTS (SELECT 1 FROM kakao_accounts k WHERE k.user_id = u.id)
+         FROM google_accounts g JOIN users u ON u.id = g.user_id WHERE g.subject = $1",
+    )
+    .bind(subject)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let mut ended = Vec::new();
+    match holder {
+        Some((id, _, _)) if id == user_id => return Ok(Linked::Done),
+        Some((_, _, false)) => return Ok(Linked::InUse),
+        Some((_, username, true)) if !replace => return Ok(Linked::Taken(username)),
+        Some((id, _, true)) => match auth::erase_account(&mut tx, id).await {
+            Ok(sessions) => ended = sessions,
+            Err(_) => return Ok(Linked::InUse),
+        },
+        None => {}
+    }
+    let linked = sqlx::query(
+        "INSERT INTO google_accounts (subject, user_id) SELECT $1, id FROM users WHERE id = $2
+         ON CONFLICT (user_id) DO NOTHING",
+    )
+    .bind(subject)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    if linked.rows_affected() == 0 {
+        return Ok(Linked::InUse);
+    }
+    tx.commit().await?;
+    auth::end_sockets(state, &ended);
+    Ok(Linked::Done)
+}
+
 pub(crate) async fn callback(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -236,19 +301,46 @@ async fn complete(state: &AppState, headers: &HeaderMap, query: Callback) -> Api
     .fetch_optional(&state.db)
     .await?
     .ok_or(FAILED)?;
+    let linking: Option<(Uuid, bool)> =
+        sqlx::query_as("DELETE FROM google_link_requests WHERE state = $1 RETURNING user_id, replace_other")
+            .bind(attempt)
+            .fetch_optional(&state.db)
+            .await?;
     let mut landing = google.redirect_uri.join("/").expect("configured callback has an origin");
     if let Some(next) = next {
         landing.query_pairs_mut().append_pair("next", &next);
     }
-    let signed_in = if let Some(code) = query.code.as_deref().filter(|code| !code.is_empty() && code.len() <= 4096)
-        && query.error.is_none()
-    {
-        match exchange(state, google, code, verifier).await {
+    let code = query.code.as_deref().filter(|code| !code.is_empty() && code.len() <= 4096 && query.error.is_none());
+    if let Some((user_id, replace)) = linking {
+        // The account that asked stays signed in as it was: no session is made or changed here.
+        let linked = match code {
+            Some(code) => match exchange(state, google, code, verifier).await {
+                Ok(subject) => link(state, user_id, &subject, replace).await.ok(),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let outcome = match &linked {
+            Some(Linked::Done) => "linked",
+            Some(Linked::Taken(username)) => {
+                landing.query_pairs_mut().append_pair("account", username);
+                "link_taken"
+            }
+            Some(Linked::InUse) => "link_in_use",
+            None if query.error.as_deref() == Some("access_denied") => "link_cancelled",
+            None => "link_failed",
+        };
+        landing.query_pairs_mut().append_pair("google", outcome);
+        let mut reply = Redirect::to(landing.as_str()).into_response();
+        reply.headers_mut().append(header::SET_COOKIE, cookie(state, "", 0));
+        return Ok(reply);
+    }
+    let signed_in = match code {
+        Some(code) => match exchange(state, google, code, verifier).await {
             Ok(subject) => sign_in(state, headers, &subject).await.ok(),
             Err(_) => None,
-        }
-    } else {
-        None
+        },
+        None => None,
     };
     let outcome = if signed_in.is_some() {
         "signed_in"

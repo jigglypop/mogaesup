@@ -124,3 +124,87 @@ async fn google_login_uses_one_account_across_browsers_and_consumes_only_the_mat
     app.cleanup().await;
     fake.abort();
 }
+
+/// An account with a password takes a Google sign-in as its own. Where that Google identity already made an account
+/// of its own, nothing moves until the member says that account may go; then it goes, and Google signs in to the
+/// account that asked.
+#[tokio::test]
+async fn a_member_links_google_and_the_account_google_made_goes_only_when_they_say_so() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
+    let fake = tokio::spawn(async move {
+        axum::serve(listener, Router::new().route("/token", post(provider))).await.unwrap();
+    });
+    let app = TestApp::tuned(None, |state| {
+        Arc::make_mut(&mut state.config).google = Some(GoogleLogin {
+            client_id: "test-client".into(),
+            client_secret: "test-client-secret".into(),
+            redirect_uri: format!("{ORIGIN}/api/auth/google/callback").parse().unwrap(),
+            token_endpoint: endpoint.parse().unwrap(),
+        })
+    })
+    .await;
+    let outcome = |reply: &Reply| {
+        let target = reqwest::Url::parse(reply.headers[header::LOCATION].to_str().unwrap()).unwrap();
+        let field = |name: &str| target.query_pairs().find(|(key, _)| key == name).map(|(_, value)| value.into_owned());
+        (field("google").unwrap(), field("account"))
+    };
+    // Google alone makes an account of its own first.
+    let (state, cookie) = start(&app).await;
+    let made = callback(&app, &state, &cookie, "first").await;
+    let google_only = account(&app, &made).await;
+    let handle = google_only["username"].as_str().unwrap().to_owned();
+    let its_session = made.cookie.clone().unwrap();
+    // It has no password to leave with: its own name, typed out, is asked for.
+    let wrong =
+        app.call("POST", "/api/auth/leave", Some(json!({"username": "someone_else"})), Some(&its_session)).await;
+    assert_eq!(wrong.body["code"], "name_mismatch");
+
+    let member = app.register("linker", "솔").await;
+    let me = || async { app.call("GET", "/api/auth/me", None, Some(&member)).await.body["user"].clone() };
+    assert_eq!(me().await["hasGoogle"], false);
+    let link = |replace: bool| {
+        let (app, member) = (&app, &member);
+        async move {
+            let body = json!({"next": "/@linker", "link": true, "replace": replace});
+            let reply = app.call("POST", "/api/auth/google", Some(body), Some(member)).await;
+            assert_eq!(reply.status, StatusCode::OK);
+            let url = reqwest::Url::parse(reply.body["url"].as_str().unwrap()).unwrap();
+            let state = url.query_pairs().find(|(key, _)| key == "state").unwrap().1.into_owned();
+            // Google comes back by a top-level GET: the session cookie does not ride on it, only the attempt's own.
+            callback(app, &state, &reply.cookie.unwrap(), "link").await
+        }
+    };
+    // Nobody links without being signed in.
+    let nobody = app.call("POST", "/api/auth/google", Some(json!({"link": true})), None).await;
+    assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
+
+    let taken = link(false).await;
+    assert_eq!(outcome(&taken), ("link_taken".to_owned(), Some(handle.clone())));
+    assert!(taken.cookie.as_deref() == Some("mogaesup_google="), "linking signs nobody in");
+    assert_eq!(me().await["hasGoogle"], false);
+    assert_eq!(
+        app.call("GET", "/api/auth/me", None, Some(&its_session)).await.body["user"]["username"],
+        handle.as_str()
+    );
+
+    let linked = link(true).await;
+    assert_eq!(outcome(&linked), ("linked".to_owned(), None));
+    assert_eq!(me().await["hasGoogle"], true);
+    assert_eq!(app.call("GET", "/api/auth/me", None, Some(&its_session)).await.body["user"], Value::Null);
+    let left: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM homes), (SELECT count(*) FROM google_accounts)",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(left, (1, 1, 1));
+    // Linking again changes nothing, and Google now signs in to the member's account.
+    assert_eq!(outcome(&link(false).await).0, "linked");
+    let (state, cookie) = start(&app).await;
+    let signed = callback(&app, &state, &cookie, "again").await;
+    let user = account(&app, &signed).await;
+    assert_eq!((user["username"].as_str(), user["hasPassword"].as_bool()), (Some("linker"), Some(true)));
+    app.cleanup().await;
+    fake.abort();
+}

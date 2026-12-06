@@ -21,13 +21,17 @@ type DeskOptions = {
   christmas: ReturnType<typeof useChristmasTree>;
   /** A gift begins to be wrapped: the page turns the camera to the tree and makes room for the composer. */
   onCompose?: (() => void) | undefined;
+  /** The owner begins to move the tree: the page makes room to press a spot on the 섬. */
+  onMove?: (() => void) | undefined;
+  /** Whether the tree can stand at a spot on the 섬 (the island's own layout says: see estateHome's treeStands). */
+  fits?: ((at: readonly [number, number]) => boolean) | undefined;
 };
 
 /**
  * What the one looking is doing at the tree: the gift they are wrapping and where it would hang, the gift whose words
  * are being read, and the work under way. The card and the composer show it and the tree on the 섬 follows it.
  */
-export function useTreeDesk({ username, viewerId, ownerId, christmas, onCompose }: DeskOptions) {
+export function useTreeDesk({ username, viewerId, ownerId, christmas, onCompose, onMove, fits }: DeskOptions) {
   const tree = christmas.value;
   const own = !!ownerId;
   const canHang = !!tree && !own && tree.left > 0;
@@ -39,6 +43,7 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onCompose 
   const [problem, setProblem] = useState('');
   const [lit, setLit] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const lock = useRef(false);
   const alive = useRef(false);
   useEffect(() => {
@@ -57,6 +62,7 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onCompose 
     setProblem('');
     setLit(null);
     setReading(null);
+    setMoving(false);
   }
   const taken = useMemo(() => new Set(tree?.gifts.map((gift) => gift.slot)), [tree]);
   const slot = tree ? (chosen !== null && !taken.has(chosen) && chosen < tree.slots ? chosen : firstFreeSlot(taken, tree.slots)) : null;
@@ -134,6 +140,27 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onCompose 
   );
   const cancel = useCallback(() => setWriting(false), []);
 
+  /** The owner begins to move the tree: the next press on the 섬 says where to (see `moveTo`). */
+  const beginMove = useCallback(() => {
+    setMoving(true);
+    setProblem('');
+    onMove?.();
+  }, [onMove]);
+  const cancelMove = useCallback(() => setMoving(false), []);
+  /** Stands the tree at `at`, or back on its lawn with null. A spot it cannot stand on is said so, and the move goes on. */
+  const moveTo = useCallback(
+    async (at: readonly [number, number] | null) => {
+      if (!ownerId) return;
+      if (at && fits && !fits(at)) {
+        setProblem('거기에는 트리를 세울 수 없어요. 집과 물가, 길에서 떨어진 땅을 눌러 주세요.');
+        return;
+      }
+      const done = await change(() => christmasApi.place(ownerId, at ? [Math.round(at[0] * 100) / 100, Math.round(at[1] * 100) / 100] : null));
+      if (alive.current && done) setMoving(false);
+    },
+    [change, ownerId, fits],
+  );
+
   /**
    * A press on a gift on the tree: the owner opens it at Christmas, or reads it again; a giver reads their own.
    * Says whether the press was the gift's (another's sealed gift is nothing to press).
@@ -174,6 +201,11 @@ export function useTreeDesk({ username, viewerId, ownerId, christmas, onCompose 
     pressGift: tree && (own || tree.gifts.some((gift) => gift.mine)) ? pressGift : undefined,
     letter,
     closeLetter: useCallback(() => setReading(null), []),
+    /** The owner is moving the tree: a press on the 섬 stands it there. */
+    moving: moving && own && !!tree,
+    beginMove,
+    cancelMove,
+    moveTo,
   };
 }
 
@@ -202,6 +234,29 @@ export function ChristmasCard({ desk, id, now = Date.now() }: { desk: TreeDesk; 
         선물 <b>{tree.gifts.length}</b>
         {desk.own && tree.phase === 'hanging' && <span> · 12월 25일에 열려요</span>}
       </p>
+      {desk.own && (
+        <div className="mg-xmas-move">
+          {desk.moving ? (
+            <>
+              <span role="status">섬에서 트리를 세울 곳을 눌러 주세요</span>
+              <button type="button" className="mg-btn is-small" onClick={desk.cancelMove}>
+                취소
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="mg-btn is-small" disabled={desk.busy} onClick={desk.beginMove}>
+                <Icon name="place" /> 트리 옮기기
+              </button>
+              {tree.at && (
+                <button type="button" className="mg-btn is-small is-quiet" disabled={desk.busy} onClick={() => void desk.moveTo(null)}>
+                  제자리로
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {desk.problem && !desk.composing && (
         <p className="mg-error" role="alert">
           {desk.problem}{' '}

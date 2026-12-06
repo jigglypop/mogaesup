@@ -6,7 +6,7 @@ import { AdditiveBlending, CylinderGeometry, MeshBasicMaterial, SphereGeometry, 
 import { COLOR_PAINT, CROWN, GIFT_SIZE, nearestFreeSlot, slotPlace, tierOf, TIERS, TREE, TREE_REACH, type ChristmasTree as Tree, type GiftColor, type GiftDraft, type GiftWrap, type TreeGift } from '../christmas';
 import { Builder, type Build, type Finish, type V3 } from './build';
 import { Built } from './Built';
-import { CHRISTMAS_REACH, CHRISTMAS_TREE } from './estate/layout';
+import { CHRISTMAS_REACH } from './estate/layout';
 import { useAnimation } from './parts';
 import { MOVING } from './Static';
 
@@ -15,8 +15,6 @@ import { MOVING } from './Static';
 // tree is plain (warm lights, gold and silver) so that the gifts are what is coloured on it. A press on the tree is
 // told to the page with the gift there, or the free place nearest (see Stage's `onPress`).
 
-/** Where the tree stands on the island, about its middle. */
-export const TREE_AT: V3 = [CHRISTMAS_TREE[0], 0, CHRISTMAS_TREE[1]];
 /** How tall the camera takes the tree to be when it turns to it: up to its star. */
 export const TREE_TALL = TREE.height + 1.6;
 const QUARTER = Math.PI / 2;
@@ -194,6 +192,8 @@ const BURST_SECONDS = 1.4;
 
 type TreeProps = {
   tree: Tree;
+  /** Where it stands on the island, about the island's middle: the estate's `tree`. */
+  at: readonly [number, number];
   /** The gift the one looking is wrapping: shown where it would hang. */
   draft?: GiftDraft | null;
   /** Told the free place nearest a press on the tree. */
@@ -204,8 +204,10 @@ type TreeProps = {
   lit?: string | null;
 };
 
-/** The tree with its gifts where it stands on the 섬 at the village's middle, before the yard. */
-export function ChristmasTree({ tree, draft = null, onSlot, onGift, lit = null }: TreeProps) {
+/** The tree with its gifts where it stands on the 섬 at the village's middle. */
+export function ChristmasTree({ tree, at, draft = null, onSlot, onGift, lit = null }: TreeProps) {
+  const [x, z] = at;
+  const foot = useMemo<V3>(() => [x, 0, z], [x, z]);
   const canvas = useThree((state) => state.gl.domElement);
   const fir = useMemo(treeBuild, []);
   const gifts = useMemo(() => giftsBuild(tree.gifts), [tree.gifts]);
@@ -228,7 +230,7 @@ export function ChristmasTree({ tree, draft = null, onSlot, onGift, lit = null }
 
   /** A press on the tree, at `hit` in the village (see Stage): the gift there, or else the free place nearest. */
   const press = (hit: { x: number; y: number; z: number }): boolean => {
-    const point: V3 = [hit.x - TREE_AT[0], hit.y - TREE_AT[1], hit.z - TREE_AT[2]];
+    const point: V3 = [hit.x - foot[0], hit.y - foot[1], hit.z - foot[2]];
     let found: TreeGift | null = null;
     let least = Infinity;
     for (const gift of tree.gifts) {
@@ -284,14 +286,14 @@ export function ChristmasTree({ tree, draft = null, onSlot, onGift, lit = null }
   });
 
   return (
-    <group position={TREE_AT} userData={{ onPress: live ? press : null }}>
-      <Built build={fir} origin={TREE_AT} />
-      <Built build={gifts} origin={TREE_AT} />
+    <group position={foot} userData={{ onPress: live ? press : null }}>
+      <Built build={fir} origin={foot} />
+      <Built build={gifts} origin={foot} />
       {wrapped && (
         <group position={wrapped.at} userData={MOVING}>
           <group ref={bob}>
             <group position={[-wrapped.at[0], -wrapped.at[1], -wrapped.at[2]]}>
-              <Built build={wrapped.build} origin={TREE_AT} />
+              <Built build={wrapped.build} origin={foot} />
             </group>
           </group>
         </group>

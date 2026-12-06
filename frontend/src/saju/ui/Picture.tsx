@@ -246,7 +246,7 @@ export function PictureCard({ name, state, drawing, owner, onDraw, onReload }: {
     <section className="mg-saju-card mg-saju-picture" aria-label={title}>
       <h2 className="mg-heading">{title}</h2>
       <button className="mg-btn is-small is-primary mg-saju-picture-again" onClick={() => onDraw(false)}>
-        <Icon name="sparkle" /> 섬 그리기
+        <Icon name="brush" /> 섬 그리기
       </button>
     </section>
   );

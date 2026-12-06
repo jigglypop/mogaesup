@@ -143,6 +143,8 @@ export type Estate = {
   zones: ZoneArea[];
   /** The ground kept bare: the yard, the house's own court or fire ring. Ovals `rx` by `rz` about (x, z). */
   bare: { x: number; z: number; rx: number; rz: number }[];
+  /** Where the Christmas tree stands through December: the lawn kept for it, or where its owner moved it to. */
+  tree: V2;
 };
 
 export type EstateOptions = {
@@ -159,6 +161,8 @@ export type EstateOptions = {
   bridges?: readonly number[];
   /** The house its owner chose, in place of the one the reading gives. */
   house?: House;
+  /** Where the owner moved the Christmas tree to: the ground is kept clear there instead of on its lawn. */
+  tree?: V2;
 };
 
 /** Today's five houses, every side of them: the plinth, the porch and its steps in front, the chimney and the woodshed behind. */
@@ -399,9 +403,10 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   const yard = relative(0.5, 5.6);
   const bare: Estate['bare'] = [{ x: yard[0], z: yard[1], rx: 4.6, rz: 2.7 }];
   ground.take(...CARE_YARD, 1.15);
-  ground.take(...CHRISTMAS_TREE, CHRISTMAS_REACH);
+  const treeAt = options.tree ?? CHRISTMAS_TREE;
+  ground.take(...treeAt, CHRISTMAS_REACH);
   // Nothing tall grows just before it on the side the camera first looks from: the gifts on its near boughs are seen.
-  ground.take(CHRISTMAS_TREE[0] + 4.35, CHRISTMAS_TREE[1] + 4.35, 0.9);
+  ground.take(treeAt[0] + 4.35, treeAt[1] + 4.35, 0.9);
   const guardianAt = relative(3.3, 5.3);
   put({ id: 'day:guardian', kind: 'guardian', part: 'day', by: 'guardian', at: guardianAt, reach: GUARDIAN_REACH, facing: Math.PI / 4 });
   const emblemReach = profile.house.symbol === 'tree' ? 1.2 : 1.15;
@@ -463,7 +468,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
     const beside = (side: number): V2 => [point[0] - Math.sin(heading) * side * 1.0, point[1] + Math.cos(heading) * side * 1.0];
     // By turns on either side of the path, but never on the lawn kept for the tree.
     const side = index % 2 === 0 ? 1 : -1;
-    const lamp = Math.hypot(beside(side)[0] - CHRISTMAS_TREE[0], beside(side)[1] - CHRISTMAS_TREE[1]) < CHRISTMAS_REACH + 0.4 ? beside(-side) : beside(side);
+    const lamp = Math.hypot(beside(side)[0] - treeAt[0], beside(side)[1] - treeAt[1]) < CHRISTMAS_REACH + 0.4 ? beside(-side) : beside(side);
     put({ id: `path:lamp:main:${index}`, kind: 'lamp', part: null, by: 'estate', at: lamp, reach: 0.25 });
   }
   for (const [path, share] of [[east, 0.5], [west, 0.2], [north, 0.42]] as const) {
@@ -792,6 +797,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
     landings: coast.landings,
     zones,
     bare,
+    tree: treeAt,
   };
 }
 

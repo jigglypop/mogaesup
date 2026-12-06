@@ -8,9 +8,9 @@ import { useAuth } from '../auth/AuthProvider';
 import { hasUnsavedWork } from '../auth/sessionWork';
 import { returnPath } from '../auth/signIn';
 import { useTabs } from '../ui/tabs';
+import { googleLinkOutcome } from '../shell/AccountDialogs';
 import { Loading } from './Loading';
 import { BrandMark } from '../ui/BrandMark';
-import { Icon } from '../ui/icons';
 
 type Mode = 'login' | 'signup';
 const MODES: readonly Mode[] = ['login', 'signup'];
@@ -97,7 +97,11 @@ export function AuthPage() {
   );
 
   if (status === 'loading') return <Loading />;
-  if (user) return <Navigate to={next ?? `/@${user.username}`} replace />;
+  if (user) {
+    // Back from linking Google: the page it left from says how that went (see Shell's menu).
+    const googleLink = googleLinkOutcome(params.get('google'), params.get('account'));
+    return <Navigate to={next ?? `/@${user.username}`} replace {...(googleLink ? { state: { googleLink } } : {})} />;
+  }
 
   const socialSignIn = async (
     available: boolean | null,
@@ -174,31 +178,16 @@ export function AuthPage() {
           </p>
           <ul className="mg-auth-points">
             <li>
-              <span className="mg-auth-point-icon is-wood" aria-hidden="true">
-                <Icon name="home" />
-              </span>
-              <div>
-                <b>오행의 집과 수호 강아지</b>
-                <small>사주 오행으로 지어지는 집과 일주 수호 강아지가 섬에 자리 잡아요.</small>
-              </div>
+              <b>오행의 집과 수호 강아지</b>
+              <small>사주 오행으로 지어지는 집과 일주 수호 강아지가 섬에 자리 잡아요.</small>
             </li>
             <li>
-              <span className="mg-auth-point-icon is-water" aria-hidden="true">
-                <Icon name="sparkle" />
-              </span>
-              <div>
-                <b>사주·자미두수 풀이</b>
-                <small>네 기둥과 12궁 명반으로 나만의 이야기를 살펴봐요.</small>
-              </div>
+              <b>사주·자미두수 풀이</b>
+              <small>네 기둥과 12궁 명반으로 나만의 이야기를 살펴봐요.</small>
             </li>
             <li>
-              <span className="mg-auth-point-icon is-earth" aria-hidden="true">
-                <Icon name="users" />
-              </span>
-              <div>
-                <b>이웃 마을과 방명록</b>
-                <small>궁합 다리로 이웃 섬을 오가며 방명록을 남겨요.</small>
-              </div>
+              <b>이웃 마을과 방명록</b>
+              <small>궁합 다리로 이웃 섬을 오가며 방명록을 남겨요.</small>
             </li>
           </ul>
         </section>

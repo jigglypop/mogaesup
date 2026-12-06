@@ -97,14 +97,15 @@ export function PetBreeds({ onNotice }: { onNotice: (notice: Notice) => void }) 
       {breeds && breeds.length > 0 && (
         <div className="mg-table-wrap">
           <table className="mg-table mg-admin-table">
+            <caption className="mg-sr">펫 품종</caption>
             <thead>
               <tr>
-                <th aria-label="그림" />
-                <th>이름 · ID</th>
-                <th>순서</th>
-                <th>펫</th>
-                <th>상태</th>
-                <th aria-label="바꾸기" />
+                <th scope="col" aria-label="그림" />
+                <th scope="col">이름 · ID</th>
+                <th scope="col">순서</th>
+                <th scope="col">펫</th>
+                <th scope="col">상태</th>
+                <th scope="col" aria-label="바꾸기" />
               </tr>
             </thead>
             <tbody>

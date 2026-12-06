@@ -22,7 +22,7 @@ export function Loading() {
   return (
     <div className="mg-loading" role="status">
       <div className="mg-loading-card mg-glass">
-        <span className="mg-brand-mark" aria-hidden="true">
+        <span className="mg-brand-mark is-still" aria-hidden="true">
           <BrandMark />
         </span>
         <b>불러오는 중</b>

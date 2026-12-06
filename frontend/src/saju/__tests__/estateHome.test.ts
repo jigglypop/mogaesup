@@ -4,12 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { readingOf, type Birth } from '../engine';
 import { profileOfReading } from '../profile';
 import { BRIDGE_FOOT, HOME_HALF, LANDINGS } from '../scene/estate/coast';
-import { CARE_YARD, estateOf } from '../scene/estate/layout';
+import { CARE_YARD, CHRISTMAS_REACH, CHRISTMAS_TREE, estateOf } from '../scene/estate/layout';
 import { Builder } from '../scene/build';
 import { estateGround } from '../scene/estate/ground';
 import { EstateSite } from '../scene/estate/site';
 import { nearestOn, pointAlong } from '../scene/estate/lines';
-import { estateHomeOf, landingsOf, lawnOf, onSquare, SquareCoast } from '../scene/estateHome';
+import { estateHomeOf, landingsOf, lawnOf, onSquare, SquareCoast, treeStands } from '../scene/estateHome';
 import { ISLANDS, shoreAt } from '../scene/terrain';
 import { plotsOf } from '../village';
 import { PEOPLE } from './people';
@@ -194,5 +194,42 @@ describe('다리가 닿는 자리', () => {
     expect(landingsOf(plots)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(landingsOf([{ x: 0, z: 0 }, ...plots.slice(0, 2)])).toEqual([0, 2]);
     expect(landingsOf([])).toEqual([]);
+  });
+});
+
+describe('주인이 옮긴 크리스마스 트리', () => {
+  const reading = readingOf(BIRTHS[0]!);
+  const home = estateHomeOf(reading);
+
+  it('옮기지 않으면 제 잔디밭에 서고, 같은 섬은 다시 짓지 않는다', () => {
+    expect(home.tree).toEqual(CHRISTMAS_TREE);
+    expect(estateHomeOf(reading)).toBe(home);
+    expect(estateHomeOf(reading, undefined, undefined, null)).toBe(home);
+  });
+
+  it('집과 물 위, 물가에는 서지 못해 제 잔디밭에 선다', () => {
+    const mouth = home.stream.line[home.stream.line.length - 3]!;
+    for (const spot of [home.house.at, home.house.door, mouth, [HOME_HALF + 4, 0], [HOME_HALF - 2, 0]] as [number, number][]) {
+      expect(estateHomeOf(reading, undefined, undefined, spot).tree, spot.join()).toEqual(CHRISTMAS_TREE);
+    }
+  });
+
+  it('빈 땅으로 옮기면 거기 서고, 둘레에 심고 놓인 것들이 자리를 내준다', () => {
+    const stood: [number, number][] = [];
+    for (let x = -24; x <= 24; x += 4) {
+      for (let z = -24; z <= 24; z += 4) {
+        const moved = estateHomeOf(reading, undefined, undefined, [x, z]);
+        if (moved.tree[0] !== x || moved.tree[1] !== z) continue;
+        stood.push([x, z]);
+        expect(treeStands(moved)).toBe(true);
+        // Whatever keeps ground of its own keeps it clear of the tree's lawn, but for what stands where it stands anyway.
+        const crowding = moved.placements.filter((placement) => placement.reach > 0.5 && !placement.along && Math.hypot(placement.at[0] - x, placement.at[1] - z) < 2.2);
+        expect(crowding.map((placement) => placement.id), `${x},${z}`).toEqual([]);
+        const scattered = moved.placements.filter((placement) => placement.kind === 'tree' && Math.hypot(placement.at[0] - x, placement.at[1] - z) < CHRISTMAS_REACH);
+        expect(scattered.map((placement) => placement.id), `${x},${z}`).toEqual([]);
+      }
+    }
+    // Most of an island's open ground takes the tree.
+    expect(stood.length).toBeGreaterThan(12);
   });
 });

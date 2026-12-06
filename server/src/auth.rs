@@ -77,6 +77,11 @@ const PASSWORD_FAILURES_PER_SIGN_IN: u32 = 10;
 /// someone holding a session but not the password cannot keep the owner from doing either.
 pub const LOGOUT_OTHERS_PER_USER: u32 = 10;
 pub const PASSWORD_CHANGES_PER_USER: u32 = 5;
+/// Tries at leaving (a wrong password, a mistyped name) one account makes in the rate window.
+const LEAVES_PER_USER: u32 = 10;
+const NAME_MISMATCH: ApiError = crate::error::bad("name_mismatch", "아이디를 정확히 입력해 주세요.");
+const HOLDS_GRANTS: ApiError =
+    crate::error::conflict("holds_grants", "운영 권한이 있는 계정은 권한을 내려놓은 뒤 탈퇴할 수 있어요.");
 /// Password checks for one account (or one known device, or one sign-in) waiting or running at once: a burst for one
 /// account cannot fill the hashing queue everyone signs in through.
 pub const CHECKS_UNDER_WAY: u32 = 16;
@@ -265,8 +270,14 @@ async fn with_permissions(state: &AppState, user: &User) -> ApiResult<Value> {
             .bind(user.id)
             .fetch_one(&state.db)
             .await?;
+    let has_google: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM google_accounts WHERE user_id = $1)")
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await?;
     value["avatarUrl"] = json!(avatar);
     value["hasPassword"] = json!(has_password);
+    // Whether signing in with Google comes to this account (see google_login's linking).
+    value["hasGoogle"] = json!(has_google);
     Ok(value)
 }
 
@@ -739,7 +750,7 @@ pub(crate) async fn session(
 }
 
 /// Closes the realtime room and game sockets that rode on the sessions with these hashes.
-fn end_sockets(state: &AppState, hashes: &[String]) {
+pub(crate) fn end_sockets(state: &AppState, hashes: &[String]) {
     for hash in hashes {
         state.rooms.end_session(hash);
         state.games.end_session(hash);
@@ -1064,6 +1075,67 @@ pub async fn change_password(
     started_over(&state, &headers, response, &user, &token, started.seconds, Some(&device))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Leave {
+    /// The account's password, when it has one.
+    current_password: Option<String>,
+    /// Its own username typed out, when it signs in only through Google or Kakao.
+    username: Option<String>,
+}
+
+/// Removes the account `id` and everything kept for it: its island and 사주 home, what it wrote and was given, its
+/// 이웃, its sign-ins (the tables that name a member all go with the member). Answers the hashes of the sessions it
+/// had, whose sockets the caller closes once the removal is kept. An account that holds a grant is not removed: an
+/// operator lays the grant down first, so the last administrator cannot go this way.
+pub(crate) async fn erase_account(tx: &mut PgConnection, id: Uuid) -> ApiResult<Vec<String>> {
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(id).execute(&mut *tx).await?;
+    let granted: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM auth_tuples WHERE subject_type = 'user' AND subject_id = $1)")
+            .bind(id.to_string())
+            .fetch_one(&mut *tx)
+            .await?;
+    if granted {
+        return Err(HOLDS_GRANTS);
+    }
+    crate::rebac::forget_home(&mut *tx, id).await?;
+    let sessions: Vec<String> =
+        sqlx::query_scalar("SELECT token_hash FROM sessions WHERE user_id = $1").bind(id).fetch_all(&mut *tx).await?;
+    sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    Ok(sessions)
+}
+
+/// `POST /api/auth/leave` with `{currentPassword}`, or `{username}` for an account without a password: the signed-in
+/// account leaves 모개숲. Its island, 사주 home, guestbook lines, gifts and sign-ins are removed (see
+/// [`erase_account`]) and this browser is signed out. 204. A wrong password counts as it does for a password change.
+pub async fn leave(State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Leave>) -> ApiResult<Response> {
+    let (user, session) = signed_in(&state, &headers).await?.ok_or(LOGIN_REQUIRED)?;
+    if session.replaced {
+        return Err(LOGIN_REQUIRED);
+    }
+    let tries = format!("leave:{}", user.id);
+    rate_limit(&state, tries, LEAVES_PER_USER)?;
+    let passwordless: bool = sqlx::query_scalar("SELECT LEFT(password_hash, 1) = '!' FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await?;
+    if passwordless {
+        if body.username.as_deref().map(str::trim) != Some(user.username.as_str()) {
+            return Err(NAME_MISMATCH);
+        }
+    } else {
+        let password = body.current_password.filter(|password| plausible_password(password)).ok_or(WRONG_PASSWORD)?;
+        confirm_password(&state, &headers, &user, &session, password).await?;
+    }
+    let mut tx = state.db.begin().await?;
+    let sessions = erase_account(&mut tx, user.id).await?;
+    tx.commit().await?;
+    end_sockets(&state, &sessions);
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    send_session(&state, &headers, &mut response, "", 0)?;
+    Ok(response)
+}
+
 /// `GET /api/auth/me`, which the app asks each time it opens: who is signed in. A session whose expiry has come closer
 /// than [`SESSION_RENEW_BELOW`] is renewed to a full term here (never past [`SESSION_LIFETIME`] from its sign-in), and
 /// its cookie sent again with the new Max-Age, so a device in use stays signed in. A session presented under the
@@ -1218,7 +1290,8 @@ pub async fn verify_legacy_admin_before_migration(db: &PgPool, bootstrap: Option
 
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(600);
 /// Rows nothing reads any more: expired sessions, visit marks past any counter, and guestbook entries deleted a month ago.
-const CLEANUP: [&str; 4] = [
+const CLEANUP: [&str; 5] = [
+    "DELETE FROM google_link_requests WHERE state IN (SELECT state FROM google_link_requests WHERE expires_at < now() LIMIT 5000)",
     "DELETE FROM google_login_attempts WHERE state IN (SELECT state FROM google_login_attempts WHERE expires_at < now() LIMIT 5000)",
     "DELETE FROM sessions WHERE token_hash IN (SELECT token_hash FROM sessions WHERE expires_at < now() LIMIT 5000)",
     "DELETE FROM home_visits WHERE ctid IN (SELECT ctid FROM home_visits WHERE day < current_date - 120 LIMIT 5000)",

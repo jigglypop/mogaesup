@@ -61,11 +61,12 @@ export function ReportView({ report }: { report: ImportReport }) {
       {model && model.textures.length > 0 && (
         <div className="mg-admin-scroll">
           <table className="mg-table mg-admin-textures">
+            <caption className="mg-sr">텍스처</caption>
             <thead>
               <tr>
-                <th>텍스처</th>
-                <th>원본</th>
-                <th>웹용</th>
+                <th scope="col">텍스처</th>
+                <th scope="col">원본</th>
+                <th scope="col">웹용</th>
               </tr>
             </thead>
             <tbody>

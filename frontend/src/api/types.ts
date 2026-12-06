@@ -14,6 +14,8 @@ export type User = {
   permissions?: PermissionName[];
   /** Google-only accounts have no password to confirm for a password change or signing out other devices. */
   hasPassword?: boolean;
+  /** Signing in with Google comes to this account. */
+  hasGoogle?: boolean;
   /** The member's profile picture (a stored square JPEG); null or missing until they choose one. */
   avatarUrl?: string | null;
 };
@@ -24,6 +26,8 @@ export type Registration = Credentials & { displayName: string };
 export type PasswordChange = { currentPassword: string; newPassword: string };
 /** The account's current password, asked before an account-wide change such as signing out other devices. */
 export type PasswordConfirm = { currentPassword: string };
+/** `POST /api/auth/leave`: the password, or for an account without one its own username typed out. */
+export type Leave = { currentPassword: string } | { username: string };
 
 /** A single-use pass into a live room; `expiresAt` is in epoch seconds, a minute after issue. */
 export type RealtimeTicket = { ticket: string; expiresAt: number; user: User };

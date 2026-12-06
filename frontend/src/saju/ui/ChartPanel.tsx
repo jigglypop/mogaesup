@@ -37,6 +37,7 @@ export function ChartPanel({ profile, head, actions }: { profile: Profile; head?
           {actions && <div className="mg-saju-reading-actions">{actions}</div>}
         </div>
         <table className="mg-saju-pillars">
+          <caption className="mg-sr">사주 원국</caption>
           <thead>
             <tr>
               <td />
@@ -83,6 +84,7 @@ export function ChartPanel({ profile, head, actions }: { profile: Profile; head?
           ))}
         </ul>
         <table className="mg-saju-twelve">
+          <caption className="mg-sr">12신살</caption>
           <thead>
             <tr>
               <th scope="col">12신살</th>

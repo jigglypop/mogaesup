@@ -1,5 +1,5 @@
 .mg-photo-board { display: grid; gap: 8px; }
-.mg-photo-board h3 { margin: 0; color: var(--mg-ink); font-size: 14px; }
+.mg-photo-board h3 { margin: 0; color: var(--mg-ink); font-size: var(--mg-t-body); }
 .mg-photo-board-thumb { padding: 0; overflow: hidden; background: var(--mg-tint); border: 1px solid var(--mg-hair); border-radius: 12px; cursor: zoom-in; }
 .mg-photo-board-thumb img { display: block; width: 100%; height: auto; max-height: 180px; object-fit: contain; }
 .mg-photo-board-actions { display: flex; flex-wrap: wrap; gap: 6px; }
