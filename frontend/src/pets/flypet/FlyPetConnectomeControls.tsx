@@ -49,6 +49,8 @@ export interface FlyPetConnectomeControlsProps {
   disabled?: boolean;
   /** Optional hook called whenever a user triggers an action button (for syncing legacy controllers). */
   onAction?: (action: ActionCode) => void;
+  /** Optional hook called when the user fills the food bowl (e.g. to record daily server feed). */
+  onFillBowl?: () => void;
   /** Optional target coordinates in FlyPet metres for Treat / Fill Bowl (e.g. bowl position). */
   treatTarget?: readonly [number, number];
   /** Optional island peer invitation controls (enables in-yard peer play & Gen N+1 breeding). */
@@ -78,6 +80,7 @@ export function FlyPetConnectomeControls({
   plain = false,
   disabled = false,
   onAction,
+  onFillBowl,
   treatTarget,
   peerActive = false,
   peerPrimarch = 1,
@@ -86,6 +89,7 @@ export function FlyPetConnectomeControls({
 }: FlyPetConnectomeControlsProps) {
   const [xrayOpen, setXrayOpen] = useState(false);
   const [geneticsOpen, setGeneticsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [stage5Unlocked, setStage5Unlocked] = useState(false);
   const [langMode, setLangMode] = useState<LanguageMode>(defaultLangMode);
   const [chatInput, setChatInput] = useState('');
@@ -230,6 +234,7 @@ export function FlyPetConnectomeControls({
       const by = treatTarget?.[1] ?? 0.47;
       flyPetManager.fillFoodBowl(islandId, petId, bx, by, 1.0);
     });
+    onFillBowl?.();
   };
 
   const handleEmptyBowl = () => {
@@ -347,6 +352,10 @@ export function FlyPetConnectomeControls({
   const islandPeers = flyPetManager.getIslandPeers(islandId, petId);
   const canBreed = islandPeers.length > 0 && (snap?.peer_bond ?? 0) > 0.5;
   const visibleActions = isOwner ? ACTIONS : ACTIONS.filter((item) => item.guestAllowed);
+  const bowlHasFood = (snap?.food_amount ?? 0) > 0.05;
+  const bladderUrgent = Boolean(
+    snap && (snap.bladder > 0.55 || (snap.gaze_alert_target && snap.gaze_alert_target !== 'none')),
+  );
   const hasLiveCombo =
     Boolean(snap) &&
     ((snap?.ch_locomotion ?? 0) > 0 || (snap?.ch_posture ?? 0) > 0 || (snap?.ch_head_vocal ?? 0) > 0);
@@ -374,6 +383,18 @@ export function FlyPetConnectomeControls({
         </div>
         {isOwner && (
           <div className="flypet-control-group">
+            {plain && (
+              <button
+                type="button"
+                className={moreOpen ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                aria-pressed={moreOpen}
+                data-more-toggle
+                disabled={disabled}
+                onClick={() => setMoreOpen((open) => !open)}
+              >
+                더보기
+              </button>
+            )}
             <button
               type="button"
               className={geneticsOpen ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
@@ -413,89 +434,216 @@ export function FlyPetConnectomeControls({
         )}
       </div>
 
-      <div className="flypet-embed-actions" role="group" aria-label="교감">
-        {visibleActions.map((item) => (
-          <button
-            key={item.code}
-            type="button"
-            className="mg-btn is-small"
-            disabled={disabled}
-            data-flypet-action={item.code}
-            onClick={() => handleAction(item.code)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      {plain ? (
+        <>
+          <div className="flypet-embed-actions is-plain" role="group" aria-label="교감">
+            <button
+              type="button"
+              className="mg-btn is-small"
+              disabled={disabled}
+              data-flypet-action={ACTION.CALL}
+              onClick={() => handleAction(ACTION.CALL)}
+            >
+              부르기
+            </button>
+            <button
+              type="button"
+              className="mg-btn is-small"
+              disabled={disabled}
+              data-flypet-action={ACTION.PET}
+              onClick={() => handleAction(ACTION.PET)}
+            >
+              쓰다듬기
+            </button>
+            {isOwner && (
+              <>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled}
+                  data-flypet-v2={bowlHasFood ? 'empty-bowl' : 'fill-bowl'}
+                  onClick={bowlHasFood ? handleEmptyBowl : handleFillBowl}
+                >
+                  {bowlHasFood ? '밥 비우기' : '밥 채우기'}
+                </button>
+                {bladderUrgent && (
+                  <button
+                    type="button"
+                    className="mg-btn is-small is-good"
+                    disabled={disabled}
+                    data-flypet-v2="relieve"
+                    onClick={handleRelieve}
+                  >
+                    배변 해결
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mg-btn is-small is-good"
+                  disabled={disabled}
+                  data-flypet-clicker="reward"
+                  onClick={handleClickerReward}
+                >
+                  칭찬
+                </button>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled}
+                  data-flypet-clicker="correct"
+                  onClick={handleClickerCorrect}
+                >
+                  안돼
+                </button>
+              </>
+            )}
+          </div>
+          {isOwner && moreOpen && (
+            <div className="flypet-embed-actions flypet-embed-more" role="group" aria-label="추가 행동" data-more-actions>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-v2="toy-throw"
+                onClick={handleToyThrow}
+              >
+                장난감 던지기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-v2="toy-wiggle"
+                onClick={handleToyWiggle}
+              >
+                장난감 흔들기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-action={ACTION.TREAT}
+                onClick={() => handleAction(ACTION.TREAT)}
+              >
+                간식
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-action={ACTION.PLAY}
+                onClick={() => handleAction(ACTION.PLAY)}
+              >
+                놀아주기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-v2="relieve"
+                onClick={handleRelieve}
+              >
+                배변/산책 해결
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-action={ACTION.STARTLE}
+                onClick={() => handleAction(ACTION.STARTLE)}
+              >
+                놀래키기
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="flypet-embed-actions" role="group" aria-label="교감">
+            {visibleActions.map((item) => (
+              <button
+                key={item.code}
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-action={item.code}
+                onClick={() => handleAction(item.code)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
 
-      {isOwner && (
-        <div className="flypet-embed-actions" role="group" aria-label="생활 행동">
-          <button
-            type="button"
-            className="mg-btn is-small"
-            disabled={disabled}
-            data-flypet-v2="toy-throw"
-            onClick={handleToyThrow}
-          >
-            장난감 던지기
-          </button>
-          <button
-            type="button"
-            className="mg-btn is-small"
-            disabled={disabled}
-            data-flypet-v2="toy-wiggle"
-            onClick={handleToyWiggle}
-          >
-            장난감 흔들기
-          </button>
-          <button
-            type="button"
-            className="mg-btn is-small"
-            disabled={disabled}
-            data-flypet-v2="fill-bowl"
-            onClick={handleFillBowl}
-          >
-            밥그릇 채우기
-          </button>
-          <button
-            type="button"
-            className="mg-btn is-small"
-            disabled={disabled || (snap?.food_amount ?? 0) <= 0.01}
-            data-flypet-v2="empty-bowl"
-            onClick={handleEmptyBowl}
-          >
-            밥그릇 비우기
-          </button>
-          <button
-            type="button"
-            className="mg-btn is-small"
-            disabled={disabled}
-            data-flypet-v2="relieve"
-            onClick={handleRelieve}
-          >
-            배변/산책 해결
-          </button>
-          <button
-            type="button"
-            className="mg-btn is-small is-good"
-            disabled={disabled}
-            data-flypet-clicker="reward"
-            title={plain ? undefined : '최근 2.5초 이내 창발 동작 조합을 PAM 도파민으로 강화'}
-            onClick={handleClickerReward}
-          >
-            {plain ? '칭찬' : '딸깍! 칭찬'}
-          </button>
-          <button
-            type="button"
-            className="mg-btn is-small"
-            disabled={disabled}
-            data-flypet-clicker="correct"
-            title={plain ? undefined : '최근 2.5초 이내 원치 않는 동작을 부드럽게 억제'}
-            onClick={handleClickerCorrect}
-          >
-            안돼
-          </button>
-        </div>
+          {isOwner && (
+            <div className="flypet-embed-actions" role="group" aria-label="생활 행동">
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-v2="toy-throw"
+                onClick={handleToyThrow}
+              >
+                장난감 던지기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-v2="toy-wiggle"
+                onClick={handleToyWiggle}
+              >
+                장난감 흔들기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-v2="fill-bowl"
+                onClick={handleFillBowl}
+              >
+                밥그릇 채우기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled || (snap?.food_amount ?? 0) <= 0.01}
+                data-flypet-v2="empty-bowl"
+                onClick={handleEmptyBowl}
+              >
+                밥그릇 비우기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-v2="relieve"
+                onClick={handleRelieve}
+              >
+                배변/산책 해결
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small is-good"
+                disabled={disabled}
+                data-flypet-clicker="reward"
+                title="최근 2.5초 이내 창발 동작 조합을 PAM 도파민으로 강화"
+                onClick={handleClickerReward}
+              >
+                딸깍! 칭찬
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled}
+                data-flypet-clicker="correct"
+                title="최근 2.5초 이내 원치 않는 동작을 부드럽게 억제"
+                onClick={handleClickerCorrect}
+              >
+                안돼
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {(plain ? clickerNotice : clickerNotice || hasLiveCombo || hasHabits) && (

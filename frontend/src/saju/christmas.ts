@@ -75,7 +75,7 @@ export const christmasApi = {
 // The tree's own measure, in the island's metres about its foot: the scene draws it so and the card finds places by it.
 
 /** How tall the tree stands, how wide its boughs reach at their lowest, and how high above the ground those hang. */
-export const TREE = { height: 15, radius: 3.6, skirt: 2 } as const;
+export const TREE = { height: 6.2, radius: 1.65, skirt: 0.75 } as const;
 /** The boughs grow in tiers, each wider than the one above; gifts hang from the tips of each tier's hem. */
 export const TIERS = 7;
 /** Where the boughs end under the star. */
@@ -94,9 +94,9 @@ export function tierOf(tier: number): { hem: number; top: number; radius: number
 /** Gifts round each tier's hem, from the top: as many as its girth holds a hand apart. Together, every place a tree has. */
 const HEM_GIFTS = [7, 10, 14, 17, 21, 24, 27] as const;
 /** How large a gift on the tree is, in metres: large enough to be told from the tree's own baubles from across the 섬. */
-export const GIFT_SIZE = 0.78;
+export const GIFT_SIZE = 0.36;
 /** How far out from a hem's tips a gift hangs, clear of the needles. */
-const HANG_OUT = 0.4;
+const HANG_OUT = 0.22;
 /** How far from the trunk the tree reaches with its gifts on: its lowest hem and a gift hung from it. */
 export const TREE_REACH = tierOf(TIERS - 1).radius + HANG_OUT + GIFT_SIZE / 2 + 0.05;
 

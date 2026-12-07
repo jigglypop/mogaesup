@@ -21,7 +21,7 @@ import { flagDesignOf, itemId, MOST_ITEMS, useDecor } from './decor';
 import { forgetLegacyHome, readLegacyHome, useMinihome, type Minihome } from './minihome';
 import { profileOf, withHouse, type Profile } from './profile';
 import type { Resident } from './residents';
-import { chartPath, editPath, homePath, routeOf, villagePath, waveOf, ziweiPath } from './routes';
+import { chartPath, editPath, homePath, petPath, routeOf, villagePath, waveOf, ziweiPath } from './routes';
 import type { StageFlag } from './scene/Flag';
 import { DecorLayer } from './scene/Decor';
 import { BOARD_SPOT } from './scene/PhotoBoard';
@@ -33,7 +33,7 @@ import { HOME_BEACH } from './scene/surfBeach';
 import { ISLANDS } from './scene/terrain';
 import { BeachControls } from './ui/BeachControls';
 import { Walkers, type WalkerControl } from './scene/Walkers';
-import { useVillageRoom, type Action } from './live';
+import { SELF, useVillageRoom, type Action } from './live';
 import { TalkBar } from './ui/TalkBar';
 import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
@@ -42,6 +42,7 @@ import { CareGarden, type PeerGardenPet } from './scene/CareGarden';
 import { CARE_YARD } from './scene/estate/layout';
 import { buildBrocaInput, extractWordTokens, translateSpeech } from '../pets/flypet/brocaTranslator';
 import {
+  ACTION,
   flyPetManager,
   hashUserId,
   inferPresetFromBreed,
@@ -371,14 +372,16 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     },
     [username],
   );
+  const petPosRef = useRef<readonly [number, number] | null>(null);
   const aimAtPet = useCallback(() => {
-    stage.current?.focusItem({ x: CARE_YARD[0] + 0.4, z: CARE_YARD[1] }, 0.9);
+    const pos = petPosRef.current;
+    stage.current?.focusItem({ x: pos ? pos[0] : CARE_YARD[0] + 0.4, z: pos ? pos[1] : CARE_YARD[1] }, 0.9);
   }, []);
   const showPet = useCallback(() => {
+    navigate(petPath(username));
     setPanelOpen(true);
     aimAtPet();
-    requestAnimationFrame(() => document.getElementById(careCardId)?.scrollIntoView?.({ block: 'start' }));
-  }, [aimAtPet, careCardId, setPanelOpen]);
+  }, [aimAtPet, navigate, setPanelOpen, username]);
   const peerPets = useMemo<readonly PeerGardenPet[]>(() => {
     const pet = care.value?.pet;
     if (!peerActive || !pet) return [];
@@ -560,7 +563,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   // What the server makes for the built home from its birth: the reading of its chart, read once its tabs are opened,
   // and the picture of its island. The owner's are asked for here, and looked at again while they are being made and
   // shown: the reading on its tabs, the picture on the home's (and for the PDF on the reading's).
-  const tab = route.kind === 'home' && host && (chartShared || route.tab === 'home') ? route.tab : 'home';
+  const tab = route.kind === 'home' && host && (chartShared || route.tab === 'home' || route.tab === 'pet') ? route.tab : 'home';
 
   // The home's room: everyone signed in here walks its island as their own guardian dog, and what they say shows over
   // them. The viewer's dog walks where they press the island's ground.
@@ -622,6 +625,27 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   const ask = useCallback((action: Action) => {
     control.current.asked = { action, at: performance.now() };
   }, []);
+  const playOwnerCallMotion = useCallback(() => {
+    const pet = care.value?.pet;
+    if (!walking || trip.ride) return;
+    control.current.face = petPosRef.current ?? [CARE_YARD[0] + 0.4, CARE_YARD[1]];
+    control.current.asked = { action: 'wave', at: performance.now() };
+    control.current.callPulseAt = performance.now();
+    room.said.set(SELF, {
+      id: SELF,
+      text: pet ? `${pet.name}, 이리 와!` : '이리 와!',
+      until: Date.now() + 2600,
+    });
+  }, [care.value?.pet, walking, trip.ride, room.said]);
+  const handleCallPet = useCallback(() => {
+    playOwnerCallMotion();
+    const pet = care.value?.pet;
+    if (pet) {
+      flyPetManager.triggerAction(username, pet.id, ACTION.CALL, {
+        userIdHash: hashUserId(viewer?.id ?? null),
+      });
+    }
+  }, [playOwnerCallMotion, care.value?.pet, username, viewer?.id]);
   // Space jumps, wherever the page leaves the key to it.
   useEffect(() => {
     if (!walking || trip.ride) return undefined;
@@ -662,7 +686,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   }, [onHome, navigate, username, setPanelOpen]);
   const ownerId = view.isOwner ? view.profile.ownerId : null;
   const birth = host?.resident.birth ?? null;
-  const reading = useReading({ username, ownerId, birth, shown: route.kind === 'home' && tab !== 'home' });
+  const reading = useReading({ username, ownerId, birth, shown: route.kind === 'home' && (tab === 'chart' || tab === 'ziwei') });
   const drawn = useDrawn(world, username);
   const picture = usePicture({
     username,
@@ -763,6 +787,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                   islandId={username}
                   viewerId={viewer?.id ?? null}
                   targetRef={control}
+                  petPosRef={petPosRef}
                   peerPets={peerPets}
                   onSelectPet={showPet}
                 />
@@ -836,9 +861,9 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
             <Icon name="brush" /> <span>꾸미기</span>
           </button>
         )}
-        {host && !wide && route.kind === 'home' && route.tab === 'home' && (care.value?.pet || view.isOwner) && (
-          <button className="mg-btn mg-saju-pet-open" type="button" aria-controls={careCardId} data-dock-pet onClick={showPet}>
-            <Icon name="paw" /> <span>{care.value?.pet ? care.value.pet.name : '펫 입양'}</span>
+        {host && !wide && care.value?.pet && walking && !trip.ride && (
+          <button className="mg-btn mg-saju-pet-call" type="button" data-dock-call onClick={handleCallPet}>
+            <Icon name="paw" /> <span>부르기</span>
           </button>
         )}
         {/* The tree's button: whoever may hang a gift begins one with it; the owner is shown the tree's card. */}
@@ -848,7 +873,6 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           </button>
         )}
         {!wide && <ChristmasComposer desk={treeDesk} />}
-        {host && !wide && view.isOwner && <SavePicture name={host.resident.name} profile={host.profile} decor={islandDecor} />}
         <div className="mg-saju-zoom mg-glass" role="group" aria-label="화면">
           <button className="mg-icon-btn is-quiet" aria-label="축소" onClick={() => stage.current?.zoomBy(1 / ZOOM_STEP)}>
             <Icon name="minus" />
@@ -888,6 +912,11 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           <Link to={homePath(username)} aria-current={route.kind !== 'village' && tab === 'home' ? 'page' : undefined}>
             홈
           </Link>
+          {host && (
+            <Link to={petPath(username)} aria-current={tab === 'pet' ? 'page' : undefined}>
+              펫
+            </Link>
+          )}
           {host && chartShared && (
             <Link to={chartPath(username)} aria-current={tab === 'chart' ? 'page' : undefined}>
               사주보기
@@ -935,6 +964,22 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                 )}
               </section>
             </>
+          ) : tab === 'pet' && host ? (
+            <CareCard
+              key={`${username}:${viewer?.id ?? ''}:pet`}
+              id={careCardId}
+              mode="pet"
+              username={username}
+              ownerId={view.isOwner ? view.profile.ownerId : null}
+              viewerId={viewer?.id ?? null}
+              care={care}
+              onFocusPet={aimAtPet}
+              onCallPet={playOwnerCallMotion}
+              peerActive={peerActive}
+              peerPrimarch={peerPrimarch}
+              onTogglePeer={togglePeer}
+              onPeerPrimarchChange={changePeerPrimarch}
+            />
           ) : tab === 'chart' && host ? (
             <ChartPanel
               profile={host.profile}
@@ -957,17 +1002,12 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               chartShared={chartShared}
               care={
                 <CareCard
-                  key={`${username}:${viewer?.id ?? ''}`}
-                  id={careCardId}
+                  key={`${username}:${viewer?.id ?? ''}:plant`}
+                  mode="plant"
                   username={username}
                   ownerId={view.isOwner ? view.profile.ownerId : null}
                   viewerId={viewer?.id ?? null}
                   care={care}
-                  onFocusPet={aimAtPet}
-                  peerActive={peerActive}
-                  peerPrimarch={peerPrimarch}
-                  onTogglePeer={togglePeer}
-                  onPeerPrimarchChange={changePeerPrimarch}
                 />
               }
               season={treeDesk.tree && <ChristmasCard id={treeCardId} desk={treeDesk} />}
@@ -975,6 +1015,11 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               picture={
                 host && (
                   <PictureCard name={host.resident.name} state={picture} drawing={picture.drawing} owner={view.isOwner} onDraw={picture.draw} onReload={picture.reload} />
+                )
+              }
+              savePicture={
+                host && view.isOwner && (
+                  <SavePicture name={host.resident.name} profile={host.profile} decor={islandDecor} />
                 )
               }
               decor={

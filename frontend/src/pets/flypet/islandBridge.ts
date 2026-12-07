@@ -98,3 +98,134 @@ export function flyPetHeadingToYaw(headingRad: number): number {
 export function shortestAngleDelta(targetRad: number, currentRad: number): number {
   return Math.atan2(Math.sin(targetRad - currentRad), Math.cos(targetRad - currentRad));
 }
+
+export interface IslandRectObstacle {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface IslandRoamLimits {
+  /** Returns shoreline radius (metres from island center `(0, 0)`) at bearing `atan2(z, x)`. */
+  readonly shoreRadiusAt: (bearingRad: number) => number;
+  /** Keepout margin inside shoreline (metres). */
+  readonly shoreMargin: number;
+  /** Rectangular building footprints to stay clear of (e.g. main house). */
+  readonly rects?: readonly IslandRectObstacle[];
+  /** Circular static props (plant pot, bowl) to stay clear of. */
+  readonly circles?: readonly { readonly x: number; readonly z: number; readonly radius: number }[];
+}
+
+/**
+ * Clamp a free-roaming island pet position `(wx, wz)` inside the home island's shoreline
+ * while sliding smoothly around buildings and small yard obstacles (no tiny yard cage).
+ */
+export function clampPetToIsland(
+  wx: number,
+  wz: number,
+  limits: IslandRoamLimits,
+): [number, number] {
+  let x = wx;
+  let z = wz;
+
+  // 1. Keep outside rectangular building footprints (e.g., house plinth/porch)
+  if (limits.rects) {
+    for (const r of limits.rects) {
+      if (x > r.minX && x < r.maxX && z > r.minZ && z < r.maxZ) {
+        const dLeft = x - r.minX;
+        const dRight = r.maxX - x;
+        const dBack = z - r.minZ;
+        const dFront = r.maxZ - z;
+        const best = Math.min(dLeft, dRight, dBack, dFront);
+        if (best === dFront) z = r.maxZ;
+        else if (best === dBack) z = r.minZ;
+        else if (best === dLeft) x = r.minX;
+        else x = r.maxX;
+      }
+    }
+  }
+
+  // 2. Keep clear of small circular yard obstacles (plant pot, food bowl)
+  if (limits.circles) {
+    for (const obs of limits.circles) {
+      const ox = x - obs.x;
+      const oz = z - obs.z;
+      const dist = Math.hypot(ox, oz);
+      if (dist < obs.radius) {
+        if (dist > 1e-4) {
+          const push = obs.radius / dist;
+          x = obs.x + ox * push;
+          z = obs.z + oz * push;
+        } else {
+          x = obs.x + obs.radius;
+        }
+      }
+    }
+  }
+
+  // 3. Keep safely inside the island shoreline
+  const dist = Math.hypot(x, z);
+  if (dist > 1e-4) {
+    const bearing = Math.atan2(z, x);
+    const maxR = Math.max(2.0, limits.shoreRadiusAt(bearing) - limits.shoreMargin);
+    if (dist > maxR) {
+      const scale = maxR / dist;
+      x *= scale;
+      z *= scale;
+    }
+  }
+
+  return [x, z];
+}
+
+/**
+ * If the straight segment from `(ax, az)` to `(bx, bz)` crosses a rectangular building footprint,
+ * return an intermediate corner waypoint around the shorter side so a recalled pet steers around the house.
+ */
+export function steerAroundRects(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  rects: readonly IslandRectObstacle[],
+): [number, number] {
+  for (const r of rects) {
+    // Slab intersection test between segment A->B and rect [minX,maxX] x [minZ,maxZ]
+    const dx = bx - ax;
+    const dz = bz - az;
+    let tMin = 0;
+    let tMax = 1;
+    if (Math.abs(dx) < 1e-6) {
+      if (ax <= r.minX || ax >= r.maxX) continue;
+    } else {
+      let t1 = (r.minX - ax) / dx;
+      let t2 = (r.maxX - ax) / dx;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) continue;
+    }
+    if (Math.abs(dz) < 1e-6) {
+      if (az <= r.minZ || az >= r.maxZ) continue;
+    } else {
+      let t1 = (r.minZ - az) / dz;
+      let t2 = (r.maxZ - az) / dz;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tMin = Math.max(tMin, t1);
+      tMax = Math.min(tMax, t2);
+      if (tMin > tMax) continue;
+    }
+    if (tMax < 0.05 || tMin > 0.95) continue;
+
+    // Pick the nearer side corner (west vs east of house) to detour smoothly around it
+    const pad = 0.85;
+    const westX = r.minX - pad;
+    const eastX = r.maxX + pad;
+    const midZ = az > r.maxZ && bz < r.minZ ? r.minZ - pad : az < r.minZ && bz > r.maxZ ? r.maxZ + pad : (r.minZ + r.maxZ) * 0.5;
+    const westCost = Math.hypot(westX - ax, midZ - az) + Math.hypot(bx - westX, bz - midZ);
+    const eastCost = Math.hypot(eastX - ax, midZ - az) + Math.hypot(bx - eastX, bz - midZ);
+    return westCost <= eastCost ? [westX, midZ] : [eastX, midZ];
+  }
+  return [bx, bz];
+}

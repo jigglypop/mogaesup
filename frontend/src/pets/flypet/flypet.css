@@ -429,9 +429,20 @@
   gap: 6px;
 }
 
+.flypet-embed-more {
+  padding-top: 6px;
+  border-top: 1px dashed var(--mg-hair);
+}
+
 .flypet-embed-actions .mg-btn {
   flex: 1 1 auto;
   min-width: 58px;
+}
+
+.flypet-embed-actions.is-plain .mg-btn {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-inline: 10px;
 }
 
 .flypet-xray-toggle[aria-pressed='true'] {

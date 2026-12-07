@@ -176,10 +176,10 @@ const DOOR_X = 1;
 const HOUSE_AT: V2 = [0, -3];
 /** Open space beside the front lawn for the adopted dog, its bowl and the owner's flowerpot. */
 export const CARE_YARD: V2 = [-2.5, 3.35];
-/** Open lawn before the yard, beside the way to the door, kept clear all year: the Christmas tree stands there through December. */
-export const CHRISTMAS_TREE: V2 = [3.9, 8.9];
+/** Open side lawn set off to the front-left of the yard (clear of the house sightline), kept clear all year for the December Christmas tree. */
+export const CHRISTMAS_TREE: V2 = [-8.5, 10.5];
 /** How far from its foot the tree, with the gifts hung round its lowest boughs, keeps everything else. */
-export const CHRISTMAS_REACH = 4.8;
+export const CHRISTMAS_REACH = 2.4;
 /** How far apart the guardian's keepsakes need it to stand from anything: the dog and the furthest-reaching of them. */
 const GUARDIAN_REACH = 1.55;
 const QUARTER = Math.PI / 2;
@@ -406,7 +406,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   const treeAt = options.tree ?? CHRISTMAS_TREE;
   ground.take(...treeAt, CHRISTMAS_REACH);
   // Nothing tall grows just before it on the side the camera first looks from: the gifts on its near boughs are seen.
-  ground.take(treeAt[0] + 4.35, treeAt[1] + 4.35, 0.9);
+  ground.take(treeAt[0] + 2.1, treeAt[1] + 2.1, 0.6);
   const guardianAt = relative(3.3, 5.3);
   put({ id: 'day:guardian', kind: 'guardian', part: 'day', by: 'guardian', at: guardianAt, reach: GUARDIAN_REACH, facing: Math.PI / 4 });
   const emblemReach = profile.house.symbol === 'tree' ? 1.2 : 1.15;

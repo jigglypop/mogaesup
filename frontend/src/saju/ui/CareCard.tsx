@@ -5,10 +5,9 @@ import { petApi } from '../../api/endpoints';
 import type { PetBreed, PetSpecies } from '../../api/types';
 import { BreedPicture, PET_NAME_MAX, petNameOk } from '../../pets/AdoptPet';
 import { FlyPetConnectomeControls } from '../../pets/flypet/FlyPetConnectomeControls';
-import { ACTION, flyPetManager, hashUserId, type PrimarchId } from '../../pets/flypet/flypetClient';
+import { ACTION, flyPetManager, type ActionCode, type PrimarchId } from '../../pets/flypet/flypetClient';
 import { careApi, growthStep, plantNames, plantStage, type HomeCare, type PlantSpecies, type useHomeCare } from '../care';
 
-const BOWL_FLY_TARGET: readonly [number, number] = [0.85 / 0.72, 0.34 / 0.72];
 /** The animals a pet may be, in the order they are offered. */
 const SPECIES: readonly { id: PetSpecies; label: string }[] = [
   { id: 'dog', label: '강아지' },
@@ -18,32 +17,41 @@ const SPECIES: readonly { id: PetSpecies; label: string }[] = [
 
 export function CareCard({
   id,
+  mode = 'all',
   username,
   ownerId,
   viewerId = null,
   care,
   onFocusPet,
+  onCallPet,
   peerActive = false,
   peerPrimarch = 1,
   onTogglePeer,
   onPeerPrimarchChange,
 }: {
   id?: string;
+  /** Which section(s) to render: dedicated `'pet'` tab, `'plant'` card in Home, or `'all'` combined. */
+  mode?: 'all' | 'pet' | 'plant';
   username: string;
   ownerId: string | null;
   viewerId?: string | null;
   care: ReturnType<typeof useHomeCare>;
   onFocusPet?: () => void;
+  /** Called whenever the user invokes `부르기` (`ACTION.CALL`) so the owner's avatar performs the call motion. */
+  onCallPet?: () => void;
   peerActive?: boolean;
   peerPrimarch?: PrimarchId;
   onTogglePeer?: () => void;
   onPeerPrimarchChange?: (presetId: PrimarchId) => void;
 }) {
+  const showPet = mode !== 'plant';
+  const showPlant = mode !== 'pet';
   const state = care.value;
   const [breeds, setBreeds] = useState<PetBreed[]>([]);
   const [kind, setKind] = useState<PetSpecies>('dog');
   const [breedId, setBreedId] = useState('');
   const [name, setName] = useState('');
+  const [manageOpen, setManageOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState('');
   const [confirmRelease, setConfirmRelease] = useState(false);
@@ -58,7 +66,7 @@ export function CareCard({
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  const needsBreeds = !!ownerId && !!state && !state.pet;
+  const needsBreeds = showPet && !!ownerId && !!state && !state.pet;
   useEffect(() => {
     if (!needsBreeds) return;
     const controller = new AbortController();
@@ -87,6 +95,7 @@ export function CareCard({
 
   const pet = state?.pet, plant = state?.plant;
   useEffect(() => {
+    setManageOpen(false);
     setRenaming(false);
     setConfirmRelease(false);
     setRenameText(pet?.name ?? '');
@@ -97,19 +106,41 @@ export function CareCard({
   const activeKind = kinds.length > 0 && !kinds.some(item => item.id === kind) ? kinds[0]!.id : kind;
   const offered = breeds.filter(item => (item.species ?? 'dog') === activeKind);
   const breed = offered.find(item => item.id === breedId) || offered[0];
-  if (state && !ownerId && !pet && !plant && !state.lastHarvest) return null;
-  return <section id={id} className="mg-saju-card mg-saju-care" aria-label="펫과 식물">
+
+  if (mode === 'plant' && state && !ownerId && !plant && !state.lastHarvest) return null;
+  if (mode === 'all' && state && !ownerId && !pet && !plant && !state.lastHarvest) return null;
+
+  const heading = mode === 'pet' ? (ownerId ? '내 펫' : '섬의 펫') : mode === 'plant' ? '식물' : '펫과 식물';
+
+  const handleConnectomeAction = (code: ActionCode) => {
+    if (code === ACTION.CALL) {
+      onCallPet?.();
+      return;
+    }
+    if (code === ACTION.PET && ownerId && pet && !pet.pattedToday) {
+      void change(() => careApi.change(ownerId, { action: 'pat', petId: pet.id }));
+    }
+  };
+
+  const handleConnectomeFillBowl = () => {
+    if (ownerId && pet && !pet.fedToday) {
+      void change(() => careApi.change(ownerId, { action: 'feed', petId: pet.id }));
+    }
+  };
+
+  return <section id={id} className="mg-saju-card mg-saju-care" aria-label={heading}>
     <div className="mg-care-head">
-      <h2 className="mg-heading">펫과 식물</h2>
-      {pet && onFocusPet && (
+      <h2 className="mg-heading">{heading}</h2>
+      {showPet && pet && onFocusPet && (
         <button type="button" className="mg-btn is-small" data-focus-pet onClick={onFocusPet}>
-          마당에서 보기
+          펫 보기
         </button>
       )}
     </div>
     {!state && !problem && <p role="status">돌봄 기록 불러오는 중…</p>}
     {problem && <p className="mg-error" role="alert">{problem} <button type="button" className="mg-btn is-small" disabled={busy} onClick={refresh}>다시 확인</button></p>}
-    {pet && <div className="mg-care-item">
+    {mode === 'pet' && state && !ownerId && !pet && <p className="mg-muted">아직 이 섬에 펫이 없어요.</p>}
+    {showPet && pet && <div className="mg-care-item">
       <div className="mg-care-summary">
         <span className="mg-care-picture"><BreedPicture key={pet.id} breed={pet} /></span>
         <div className="mg-care-who">
@@ -127,7 +158,10 @@ export function CareCard({
                   await petApi.update({ name: nextName, expectedOwnerId: ownerId, petId: pet.id });
                   return careApi.read(username);
                 }).then(() => {
-                  if (alive.current) setRenaming(false);
+                  if (alive.current) {
+                    setRenaming(false);
+                    setManageOpen(false);
+                  }
                 });
               }}
             >
@@ -147,33 +181,19 @@ export function CareCard({
             <div className="mg-care-title-row">
               <h3>{pet.name} <small>{pet.breed}</small></h3>
               {ownerId && (
-                <div className="mg-care-manage">
-                  <button
-                    type="button"
-                    className="mg-btn is-small"
-                    data-pet-rename
-                    disabled={busy}
-                    onClick={() => {
-                      setRenameText(pet.name);
-                      setConfirmRelease(false);
-                      setRenaming(true);
-                    }}
-                  >
-                    이름 변경
-                  </button>
-                  <button
-                    type="button"
-                    className="mg-btn is-small"
-                    data-pet-release
-                    disabled={busy}
-                    onClick={() => {
-                      setRenaming(false);
-                      setConfirmRelease((v) => !v);
-                    }}
-                  >
-                    떠나보내기
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  className={manageOpen ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  aria-expanded={manageOpen}
+                  data-pet-manage
+                  disabled={busy}
+                  onClick={() => {
+                    setManageOpen((v) => !v);
+                    setConfirmRelease(false);
+                  }}
+                >
+                  관리
+                </button>
               )}
             </div>
           )}
@@ -181,6 +201,36 @@ export function CareCard({
           <p>{pet.fedToday ? '오늘 먹이 먹음' : '오늘 먹이 기다리는 중'} · {pet.pattedToday ? '오늘 쓰다듬음' : '오늘 쓰다듬기 전'}</p>
         </div>
       </div>
+
+      {manageOpen && !renaming && ownerId && (
+        <div className="mg-care-actions mg-care-manage" data-pet-manage-panel>
+          <button
+            type="button"
+            className="mg-btn is-small"
+            data-pet-rename
+            disabled={busy}
+            onClick={() => {
+              setRenameText(pet.name);
+              setConfirmRelease(false);
+              setRenaming(true);
+            }}
+          >
+            이름 변경
+          </button>
+          <button
+            type="button"
+            className="mg-btn is-small"
+            data-pet-release
+            disabled={busy}
+            onClick={() => {
+              setRenaming(false);
+              setConfirmRelease((v) => !v);
+            }}
+          >
+            떠나보내기
+          </button>
+        </div>
+      )}
 
       {confirmRelease && ownerId && (
         <div className="mg-care-confirm" role="alertdialog" aria-label="떠나보내기 확인" data-pet-release-confirm>
@@ -214,26 +264,10 @@ export function CareCard({
           className="mg-btn is-small"
           disabled={busy || pet.fedToday}
           onClick={() => {
-            flyPetManager.fillFoodBowl(username, pet.id, BOWL_FLY_TARGET[0], BOWL_FLY_TARGET[1], 1.0);
-            flyPetManager.triggerAction(username, pet.id, ACTION.TREAT, {
-              targetX: BOWL_FLY_TARGET[0],
-              targetY: BOWL_FLY_TARGET[1],
-              userIdHash: hashUserId(viewerId ?? ownerId),
-            });
+            flyPetManager.fillFoodBowl(username, pet.id, 0, 0, 1.0);
             void change(() => careApi.change(ownerId, { action: 'feed', petId: pet.id }));
           }}
         >먹이 주기</button>
-        <button
-          type="button"
-          className="mg-btn is-small"
-          disabled={busy || pet.pattedToday}
-          onClick={() => {
-            flyPetManager.triggerAction(username, pet.id, ACTION.PET, {
-              userIdHash: hashUserId(viewerId ?? ownerId),
-            });
-            void change(() => careApi.change(ownerId, { action: 'pat', petId: pet.id }));
-          }}
-        >쓰다듬기</button>
       </div>}
       <FlyPetConnectomeControls
         islandId={username}
@@ -245,7 +279,8 @@ export function CareCard({
         isOwner={!!ownerId}
         defaultLangMode="broca"
         plain
-        treatTarget={BOWL_FLY_TARGET}
+        onAction={handleConnectomeAction}
+        onFillBowl={handleConnectomeFillBowl}
         peerActive={peerActive}
         peerPrimarch={peerPrimarch}
         onTogglePeer={ownerId ? onTogglePeer : undefined}
@@ -293,15 +328,15 @@ export function CareCard({
         <button className="mg-btn is-small is-primary" disabled={busy || !breed || !petNameOk(name)}>입양하기</button>
       </div>
     </form>}
-    {plant && <div className="mg-care-item">
+    {showPlant && plant && <div className="mg-care-item">
       <h3>{plantNames[plant.species]} <small>{plantStage(plant)}</small></h3>
       <p>물 준 날 {plant.wateredDays}일 · {growthStep(plant.wateredDays) === 4 ? '수확할 때예요' : plant.wateredToday ? '오늘 물 줌' : '오늘 물 주기 전'}</p>
       {ownerId && <div className="mg-care-actions">{growthStep(plant.wateredDays) === 4
         ? <button type="button" className="mg-btn is-small" disabled={busy} onClick={() => void change(() => careApi.change(ownerId, { action: 'harvest', plantId: plant.id }))}>수확하기</button>
         : <button type="button" className="mg-btn is-small" disabled={busy || plant.wateredToday} onClick={() => void change(() => careApi.change(ownerId, { action: 'water', plantId: plant.id }))}>물 주기</button>}</div>}
     </div>}
-    {state?.lastHarvest && <p>{state.lastHarvest.today ? '오늘' : state.lastHarvest.date} 수확 · {state.lastHarvest.species === 'sunflower' ? '해바라기 씨' : '방울토마토'}</p>}
-    {state && ownerId && !plant && <div className="mg-care-item">
+    {showPlant && state?.lastHarvest && <p>{state.lastHarvest.today ? '오늘' : state.lastHarvest.date} 수확 · {state.lastHarvest.species === 'sunflower' ? '해바라기 씨' : '방울토마토'}</p>}
+    {showPlant && state && ownerId && !plant && <div className="mg-care-item">
       <h3>식물 심기</h3>
       <div className="mg-care-actions"><select aria-label="씨앗 종류" className="mg-field" value={species} disabled={busy} onChange={event => setSpecies(event.target.value as PlantSpecies)}>
         <option value="sunflower">해바라기</option><option value="tomato">방울토마토</option>

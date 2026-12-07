@@ -654,6 +654,7 @@ interface ManagedPetRecord {
   pet: FlyPet;
   refs: number;
   snapshot: FlyPetSnapshot | null;
+  foodAmount: number;
   phenotype: PetPhenotype | null;
   savedBytes: number | null;
   pulse: FlyPetActionPulse | null;
@@ -669,7 +670,7 @@ interface ManagedPetRecord {
 }
 
 const DEFAULT_PULSE_MS: Readonly<Record<number, number>> = {
-  [ACTION.CALL]: 1200,
+  [ACTION.CALL]: 4500,
   [ACTION.PET]: 1400,
   [ACTION.TREAT]: 1600,
   [ACTION.PLAY]: 1400,
@@ -783,6 +784,7 @@ export class FlyPetManager {
       pet,
       refs: 1,
       snapshot: null,
+      foodAmount: 0,
       phenotype: readPetPhenotype(pet),
       savedBytes,
       pulse: pendingPulse,
@@ -893,6 +895,7 @@ export class FlyPetManager {
     ) as FlyPetSnapshot;
 
     record.snapshot = snap;
+    record.foodAmount = snap.food_amount;
     if (input.externalLoop) {
       record.lastExternalStepMs = nowMs;
     }
@@ -955,6 +958,31 @@ export class FlyPetManager {
     this.notify(record);
   }
 
+  /** Return the currently active queued pulse action (e.g. `ACTION.CALL`), or `null` if idle/expired. */
+  getActivePulseAction(islandId: string, petId: string, nowMs?: number): { action: ActionCode; untilMs: number } | null {
+    const key = this.keyOf(islandId, petId);
+    const pulse = this.pets.get(key)?.pulse ?? this.pendingPulses.get(key) ?? null;
+    if (!pulse) return null;
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    if (now >= pulse.untilMs) return null;
+    return { action: pulse.action, untilMs: pulse.untilMs };
+  }
+
+  /** Rebase the WASM pet's local 2D coordinates without losing heading, memory, valence, or habits. */
+  recenterLocalPosition(islandId: string, petId: string, x: number, y: number, heading: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    record.pet.reset_position(x, y, heading);
+  }
+
+  /** Update the food bowl's local coordinates while preserving its current kibble fill level. */
+  syncFoodBowlCoords(islandId: string, petId: string, x: number, y: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const amt = record.snapshot ? record.snapshot.food_amount : record.foodAmount;
+    record.pet.set_food_bowl(x, y, amt);
+  }
+
   /** Throw a toy to `(x, y)` with initial speed (m/s) to drive LC10a visual hunting. */
   throwToy(islandId: string, petId: string, x: number, y: number, speed = 2.2): void {
     const record = this.pets.get(this.keyOf(islandId, petId));
@@ -982,12 +1010,14 @@ export class FlyPetManager {
   fillFoodBowl(islandId: string, petId: string, x: number, y: number, amount = 1.0): void {
     const record = this.pets.get(this.keyOf(islandId, petId));
     if (!record) return;
-    record.pet.set_food_bowl(x, y, amount);
+    const clamped = Math.max(0, Math.min(1, amount));
+    record.pet.set_food_bowl(x, y, clamped);
+    record.foodAmount = clamped;
     if (record.snapshot) {
       record.snapshot = {
         ...record.snapshot,
-        food_amount: Math.max(0, Math.min(1, amount)),
-        ...(amount <= 0.01 ? { sez_active: false } : {}),
+        food_amount: clamped,
+        ...(clamped <= 0.01 ? { sez_active: false } : {}),
       };
     }
     record.dirty = true;

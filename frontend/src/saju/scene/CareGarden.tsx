@@ -23,11 +23,12 @@ import {
   type PrimarchId,
 } from '../../pets/flypet/flypetClient';
 import {
+  clampPetToIsland,
   flyPetHeadingToYaw,
-  flyPetToIslandWorld,
-  islandWorldToFlyPet,
   shortestAngleDelta,
-  type IslandYardBounds,
+  steerAroundRects,
+  type IslandRectObstacle,
+  type IslandRoamLimits,
 } from '../../pets/flypet/islandBridge';
 import { BirdModel } from '../../pets/flypet/BirdModel';
 import { PetMotion, computeEmergentChannelDelta, drivePetRig, type PetMotionSignals } from '../../pets/flypet/petMotion';
@@ -42,27 +43,55 @@ import { loadDecorModel } from './decorModel';
 import { CARE_YARD } from './estate/layout';
 import { useStill } from './parts';
 import { MOVING } from './Static';
+import { ISLANDS, shoreAt } from './terrain';
 import type { WalkerControl } from './Walkers';
 import { usePhotoAsset } from './works';
 
-// The owner's pet and potted plant in the front lawn: the pet is driven by the FlyWire v783 352-neuron connectome
-// WASM engine (with a safe random-walk patrol fallback before WASM initializes or on load failure).
+// The owner's pet and potted plant: the pet spawns beside its bowl in the front lawn, then freely roams across the
+// whole home island via a sliding local connectome frame (never trapped inside a tiny yard box).
 const PET_SPOT: V3 = [CARE_YARD[0] + 0.4, 0, CARE_YARD[1]];
 const PLANT_SPOT: V3 = [CARE_YARD[0] - 0.58, 0, CARE_YARD[1]];
 const BOWL_SPOT: V3 = [CARE_YARD[0] + 0.85, 0, CARE_YARD[1] + 0.34];
+/** Standpoint right in front of the food bowl so the pet's snout reaches into the kibble without clipping the bowl mesh. */
+const BOWL_EAT_SPOT: V3 = [BOWL_SPOT[0] - 0.28, 0, BOWL_SPOT[2] + 0.14];
 const PAD_SPOT: V3 = [CARE_YARD[0] + 1.32, 0, CARE_YARD[1] - 0.52];
 
-const YARD_BOUNDS: IslandYardBounds = {
-  originX: CARE_YARD[0],
-  originZ: CARE_YARD[1],
-  worldPerFlyMeter: 0.72,
-  radiusX: 2.25,
-  radiusZ: 1.95,
-  obstacles: [
-    { x: PLANT_SPOT[0], z: PLANT_SPOT[2], radius: 0.62 },
-    { x: BOWL_SPOT[0], z: BOWL_SPOT[2], radius: 0.46 },
+/** Island metres per 1 FlyPet local metre (sliding anchor keeps connectome near `(0, 0)` across the full 60 m island). */
+const WORLD_PER_FLY = 0.92;
+const LOCAL_TARGET_MAX = 3.15;
+const FOLLOW_NOTICE_RANGE = 13.0;
+const RECALL_MAX_SECONDS = 9.5;
+const EAT_DRIVE_MAX_SECONDS = 14.0;
+const SEZ_START_HUNGER = 0.18;
+const SEZ_STOP_HUNGER = 0.045;
+
+/** Main house plinth + porch keepout so pets smoothly walk around the house rather than clipping through walls. */
+const HOUSE_RECTS: readonly IslandRectObstacle[] = [
+  { minX: -3.7, maxX: 3.7, minZ: -6.2, maxZ: 1.0 },
+];
+
+const ISLAND_ROAM_LIMITS: IslandRoamLimits = {
+  shoreRadiusAt: (bearing) => shoreAt(ISLANDS.home, bearing),
+  shoreMargin: 2.6,
+  rects: HOUSE_RECTS,
+  circles: [
+    { x: PLANT_SPOT[0], z: PLANT_SPOT[2], radius: 0.58 },
+    // Small radius (0.20 m) keeps the pet from walking straight through the bowl mesh while letting it stand at BOWL_EAT_SPOT (0.31 m).
+    { x: BOWL_SPOT[0], z: BOWL_SPOT[2], radius: 0.20 },
   ],
 };
+
+/** Project a world `(wx, wz)` target into the pet's sliding local connectome plane, preserving exact direction. */
+function worldToSlidingLocal(wx: number, wz: number, anchorX: number, anchorZ: number): [number, number] {
+  const fx = (wx - anchorX) / WORLD_PER_FLY;
+  const fy = (wz - anchorZ) / WORLD_PER_FLY;
+  const d = Math.hypot(fx, fy);
+  if (d > LOCAL_TARGET_MAX) {
+    const s = LOCAL_TARGET_MAX / d;
+    return [fx * s, fy * s];
+  }
+  return [fx, fy];
+}
 
 const HIT_BOX = new BoxGeometry(0.85, 0.85, 0.85);
 const TOY_GEO = new SphereGeometry(0.085, 14, 12);
@@ -396,6 +425,7 @@ function RoamingPet({
   wateredSignal,
   primarchId,
   spawnSpot = PET_SPOT,
+  petPosRef,
   onSelect,
 }: {
   pet: NonNullable<HomeCare['pet']>;
@@ -405,6 +435,7 @@ function RoamingPet({
   wateredSignal: number;
   primarchId?: PrimarchId;
   spawnSpot?: V3;
+  petPosRef?: RefObject<readonly [number, number] | null>;
   onSelect?: () => void;
 }) {
   const still = useStill();
@@ -443,7 +474,6 @@ function RoamingPet({
     let live = true;
     let acquired = false;
     let unsub: (() => void) | null = null;
-    const initialFly = islandWorldToFlyPet(spawnSpot[0], spawnSpot[2], YARD_BOUNDS);
     void flyPetManager
       .init()
       .then(() => {
@@ -452,8 +482,9 @@ function RoamingPet({
           breed: pet.breed,
           preset,
           displayName: pet.name,
-          initialPos: initialFly,
+          initialPos: [0, 0],
         });
+        flyPetManager.recenterLocalPosition(islandId, pet.id, 0, 0, 0.35);
         if (primarchId !== undefined) {
           flyPetManager.applyPrimarch(islandId, pet.id, primarchId);
         }
@@ -475,11 +506,13 @@ function RoamingPet({
         };
         syncPheno();
         unsub = flyPetManager.subscribe(islandId, pet.id, syncPheno);
-        const [padX, padY] = islandWorldToFlyPet(PAD_SPOT[0], PAD_SPOT[2], YARD_BOUNDS);
+        const [padX, padY] = worldToSlidingLocal(PAD_SPOT[0], PAD_SPOT[2], spawnSpot[0], spawnSpot[2]);
         flyPetManager.setPadPos(islandId, pet.id, padX, padY);
+        const [bx, by] = worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], spawnSpot[0], spawnSpot[2]);
         if (pet.fedToday) {
-          const [bx, by] = islandWorldToFlyPet(BOWL_SPOT[0], BOWL_SPOT[2], YARD_BOUNDS);
           flyPetManager.fillFoodBowl(islandId, pet.id, bx, by, 0.6);
+        } else {
+          flyPetManager.syncFoodBowlCoords(islandId, pet.id, bx, by);
         }
         acquired = true;
         wasmBound.current = true;
@@ -604,6 +637,8 @@ function RoamingPet({
   const roam = useRef({
     x: spawnSpot[0],
     z: spawnSpot[2],
+    anchorX: spawnSpot[0],
+    anchorZ: spawnSpot[2],
     altitudeY: species.habitat.minY,
     yaw: 0.35,
     goalX: spawnSpot[0],
@@ -612,6 +647,11 @@ function RoamingPet({
     wait: 1.4,
     hop: 0,
     celebrate: 0,
+    recall: 0,
+    lastCallUntilMs: 0,
+    eatDrive: 0,
+    prevFoodAmount: pet.fedToday ? 0.6 : 0,
+    wasEating: false,
     bellyBlend: 0,
     cuddleBlend: 0,
     nudgeBlend: 0,
@@ -628,13 +668,9 @@ function RoamingPet({
     const newlyPat = pet.pattedToday && !state.prevPat;
     const watered = wateredSignal > state.prevWater;
     if (newlyFed) {
-      const [bx, by] = islandWorldToFlyPet(BOWL_SPOT[0], BOWL_SPOT[2], YARD_BOUNDS);
+      const [bx, by] = worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], state.anchorX, state.anchorZ);
       flyPetManager.fillFoodBowl(islandId, pet.id, bx, by, 1.0);
-      flyPetManager.triggerAction(islandId, pet.id, ACTION.TREAT, {
-        targetX: bx,
-        targetY: by,
-        userIdHash,
-      });
+      state.eatDrive = EAT_DRIVE_MAX_SECONDS;
     }
     if (newlyPat) {
       flyPetManager.triggerAction(islandId, pet.id, ACTION.PET, { userIdHash });
@@ -643,7 +679,7 @@ function RoamingPet({
       state.celebrate = 1.8;
       state.wait = 0.25;
       if (watered) {
-        const [px, py] = islandWorldToFlyPet(PLANT_SPOT[0] + 0.52, PLANT_SPOT[2] + 0.42, YARD_BOUNDS);
+        const [px, py] = worldToSlidingLocal(PLANT_SPOT[0] + 0.52, PLANT_SPOT[2] + 0.42, state.anchorX, state.anchorZ);
         flyPetManager.triggerAction(islandId, pet.id, ACTION.CALL, {
           targetX: px,
           targetY: py,
@@ -665,16 +701,18 @@ function RoamingPet({
     return roam.current.seed / 4294967296;
   };
 
+  /** Pick an exploratory destination across the wide island meadow & paths (well beyond the small front yard). */
   const pickGoal = () => {
-    const radius = moodBoost > 0 ? 1.38 : 0.92;
-    for (let attempt = 0; attempt < 8; attempt++) {
+    const baseRadius = moodBoost > 0 ? 10.5 : 8.5;
+    for (let attempt = 0; attempt < 12; attempt++) {
       const angle = nextRandom() * Math.PI * 2;
-      const dist = 0.38 + Math.sqrt(nextRandom()) * (radius - 0.38);
-      const gx = CARE_YARD[0] + Math.cos(angle) * dist;
-      const gz = CARE_YARD[1] + Math.sin(angle) * dist * 0.85;
-      const farPlant = Math.hypot(gx - PLANT_SPOT[0], gz - PLANT_SPOT[2]) > 0.62;
-      const farBowl = Math.hypot(gx - BOWL_SPOT[0], gz - BOWL_SPOT[2]) > 0.46;
-      if (farPlant && farBowl) return [gx, gz] as const;
+      const dist = 1.6 + Math.sqrt(nextRandom()) * (baseRadius - 1.6);
+      const rawX = 0 + Math.cos(angle) * dist;
+      const rawZ = 4.6 + Math.sin(angle) * dist * 0.92;
+      const [gx, gz] = clampPetToIsland(rawX, rawZ, ISLAND_ROAM_LIMITS);
+      if (Math.hypot(gx - roam.current.x, gz - roam.current.z) > 1.4) {
+        return [gx, gz] as const;
+      }
     }
     return [PET_SPOT[0], PET_SPOT[2]] as const;
   };
@@ -700,6 +738,15 @@ function RoamingPet({
     const state = roam.current;
     const t = clock.elapsedTime;
     if (state.celebrate > 0) state.celebrate = Math.max(0, state.celebrate - delta);
+    if (state.recall > 0) state.recall = Math.max(0, state.recall - delta);
+    if (state.eatDrive > 0) state.eatDrive = Math.max(0, state.eatDrive - delta);
+
+    const walkerAt = targetRef?.current?.at ?? null;
+    const activePulse = flyPetManager.getActivePulseAction(islandId, pet.id);
+    if (activePulse && activePulse.action === ACTION.CALL && activePulse.untilMs !== state.lastCallUntilMs) {
+      state.lastCallUntilMs = activePulse.untilMs;
+      state.recall = RECALL_MAX_SECONDS;
+    }
 
     // What the motion layer reads this frame (the engine's snapshot, or the patrol standing in for it), and the hop of
     // a pet just fed or patted, as a share of its height.
@@ -708,33 +755,104 @@ function RoamingPet({
     let bubbleMode: 'none' | 'vocal' | 'sleep' | 'eat' | 'alert' | 'toy' | 'dart' = 'none';
 
     const canUseWasm = wasmBound.current && flyPetManager.has(islandId, pet.id);
+    const prevSnap = canUseWasm ? flyPetManager.getSnapshot(islandId, pet.id) : null;
+    const liveFoodAmount = prevSnap?.food_amount ?? 0;
+    if (liveFoodAmount > state.prevFoodAmount + 0.05) {
+      state.eatDrive = EAT_DRIVE_MAX_SECONDS;
+    } else if (activePulse?.action === ACTION.TREAT && liveFoodAmount > 0.01) {
+      state.eatDrive = Math.max(state.eatDrive, EAT_DRIVE_MAX_SECONDS);
+    }
+    if (liveFoodAmount <= 0.01 || (prevSnap && prevSnap.hunger <= SEZ_STOP_HUNGER && !prevSnap.sez_active)) {
+      state.eatDrive = 0;
+    }
+    state.prevFoodAmount = liveFoodAmount;
+
+    const arrivalDist = Math.max(0.95, species.defaultParams.r_target * WORLD_PER_FLY + 0.55);
+    const distToOwner = walkerAt ? Math.hypot(walkerAt[0] - state.x, walkerAt[2] - state.z) : Infinity;
+
+    // Clear active recall gracefully once the pet runs up beside the owner and celebrate!
+    if (state.recall > 0 && walkerAt && distToOwner <= arrivalDist) {
+      state.recall = 0;
+      state.celebrate = Math.max(state.celebrate, 1.25);
+      state.wait = 1.6;
+      if (canUseWasm && !flyPetManager.getSpeech(islandId, pet.id)) {
+        flyPetManager.setSpeech(islandId, pet.id, species.vocalText, 'pure', 2200);
+      }
+    }
+
+    const recalling = state.recall > 0 && !!walkerAt;
+    const wantsFood =
+      prevSnap !== null &&
+      liveFoodAmount > 0.01 &&
+      (prevSnap.sez_active ||
+        prevSnap.hunger >= SEZ_START_HUNGER ||
+        (state.eatDrive > 0 && prevSnap.hunger > SEZ_STOP_HUNGER));
+    const hungryForBowl = !recalling && wantsFood;
+    const distToBowl = Math.hypot(BOWL_EAT_SPOT[0] - state.x, BOWL_EAT_SPOT[2] - state.z);
+    const atBowl = hungryForBowl && distToBowl <= 0.16;
+    const followingOwner = !recalling && !hungryForBowl && !!walkerAt && distToOwner <= FOLLOW_NOTICE_RANGE;
+
+    let rawGoalX: number;
+    let rawGoalZ: number;
+    if (recalling && walkerAt) {
+      rawGoalX = walkerAt[0];
+      rawGoalZ = walkerAt[2];
+      state.goalX = rawGoalX;
+      state.goalZ = rawGoalZ;
+      state.wait = 0.8;
+    } else if (hungryForBowl) {
+      rawGoalX = BOWL_EAT_SPOT[0];
+      rawGoalZ = BOWL_EAT_SPOT[2];
+    } else if (followingOwner && walkerAt) {
+      rawGoalX = walkerAt[0];
+      rawGoalZ = walkerAt[2];
+      state.wait = 0.8;
+    } else {
+      state.wait -= delta;
+      if (state.wait <= 0 || Math.hypot(state.goalX - state.x, state.goalZ - state.z) < 0.75) {
+        [state.goalX, state.goalZ] = pickGoal();
+        state.wait = (moodBoost > 0 ? 3.0 : 4.2) + nextRandom() * 3.8;
+      }
+      rawGoalX = state.goalX;
+      rawGoalZ = state.goalZ;
+    }
+
+    const [steerX, steerZ] = steerAroundRects(state.x, state.z, rawGoalX, rawGoalZ, HOUSE_RECTS);
+
     const snap = canUseWasm
       ? (() => {
-          const walkerAt = targetRef?.current?.at;
-          const beside =
-            !!walkerAt &&
-            ((walkerAt[0] - YARD_BOUNDS.originX) / (YARD_BOUNDS.radiusX + 0.9)) ** 2 +
-              ((walkerAt[2] - YARD_BOUNDS.originZ) / (YARD_BOUNDS.radiusZ + 0.9)) ** 2 <=
-              1;
-          let goal: readonly [number, number];
-          if (beside && walkerAt) {
-            goal = [walkerAt[0], walkerAt[2]];
-            state.wait = 0.6;
-          } else {
-            state.wait -= delta;
-            if (state.wait <= 0) {
-              [state.goalX, state.goalZ] = pickGoal();
-              // How long it stays before it goes somewhere else in the yard.
-              state.wait = (moodBoost > 0 ? 1.6 : 2.6) + nextRandom() * 2.6;
+          // Keep WASM's local bowl coordinates pinned to the real 3D BOWL_EAT_SPOT in the sliding local frame.
+          if (liveFoodAmount > 0.01) {
+            if (atBowl && prevSnap) {
+              const [curBx, curBy] = worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], state.anchorX, state.anchorZ);
+              if (Math.hypot(curBx - prevSnap.x, curBy - prevSnap.y) > 0.14) {
+                const faceBowlHeading = Math.atan2(BOWL_SPOT[2] - state.z, BOWL_SPOT[0] - state.x);
+                state.anchorX = state.x;
+                state.anchorZ = state.z;
+                flyPetManager.recenterLocalPosition(islandId, pet.id, 0, 0, faceBowlHeading);
+              }
             }
-            goal = [state.goalX, state.goalZ];
+            const [bx, by] = worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], state.anchorX, state.anchorZ);
+            flyPetManager.syncFoodBowlCoords(islandId, pet.id, bx, by);
           }
-          const [ownerX, ownerY] = islandWorldToFlyPet(goal[0], goal[1], YARD_BOUNDS);
+
+          const [ownerX, ownerY] = atBowl
+            ? worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], state.anchorX, state.anchorZ)
+            : worldToSlidingLocal(steerX, steerZ, state.anchorX, state.anchorZ);
+          const wakeForFreshFood = hungryForBowl && !!prevSnap?.is_sleeping && state.eatDrive > 0;
+          const initiateFreshBite = atBowl && !prevSnap?.sez_active && state.eatDrive > 0;
           const stepped = flyPetManager.step(islandId, pet.id, {
             dt: delta,
             ownerX,
             ownerY,
             userIdHash,
+            ...(recalling
+              ? { actionCode: ACTION.CALL, stimStrength: 1.0 }
+              : wakeForFreshFood
+                ? { actionCode: ACTION.CALL, stimStrength: 0.4 }
+                : initiateFreshBite
+                  ? { actionCode: ACTION.TREAT, stimStrength: 0.25 }
+                  : {}),
             externalLoop: true,
           });
           // v4.0 peer-to-peer cross-observation when 2+ pets inhabit the same island
@@ -744,24 +862,94 @@ function RoamingPet({
       : null;
 
     if (snap) {
-      const [wx, wz] = flyPetToIslandWorld(snap.x, snap.y, YARD_BOUNDS);
-      const blend = Math.min(1, delta * 10);
-      state.x += (wx - state.x) * blend;
-      state.z += (wz - state.z) * blend;
+      const rawWx = state.anchorX + snap.x * WORLD_PER_FLY;
+      const rawWz = state.anchorZ + snap.y * WORLD_PER_FLY;
+      const blend = Math.min(1, delta * 11);
+      let nextX = state.x + (rawWx - state.x) * blend;
+      let nextZ = state.z + (rawWz - state.z) * blend;
+      let effectiveSpeed = snap.speed;
+      let desiredHeading = snap.heading;
+
+      // Guarantee lively, unmistakable cross-island sprint when recalled or trotting back to a filled food bowl,
+      // while preserving real species pace (dogs/birds eager, cats slightly more composed).
+      if ((recalling || (hungryForBowl && !atBowl)) && !snap.is_sleeping && (snap.wake_stretch_remaining ?? 0) <= 0) {
+        const sdx = steerX - state.x;
+        const sdz = steerZ - state.z;
+        const sDist = Math.hypot(sdx, sdz);
+        if (sDist > 0.06) {
+          const liveStride = phenotypeRef.current?.morphology.stride_scale ?? 1.0;
+          const basePace = recalling
+            ? preset === 'cat'
+              ? 1.85
+              : preset === 'bird'
+                ? 2.8
+                : 2.65
+            : preset === 'cat'
+              ? 1.55
+              : 2.05;
+          const minWorldSpeed = basePace * liveStride * Math.min(1, sDist / (recalling ? 1.4 : 0.7));
+          const wasmStep = Math.hypot(nextX - state.x, nextZ - state.z);
+          const minStep = Math.min(sDist, Math.max(0.45 * delta, minWorldSpeed * delta));
+          if (wasmStep < minStep) {
+            nextX = state.x + (sdx / sDist) * minStep;
+            nextZ = state.z + (sdz / sDist) * minStep;
+            effectiveSpeed = Math.max(effectiveSpeed, minStep / Math.max(delta, 1e-4) / WORLD_PER_FLY);
+            desiredHeading = Math.atan2(sdz, sdx);
+          }
+        }
+      }
+
+      // Plant calmly right in front of the food bowl facing the kibble while actively chewing (SEZ) or settling to bite.
+      if (atBowl && (snap.sez_active || hungryForBowl)) {
+        const settle = Math.min(1, delta * 10);
+        nextX = state.x + (BOWL_EAT_SPOT[0] - state.x) * settle;
+        nextZ = state.z + (BOWL_EAT_SPOT[2] - state.z) * settle;
+        desiredHeading = Math.atan2(BOWL_SPOT[2] - nextZ, BOWL_SPOT[0] - nextX);
+        if (snap.sez_active) {
+          effectiveSpeed = 0;
+        }
+      }
+
+      // Cheer gently after completing a meal bout.
+      if (state.wasEating && !snap.sez_active) {
+        if (snap.hunger <= SEZ_STOP_HUNGER || snap.food_amount <= 0.01) {
+          state.eatDrive = 0;
+          state.celebrate = Math.max(state.celebrate, 0.85);
+        }
+      }
+      state.wasEating = snap.sez_active;
+
+      const [clampedX, clampedZ] = clampPetToIsland(nextX, nextZ, ISLAND_ROAM_LIMITS);
+      state.x = clampedX;
+      state.z = clampedZ;
+
+      // Rebase the sliding local connectome origin before the pet ever nears sim.rs's 3.6m room wall
+      const driftFromRaw = Math.hypot(state.x - rawWx, state.z - rawWz);
+      if (Math.hypot(snap.x, snap.y) > 1.65 || driftFromRaw > 0.42) {
+        state.anchorX = state.x;
+        state.anchorZ = state.z;
+        flyPetManager.recenterLocalPosition(islandId, pet.id, 0, 0, desiredHeading);
+        const [bx, by] = worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], state.anchorX, state.anchorZ);
+        flyPetManager.syncFoodBowlCoords(islandId, pet.id, bx, by);
+        const [px, py] = worldToSlidingLocal(PAD_SPOT[0], PAD_SPOT[2], state.anchorX, state.anchorZ);
+        flyPetManager.setPadPos(islandId, pet.id, px, py);
+      }
+
       // A four-legged pet turns its head to where the EPG ring points (the motion layer's doing): its body keeps its
       // own heading. A bird, with no neck to turn, still faces the ring through a need alert.
       const gazeAngle =
         species.rigType === 'avian' && snap.gaze_alert_target && snap.gaze_alert_target !== 'none'
           ? snap.epg_heading
-          : snap.heading;
+          : desiredHeading;
       const targetYaw = flyPetHeadingToYaw(gazeAngle);
-      state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * (snap.is_darting ? 16 : 9));
+      state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * (snap.is_darting || recalling ? 14 : 9));
 
-      const pose = computeSpeciesPose(species, snap, state.altitudeY, delta, t, poseRef.current);
+      const liveSnap = effectiveSpeed !== snap.speed ? { ...snap, speed: effectiveSpeed, heading: desiredHeading } : snap;
+      const pose = computeSpeciesPose(species, liveSnap, state.altitudeY, delta, t, poseRef.current);
       state.altitudeY = pose.altitudeY;
       poseRef.current = pose;
 
-      signals = snap;
+      signals = liveSnap;
       // What is said over its head. How its body moves is the motion layer's (`petMotion.ts`), from the same snapshot.
       if (snap.is_sleeping) {
         bubbleMode = 'sleep';
@@ -781,21 +969,27 @@ function RoamingPet({
         hop = (Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.18) / targetHeight;
       }
 
-      // The toy: hung from the mouth socket while it is held, lying in the yard while it is chased.
+      // The toy: hung from the mouth socket while it is held, lying on the island while it is chased.
       if (snap.holding_toy || snap.lc10a > 0.04) {
         toy.visible = true;
         if (!(snap.holding_toy && rig && holdInMouth(rig, toy))) {
           if (yard.current) dropFromMouth(toy, yard.current);
-          const [tx, tz] = flyPetToIslandWorld(snap.toy_x, snap.toy_y, YARD_BOUNDS);
+          const [tx, tz] = clampPetToIsland(
+            state.anchorX + snap.toy_x * WORLD_PER_FLY,
+            state.anchorZ + snap.toy_y * WORLD_PER_FLY,
+            ISLAND_ROAM_LIMITS,
+          );
           toy.position.set(tx, snap.holding_toy ? state.altitudeY + targetHeight * 0.42 : 0.085, tz);
         }
       } else {
         toy.visible = false;
       }
     } else {
-      // Safe fallback patrol before WASM finishes loading or if WASM failed
-      const speed = moodBoost >= 2 ? 1.05 : moodBoost === 1 ? 0.88 : 0.64;
-      if (state.mode === 'idle') {
+      // Safe fallback patrol before WASM finishes loading or if WASM failed (also respects recall!)
+      const speed = recalling ? 2.4 : moodBoost >= 2 ? 1.25 : moodBoost === 1 ? 1.05 : 0.85;
+      const targetX = recalling ? steerX : state.goalX;
+      const targetZ = recalling ? steerZ : state.goalZ;
+      if (!recalling && state.mode === 'idle') {
         state.wait -= delta;
         if (state.wait <= 0) {
           const [gx, gz] = pickGoal();
@@ -804,18 +998,20 @@ function RoamingPet({
           state.mode = 'walk';
         }
       } else {
-        const dx = state.goalX - state.x;
-        const dz = state.goalZ - state.z;
+        const dx = targetX - state.x;
+        const dz = targetZ - state.z;
         const dist = Math.hypot(dx, dz);
-        if (dist < 0.06) {
+        if (dist < 0.18) {
           state.mode = 'idle';
-          state.wait = (moodBoost > 0 ? 1.3 : 2.6) + nextRandom() * 2.4;
+          state.wait = (moodBoost > 0 ? 1.6 : 2.8) + nextRandom() * 2.4;
         } else {
+          state.mode = 'walk';
           const targetYaw = Math.atan2(dx, dz);
-          state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * 7.5);
+          state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * 9);
           const step = Math.min(dist, speed * delta);
-          state.x += (dx / dist) * step;
-          state.z += (dz / dist) * step;
+          const [nx, nz] = clampPetToIsland(state.x + (dx / dist) * step, state.z + (dz / dist) * step, ISLAND_ROAM_LIMITS);
+          state.x = nx;
+          state.z = nz;
         }
       }
       if (isBird) {
@@ -841,9 +1037,14 @@ function RoamingPet({
         poseRef.current = fallbackPose;
       }
       // The patrol only stands and walks: the motion layer is told that much, in the engine's own units.
-      signals = { ...PATROL, speed: state.mode === 'walk' ? speed / YARD_BOUNDS.worldPerFlyMeter : 0, cpg_wave: Math.sin(t * 2 * Math.PI * 4.5) * 0.2 };
+      signals = { ...PATROL, speed: state.mode === 'walk' ? speed / WORLD_PER_FLY : 0, cpg_wave: Math.sin(t * 2 * Math.PI * 4.5) * 0.2 };
       if (state.celebrate > 0) hop = (Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.22) / targetHeight;
       toy.visible = false;
+    }
+
+    // Publish live world `(x, z)` so camera focus & owner call facing always aim at the pet's true island location
+    if (petPosRef) {
+      petPosRef.current = [state.x, state.z];
     }
 
     // v4.0.1 smooth 3D affection blends (belly_up lifted >= 0.88H to clear Y=0, smooth nudgeBlend,
@@ -870,7 +1071,7 @@ function RoamingPet({
         gene_chubbiness: geneChub,
         gene_vigor: geneVigor,
       };
-      drivePetRig(rig, motion, delta, rigSignals, { turnSign: -1, hop, ground: YARD_BOUNDS.worldPerFlyMeter });
+      drivePetRig(rig, motion, delta, rigSignals, { turnSign: -1, hop, ground: WORLD_PER_FLY });
       if (rig.kind === 'glb') {
         applyPhenotypeToGlbRig(rig, liveGen, affBlendRate);
       }
@@ -1021,6 +1222,7 @@ export function CareGarden({
   islandId = 'default',
   viewerId = null,
   targetRef,
+  petPosRef,
   peerPets,
   onSelectPet,
 }: {
@@ -1028,6 +1230,7 @@ export function CareGarden({
   islandId?: string;
   viewerId?: string | null;
   targetRef?: RefObject<WalkerControl | null>;
+  petPosRef?: RefObject<readonly [number, number] | null>;
   peerPets?: ReadonlyArray<PeerGardenPet>;
   onSelectPet?: () => void;
 }) {
@@ -1044,6 +1247,7 @@ export function CareGarden({
             islandId={islandId}
             viewerId={viewerId}
             targetRef={targetRef}
+            petPosRef={petPosRef}
             wateredSignal={wateredSignal}
             onSelect={onSelectPet}
           />
@@ -1066,8 +1270,10 @@ export function CareGarden({
             petId={pet.id}
             fed={pet.fedToday}
             onToggle={() => {
-              const [bx, by] = islandWorldToFlyPet(BOWL_SPOT[0], BOWL_SPOT[2], YARD_BOUNDS);
               const cur = flyPetManager.getSnapshot(islandId, pet.id)?.food_amount ?? 0;
+              const px = petPosRef?.current?.[0] ?? PET_SPOT[0];
+              const pz = petPosRef?.current?.[1] ?? PET_SPOT[2];
+              const [bx, by] = worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], px, pz);
               if (cur > 0.05) {
                 flyPetManager.emptyFoodBowl(islandId, pet.id, bx, by);
               } else {

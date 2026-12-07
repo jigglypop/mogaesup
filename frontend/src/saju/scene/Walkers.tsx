@@ -40,7 +40,16 @@ const FOLLOW = 10;
 const OVER = HEIGHT + 0.25;
 
 /** What the page can ask of the viewer's own dog, and where it is (`at`, null while it is not on the island). */
-export type WalkerControl = { goal: [number, number, number] | null; run: boolean; asked: { action: Action; at: number } | null; at?: readonly [number, number, number] | null };
+export type WalkerControl = {
+  goal: [number, number, number] | null;
+  run: boolean;
+  asked: { action: Action; at: number } | null;
+  at?: readonly [number, number, number] | null;
+  /** Optional world `(x, z)` to turn the viewer's dog toward when starting a one-shot move (e.g. calling the pet). */
+  face?: readonly [number, number] | null;
+  /** Timestamp (`performance.now()`) of the last pet call, driving expanding golden call ripples around the viewer. */
+  callPulseAt?: number;
+};
 const GOING = new Set<Action>(['walk', 'run']);
 const ONCE = new Set<Action>(['jump', 'wave', 'cheer', 'dance']);
 
@@ -166,16 +175,22 @@ function Figure({ dog, action, moves, holder, aboard = false }: { dog: string; a
       was.playing = idle ?? null;
       was.action = 'idle';
     }
-    // In the air while it jumps; a dog without clips hops as it goes.
+    // In the air while it jumps; a dog without clips hops as it goes, or nods/bounces when waving to call its pet.
     let lift = 0;
+    let leanX = 0;
     if (was.action === 'jump' && was.since < JUMP_TIME) {
       const t = was.since / JUMP_TIME;
       lift = 4 * JUMP_HEIGHT * t * (1 - t);
+    } else if (was.action === 'wave' && !made.actions.has('wave') && was.since < MOVE_TIME) {
+      const env = Math.sin((was.since / MOVE_TIME) * Math.PI);
+      lift = Math.abs(Math.sin(was.since * 9.5)) * 0.14 * env;
+      leanX = 0.14 * Math.sin(was.since * 9.5) * env;
     } else if (!made.mixer && GOING.has(was.action)) {
       was.hop += delta * (was.action === 'run' ? 18 : 11);
       lift = Math.abs(Math.sin(was.hop)) * 0.12;
     }
     made.figure.position.y = lift / HEIGHT;
+    made.figure.rotation.x = leanX;
   });
   useEffect(() => () => void made?.mixer?.stopAllAction(), [made]);
   if (!made || !ready) return null;
@@ -285,6 +300,90 @@ function GoalFlag({ control }: { control: RefObject<WalkerControl> }) {
   );
 }
 
+const CALL_WAVE_DURATION = 1.4;
+
+/** Expanding golden sound-wave rings around the viewer's feet whenever they call their pet. */
+function CallWave({ control }: { control: RefObject<WalkerControl> }) {
+  const outer = useRef<Group>(null);
+  const ring1 = useRef<Group>(null);
+  const ring2 = useRef<Group>(null);
+  const mat1 = useMemo(
+    () =>
+      new MeshStandardMaterial({
+        color: '#f5b942',
+        emissive: '#f5b942',
+        emissiveIntensity: 0.45,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.75,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const mat2 = useMemo(
+    () =>
+      new MeshStandardMaterial({
+        color: '#f5b942',
+        emissive: '#f5b942',
+        emissiveIntensity: 0.35,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      }),
+    [],
+  );
+  useEffect(() => () => {
+    mat1.dispose();
+    mat2.dispose();
+  }, [mat1, mat2]);
+
+  useFrame(() => {
+    const group = outer.current;
+    if (!group) return;
+    const pulseAt = control.current.callPulseAt;
+    const at = control.current.at;
+    if (!pulseAt || !at) {
+      group.visible = false;
+      return;
+    }
+    const elapsed = (performance.now() - pulseAt) / 1000;
+    if (elapsed < 0 || elapsed > CALL_WAVE_DURATION) {
+      group.visible = false;
+      return;
+    }
+    group.visible = true;
+    group.position.set(at[0], 0.03, at[2]);
+
+    const p1 = Math.min(1, elapsed / (CALL_WAVE_DURATION * 0.8));
+    if (ring1.current) {
+      ring1.current.scale.setScalar(0.75 + p1 * 3.1);
+      mat1.opacity = (1 - p1) * 0.78;
+    }
+    const p2 = Math.max(0, Math.min(1, (elapsed - 0.24) / (CALL_WAVE_DURATION * 0.8)));
+    if (ring2.current) {
+      ring2.current.visible = elapsed >= 0.24;
+      ring2.current.scale.setScalar(0.75 + p2 * 3.1);
+      mat2.opacity = (1 - p2) * 0.62;
+    }
+  });
+
+  return (
+    <group ref={outer} visible={false}>
+      <group ref={ring1}>
+        <mesh material={mat1} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.38, 0.5, 36]} />
+        </mesh>
+      </group>
+      <group ref={ring2} visible={false}>
+        <mesh material={mat2} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[0.38, 0.48, 36]} />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 const point = new Vector3();
 
 /**
@@ -362,6 +461,12 @@ export function Walkers({
         me.busy = ask.asked.action === 'jump' ? JUMP_TIME : ask.asked.action === 'dance' ? 4 : MOVE_TIME;
         // Waving, cheering and dancing stand still; a jump goes on where it was going.
         if (ask.asked.action !== 'jump') ask.goal = null;
+        if (ask.face) {
+          const fdx = ask.face[0] - me.position[0];
+          const fdz = ask.face[1] - me.position[2];
+          if (Math.hypot(fdx, fdz) > 0.08) me.facing = Math.atan2(fdx, fdz);
+          ask.face = null;
+        }
       }
       me.busy = Math.max(0, me.busy - delta);
       const target = ask.goal;
@@ -464,6 +569,7 @@ export function Walkers({
     <>
       {own && <Figure key={`self:${own}`} dog={own} action={() => mine.current.action} moves={() => mine.current.moves} holder={holderOf(SELF)} />}
       {own && <GoalFlag control={control} />}
+      {own && <CallWave control={control} />}
       {room.present.map((id) => {
         const walker = room.others.get(id);
         return walker ? (

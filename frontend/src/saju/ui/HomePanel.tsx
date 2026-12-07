@@ -143,7 +143,7 @@ function Doors({ visibility, consented, onChange, onConsent }: {
  * of its island, the balance of elements, the bridge to it and its guestbook. A home not built yet has its bridge and
  * guestbook all the same: a visitor finds them under the empty plot, the owner under the card that builds the home.
  */
-export function HomePanel({ view, viewer, profile, chartShared = true, picture, beach, decor, care, season, neighbors, bridge, onVisibility, onProfile, onAvatar, onGuestbook }: {
+export function HomePanel({ view, viewer, profile, chartShared = true, picture, savePicture, beach, decor, care, season, neighbors, bridge, onVisibility, onProfile, onAvatar, onGuestbook }: {
   view: HomeView;
   viewer: User | null;
   /** The home's chart, once its owner has built it. */
@@ -152,6 +152,8 @@ export function HomePanel({ view, viewer, profile, chartShared = true, picture, 
   chartShared?: boolean;
   /** The card with the picture of the built home's island. */
   picture?: ReactNode;
+  /** Save-home-image action (kept out of the crowded bottom dock). */
+  savePicture?: ReactNode;
   beach?: ReactNode;
   /** The card that decorates the built home's island (its owner's), or gives it a flag (a visitor's). */
   decor?: ReactNode;
@@ -200,6 +202,7 @@ export function HomePanel({ view, viewer, profile, chartShared = true, picture, 
           </section>
           {season}
           {picture}
+          {savePicture && <div className="mg-saju-save-row">{savePicture}</div>}
           {beach}
           {decor}
           {chartShared && (

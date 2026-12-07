@@ -1,5 +1,7 @@
 /** A member's 섬 and its pages. */
 export const homePath = (username: string) => `/@${username}`;
+/** The same home's dedicated 펫 tab. */
+export const petPath = (username: string) => `${homePath(username)}?view=pet`;
 /** The same home's 사주보기. */
 export const chartPath = (username: string) => `${homePath(username)}?view=chart`;
 /** The same home's 자미두수 명반. */
@@ -9,8 +11,8 @@ export const villagePath = (username: string) => `${homePath(username)}/village`
 /** Where its owner corrects the name and birth a home is built from. */
 export const editPath = (username: string) => `${homePath(username)}/edit`;
 
-/** What a home's own address shows: the home, its 사주 chart, or its 자미두수 명반. */
-export type HomeTab = 'home' | 'chart' | 'ziwei';
+/** What a home's own address shows: the home, its pet, its 사주 chart, or its 자미두수 명반. */
+export type HomeTab = 'home' | 'pet' | 'chart' | 'ziwei';
 
 export type MinihomeRoute =
   /** The home; the way to build it for an owner who has none. */
@@ -23,12 +25,12 @@ export type MinihomeRoute =
 
 /**
  * The page an address under `/@username` shows: `rest` is the path after it (as the router's `*` gives it) and `search`
- * its query. Only the owner corrects a home, and only a built one has charts to read.
+ * its query. Only the owner corrects a home, and only a built one has pets and charts to open.
  */
 export function routeOf(username: string, rest: string, search: string, home: { owner: boolean; built: boolean }): MinihomeRoute {
   const parts = rest.split('/').filter(Boolean);
   const view = new URLSearchParams(search).get('view');
-  if (parts.length === 0) return { kind: 'home', tab: home.built && (view === 'chart' || view === 'ziwei') ? view : 'home' };
+  if (parts.length === 0) return { kind: 'home', tab: home.built && (view === 'pet' || view === 'chart' || view === 'ziwei') ? view : 'home' };
   if (parts.length === 1 && parts[0] === 'village') return { kind: 'village' };
   if (parts.length === 1 && parts[0] === 'edit' && home.owner && home.built) return { kind: 'edit' };
   return { kind: 'redirect', to: homePath(username) };

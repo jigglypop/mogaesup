@@ -370,8 +370,10 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-panel-open { position: fixed; top: calc(var(--mg-edge) + 72px); right: var(--mg-edge); max-width: var(--mg-side); }
 .mg-saju-panel-open span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The tab menu, the open tab elevated in crisp frosted glass. */
-.mg-saju-menu { display: flex; gap: 4px; margin-right: 44px; padding: 4px; border: 1px solid var(--mg-hair); border-radius: 16px; background: var(--mg-tint); }
-.mg-saju-menu a { flex: 1; display: grid; place-items: center; height: 38px; border-radius: 12px; color: var(--mg-muted); font-size: var(--mg-t-body); font-weight: var(--mg-w-bold); text-decoration: none; transition: color 0.15s, background 0.15s, box-shadow 0.15s; }
+.mg-saju-menu { display: flex; gap: 3px; margin-right: 44px; padding: 4px; border: 1px solid var(--mg-hair); border-radius: 16px; background: var(--mg-tint); }
+.mg-saju-menu a { flex: 1 1 auto; display: grid; place-items: center; height: 38px; padding: 0 6px; border-radius: 12px; color: var(--mg-muted); font-size: var(--mg-t-body); font-weight: var(--mg-w-bold); text-decoration: none; white-space: nowrap; transition: color 0.15s, background 0.15s, box-shadow 0.15s; }
+.mg-saju-save-row { display: flex; justify-content: flex-start; position: relative; }
+.mg-saju-save-row > .mg-btn { width: 100%; justify-content: center; }
 .mg-saju-menu a[aria-current='page'] {
   background: var(--mg-glass-strong);
   color: var(--mg-ink);

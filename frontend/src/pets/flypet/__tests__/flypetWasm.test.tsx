@@ -57,9 +57,12 @@ import { PetMotion, computeEmergentChannelDelta } from '../petMotion';
 import { adaptGlbRig, applyPhenotypeToGlbRig } from '../petRig';
 import { type GeneticShaderUniforms } from '../geneticShader';
 import {
+  clampPetToIsland,
   flyPetHeadingToYaw,
   flyPetToIslandWorld,
   islandWorldToFlyPet,
+  steerAroundRects,
+  type IslandRoamLimits,
   type IslandYardBounds,
 } from '../islandBridge';
 import { FlyPet, initSync } from '../pkg/flypet_wasm';
@@ -1914,5 +1917,116 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
     solar.free();
     luna.free();
     aether.free();
+  });
+
+  it('supports island-wide roaming, house steering, 4.5s recall pulse, bowl coord sync & streamlined plain controls', async () => {
+    const houseRect = { minX: -3.7, maxX: 3.7, minZ: -6.2, maxZ: 1.0 };
+    const limits: IslandRoamLimits = {
+      shoreRadiusAt: () => 28.0,
+      shoreMargin: 2.6,
+      rects: [houseRect],
+      circles: [
+        { x: -3.08, z: 3.35, radius: 0.58 },
+        { x: -1.65, z: 3.69, radius: 0.20 },
+      ],
+    };
+
+    // 1. Free roaming far beyond the old 2.25m yard box across the 28m island
+    const [farX, farZ] = clampPetToIsland(14.5, 9.2, limits);
+    expect(farX).toBeCloseTo(14.5, 4);
+    expect(farZ).toBeCloseTo(9.2, 4);
+
+    // 2. Clamped inside the shoreline margin
+    const [shoreX, shoreZ] = clampPetToIsland(40, 0, limits);
+    expect(Math.hypot(shoreX, shoreZ)).toBeLessThanOrEqual(25.41);
+
+    // 3. Pushed cleanly outside the house footprint
+    const [outX, outZ] = clampPetToIsland(0.2, -0.4, limits);
+    expect(
+      outX <= houseRect.minX || outX >= houseRect.maxX || outZ <= houseRect.minZ || outZ >= houseRect.maxZ,
+    ).toBe(true);
+
+    // 4. Eating standpoint (0.31m in front of bowl) stays unobstructed so SEZ chewing triggers cleanly
+    const [eatX, eatZ] = clampPetToIsland(-1.93, 3.83, limits);
+    expect(eatX).toBeCloseTo(-1.93, 4);
+    expect(eatZ).toBeCloseTo(3.83, 4);
+
+    // 5. Steers around the house box when straight line crosses it; straight line otherwise
+    const [wpX, wpZ] = steerAroundRects(0, 4.0, 0, -9.0, [houseRect]);
+    expect(Math.abs(wpX)).toBeGreaterThan(houseRect.maxX);
+    expect(wpZ).toBeGreaterThanOrEqual(houseRect.minZ - 2);
+    const [directX, directZ] = steerAroundRects(-8.0, 4.0, 8.0, 5.0, [houseRect]);
+    expect(directX).toBe(8.0);
+    expect(directZ).toBe(5.0);
+
+    // 6. 4.5s CALL pulse, sliding recenter preserving valence, and bowl coordinate sync preserving kibble
+    const mgr = new FlyPetManager();
+    mgr.acquire('roam-island', 'pet-roam', { preset: 'dog', initialPos: [0, 0] });
+    mgr.triggerAction('roam-island', 'pet-roam', ACTION.CALL, { nowMs: 1000 });
+    expect(mgr.getActivePulseAction('roam-island', 'pet-roam', 3500)?.action).toBe(ACTION.CALL);
+    expect(mgr.getActivePulseAction('roam-island', 'pet-roam', 6000)).toBeNull();
+
+    mgr.fillFoodBowl('roam-island', 'pet-roam', 0.0, 0.0, 1.0);
+    mgr.recenterLocalPosition('roam-island', 'pet-roam', 0.0, 0.0, 0.25);
+    mgr.syncFoodBowlCoords('roam-island', 'pet-roam', 0.05, 0.02);
+    const eatSnap = mgr.step('roam-island', 'pet-roam', {
+      dt: 0.05,
+      ownerX: 0.05,
+      ownerY: 0.02,
+      userIdHash: 42,
+      nowMs: 6500,
+    })!;
+    // Standing within 0.20m of filled bowl at default hunger=0.25 engages SEZ eating cleanly!
+    expect(eatSnap.sez_active).toBe(true);
+    expect(eatSnap.food_amount).toBeLessThan(1.0);
+    expect(eatSnap.food_amount).toBeGreaterThan(0.9);
+    mgr.disposeAll();
+
+    // 7. Streamlined plain controls: compact primary row + collapsible 더보기 drawer + smart bowl toggle
+    flyPetManager.acquire('plain-island', 'pet-plain', { preset: 'dog' });
+    flyPetManager.step('plain-island', 'pet-plain', { dt: 0.05, ownerX: 0, ownerY: 0, userIdHash: 1 });
+    const onCall = vi.fn();
+    const onFill = vi.fn();
+    const plainView = await mount(
+      <FlyPetConnectomeControls
+        islandId="plain-island"
+        petId="pet-plain"
+        breed="시바견"
+        userId="owner-1"
+        plain
+        onAction={onCall}
+        onFillBowl={onFill}
+      />,
+    );
+    // Secondary actions stay tucked away until 더보기 is toggled open
+    expect(plainView.container.querySelector('[data-more-actions]')).toBeNull();
+    expect(plainView.container.querySelector('[data-flypet-v2="toy-throw"]')).toBeNull();
+    expect(plainView.container.querySelector('[data-flypet-action="5"]')).toBeNull();
+    // Primary row has 부르기, 쓰다듬기, 밥 채우기, 칭찬, 안돼
+    expect(plainView.container.querySelector('[data-flypet-action="1"]')?.textContent?.trim()).toBe('부르기');
+    expect(plainView.container.querySelector('[data-flypet-v2="fill-bowl"]')?.textContent?.trim()).toBe('밥 채우기');
+
+    await act(async () => {
+      plainView.container.querySelector<HTMLButtonElement>('[data-flypet-action="1"]')!.click();
+    });
+    expect(onCall).toHaveBeenCalledWith(ACTION.CALL);
+
+    await act(async () => {
+      plainView.container.querySelector<HTMLButtonElement>('[data-flypet-v2="fill-bowl"]')!.click();
+    });
+    expect(onFill).toHaveBeenCalledTimes(1);
+    // Smart bowl button switches to 밥 비우기 once filled
+    expect(plainView.container.querySelector('[data-flypet-v2="empty-bowl"]')?.textContent?.trim()).toBe('밥 비우기');
+
+    // Toggle 더보기 drawer open -> reveals secondary actions
+    await act(async () => {
+      plainView.container.querySelector<HTMLButtonElement>('[data-more-toggle]')!.click();
+    });
+    expect(plainView.container.querySelector('[data-more-actions]')).not.toBeNull();
+    expect(plainView.container.querySelector('[data-flypet-v2="toy-throw"]')).not.toBeNull();
+    expect(plainView.container.querySelector('[data-flypet-action="5"]')).not.toBeNull();
+
+    await plainView.unmount();
+    flyPetManager.release('plain-island', 'pet-plain');
   });
 });

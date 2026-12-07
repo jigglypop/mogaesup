@@ -16,7 +16,7 @@ import { MOVING } from './Static';
 // told to the page with the gift there, or the free place nearest (see Stage's `onPress`).
 
 /** How tall the camera takes the tree to be when it turns to it: up to its star. */
-export const TREE_TALL = TREE.height + 1.6;
+export const TREE_TALL = TREE.height + 0.85;
 const QUARTER = Math.PI / 2;
 const TAU = Math.PI * 2;
 const NEEDLES = ['#1f5a3a', '#256845', '#1a4f33', '#2d7550'] as const;
@@ -33,9 +33,9 @@ const THREAD = 0.2;
 export function treeBuild(): Build {
   const b = new Builder(1225);
   // Snow lying about its foot, out to where the island keeps its ground clear for it.
-  b.dome([CHRISTMAS_REACH, 0.2, CHRISTMAS_REACH], [0, 0, 0], '#f1f5fa', { rough: 1, detail: 32 });
-  const trunk = TREE.skirt + 1.2;
-  b.cyl(0.48, trunk, [0, trunk / 2, 0], '#5a4030', { top: 0.3, sides: 10, surface: 'bark', rough: 0.95 });
+  b.dome([CHRISTMAS_REACH, 0.13, CHRISTMAS_REACH], [0, 0, 0], '#f1f5fa', { rough: 1, detail: 32 });
+  const trunk = TREE.skirt + 0.55;
+  b.cyl(0.21, trunk, [0, trunk / 2, 0], '#5a4030', { top: 0.13, sides: 10, surface: 'bark', rough: 0.95 });
   for (let tier = 0; tier < TIERS; tier++) {
     const { hem, top, radius } = tierOf(tier);
     const tall = top - hem;
@@ -84,26 +84,26 @@ export function treeBuild(): Build {
       const reach = radius * 0.98 + 0.06;
       const y = hem + 0.46 - Math.abs(Math.sin(angle * swags)) * 0.26;
       cord.push([Math.cos(angle) * reach, y, Math.sin(angle) * reach]);
-      if (index % 2 === 1) b.ball(0.13, [Math.cos(angle) * (reach + 0.07), y - 0.11, Math.sin(angle) * (reach + 0.07)], '#ffe9b8', { glow: '#ffdf9a', power: 3, detail: 6, shadowless: true });
+      if (index % 2 === 1) b.ball(0.07, [Math.cos(angle) * (reach + 0.04), y - 0.06, Math.sin(angle) * (reach + 0.04)], '#ffe9b8', { glow: '#ffdf9a', power: 3, detail: 6, shadowless: true });
     }
-    b.limb(cord, [0.018], '#2a2a22', { sides: 4, shadowless: true });
+    b.limb(cord, [0.011], '#2a2a22', { sides: 4, shadowless: true });
     // A few baubles on the tier's side, gold and silver.
     for (let index = 0; index < 3 + tier; index++) {
-      const y = hem + b.between(0.8, Math.max(0.9, tall * 0.6));
+      const y = hem + b.between(0.32, Math.max(0.4, tall * 0.6));
       const angle = b.between(0, TAU);
-      const reach = ((radius * (top - y)) / tall) * 0.9 + 0.22;
-      b.ball(b.between(0.15, 0.2), [Math.cos(angle) * reach, y, Math.sin(angle) * reach], b.pick(BAUBLES), { metal: 0.75, rough: 0.22, detail: 10 });
+      const reach = ((radius * (top - y)) / tall) * 0.9 + 0.1;
+      b.ball(b.between(0.075, 0.105), [Math.cos(angle) * reach, y, Math.sin(angle) * reach], b.pick(BAUBLES), { metal: 0.75, rough: 0.22, detail: 10 });
     }
   }
   // The star: points every way, so it reads as one from wherever the camera stands, and lights the top boughs.
-  const star = TREE.height + 0.3;
-  b.ball(0.4, [0, star, 0], '#ffd76a', { glow: '#ffc94a', power: 4, detail: 10, shadowless: true });
+  const star = TREE.height + 0.16;
+  b.ball(0.19, [0, star, 0], '#ffd76a', { glow: '#ffc94a', power: 4, detail: 10, shadowless: true });
   for (const [x, y, z] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as const) {
-    const long = y === 1 ? 1.6 : y === -1 ? 0.8 : 1.15;
-    b.cone(0.26, long, [x * (long / 2 + 0.15), star + y * (long / 2 + 0.15), z * (long / 2 + 0.15)], '#ffd76a', { glow: '#ffc94a', power: 4, sides: 4, shadowless: true }, [z * QUARTER, 0, -x * QUARTER + (y === -1 ? Math.PI : 0)]);
+    const long = y === 1 ? 0.72 : y === -1 ? 0.36 : 0.52;
+    b.cone(0.13, long, [x * (long / 2 + 0.08), star + y * (long / 2 + 0.08), z * (long / 2 + 0.08)], '#ffd76a', { glow: '#ffc94a', power: 4, sides: 4, shadowless: true }, [z * QUARTER, 0, -x * QUARTER + (y === -1 ? Math.PI : 0)]);
   }
-  b.lamp([0, star, 0], '#ffd9a0', 3.4, 16);
-  b.life({ kind: 'petals', at: [0, TREE.height + 2, 0], reach: 7, color: '#ffffff' });
+  b.lamp([0, star, 0], '#ffd9a0', 2.4, 10);
+  b.life({ kind: 'petals', at: [0, TREE.height + 1.0, 0], reach: 3.4, color: '#ffffff' });
   return b.finish();
 }
 

@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { chartPath, editPath, homePath, isMinihomePage, movedPath, routeOf, villagePath, waveOf, ziweiPath } from '../routes';
+import { chartPath, editPath, homePath, isMinihomePage, movedPath, petPath, routeOf, villagePath, waveOf, ziweiPath } from '../routes';
 
 describe('섬 주소', () => {
   const owner = { owner: true, built: true };
   const visitor = { owner: false, built: true };
 
-  it('뿌리는 집이고, 사주보기는 지은 집에서만 연다', () => {
+  it('뿌리는 집이고, 펫·사주보기는 지은 집에서만 연다', () => {
     expect(routeOf('sol', '', '', visitor)).toEqual({ kind: 'home', tab: 'home' });
+    expect(routeOf('sol', '', '?view=pet', visitor)).toEqual({ kind: 'home', tab: 'pet' });
     expect(routeOf('sol', '', '?view=chart', visitor)).toEqual({ kind: 'home', tab: 'chart' });
     expect(routeOf('sol', '', '?view=ziwei', visitor)).toEqual({ kind: 'home', tab: 'ziwei' });
     expect(routeOf('sol', '', '?view=stars', visitor)).toEqual({ kind: 'home', tab: 'home' });
-    // 아직 짓지 않은 집에는 읽을 사주가 없다.
+    // 아직 짓지 않은 집에는 읽을 사주나 펫 탭이 없다.
+    expect(routeOf('sol', '', '?view=pet', { owner: true, built: false })).toEqual({ kind: 'home', tab: 'home' });
     expect(routeOf('sol', '', '?view=chart', { owner: true, built: false })).toEqual({ kind: 'home', tab: 'home' });
     expect(routeOf('sol', '', '?view=ziwei', { owner: true, built: false })).toEqual({ kind: 'home', tab: 'home' });
   });
@@ -37,8 +39,9 @@ describe('섬 주소', () => {
     expect(isMinihomePage('nowhere')).toBe(false);
   });
 
-  it('집, 사주보기, 마을, 다시 입력의 주소', () => {
+  it('집, 펫, 사주보기, 마을, 다시 입력의 주소', () => {
     expect(homePath('sol')).toBe('/@sol');
+    expect(petPath('sol')).toBe('/@sol?view=pet');
     expect(chartPath('sol')).toBe('/@sol?view=chart');
     expect(ziweiPath('sol')).toBe('/@sol?view=ziwei');
     expect(villagePath('sol')).toBe('/@sol/village');
