@@ -28,7 +28,10 @@ from the views as they were: when they are redrawn, `--plan` says so and only `-
 
 Results, per pet: `model/generated.glb` (Meshy's model), `rig/motions-standard.glb` and `rig/standard.json` (the
 standard skeleton, nine clips and the rig's report), and, for a pet that is a breed of the app
-(frontend/src/pets/breeds.json), `<out>/animals/<studio id>/`: the folder `frontend/scripts/pets-normalize.mjs` reads.
+(frontend/src/pets/breeds.json) or of the roster (designs.py), `<out>/animals/<id>/`: the folder
+`frontend/scripts/pets-normalize.mjs` reads. A dog's id is its studio animal's; a cat or a bird of the roster has no
+studio animal, and its id is made from its name. A bird has a body of its own and a rig of its own
+(bird_rig_blender.py): a skeleton without clips, which the app moves joint by joint.
 
     cd frontend && node scripts/pets-normalize.mjs ../scripts/pets/out/animals <studio id> ...
 """
@@ -36,6 +39,7 @@ standard skeleton, nine clips and the rig's report), and, for a pet that is a br
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -52,6 +56,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import views  # noqa: E402  (puts backend/ on the path)
+from designs import ROSTER  # noqa: E402
 from src.services import animal_production, character_jobs  # noqa: E402
 from src.services.animal_production import MESHY_OPTIONS, MESHY_TIMEOUT, RIG_TIMEOUT, VIEWS, standard_clips  # noqa: E402
 from src.services.asset_delivery import inspect_glb  # noqa: E402
@@ -63,6 +68,9 @@ from src.services.provider_http import get_with_retry  # noqa: E402
 OUT = views.OUT
 BREEDS = ROOT / 'frontend/src/pets/breeds.json'
 RIG_SCRIPT = Path(animal_production.__file__).with_name('animal_standard_rig_blender.py')
+BIRD_RIG_SCRIPT = Path(__file__).resolve().with_name('bird_rig_blender.py')
+# The app lists the roster's pets after its dogs (the studio's orders end at 20).
+ROSTER_ORDER = 20
 # Meshy's names for the four views, in the order the studio sends them (front, left, back, right).
 EXPECTED = ['front', 'side', 'back', 'opposite']
 # The height the studio records for an animal (metres); Meshy is not sent it.
@@ -166,11 +174,21 @@ def rigged(run: Path, source: str) -> dict | None:
     return sealed(run, source, views.read(run / 'rig.json').get('attempt'))
 
 
-def blender(executable: str, run: Path) -> int:
-    """The studio's rig script in Blender, on run/input.json: the exit code. The worker starts as the studio's do,
+def species(name: str) -> str:
+    """What kind of animal the pet is: a roster pet's own kind, a dog otherwise."""
+    return ROSTER.get(name, {}).get('species', 'dog')
+
+
+def rig_script(name: str) -> Path:
+    """The rig a pet's body takes: a bird's own, the studio's quadruped rig for a dog or a cat."""
+    return BIRD_RIG_SCRIPT if species(name) == 'bird' else RIG_SCRIPT
+
+
+def blender(executable: str, run: Path, script: Path = RIG_SCRIPT) -> int:
+    """A rig script in Blender, on run/input.json: the exit code. The worker starts as the studio's do,
     behind the fixed bootstrap and without this process's keys."""
     command = [executable, '--background', '--factory-startup', '--disable-autoexec', '--python-exit-code', '1',
-               '--threads', '2', '--python', str(RIG_SCRIPT), '--', str(run / 'input.json')]
+               '--threads', '2', '--python', str(script), '--', str(run / 'input.json')]
     with blender_process(command, run / 'blender.log', run / 'runner.json', write_json=_write_json, checkpoint=False) as process:
         try:
             return process.wait(timeout=RIG_TIMEOUT)
@@ -185,8 +203,10 @@ def rig(out: Path, name: str, again: bool = False) -> dict:
     if not glb:
         raise Stopped('it has no model yet')
     run, source = out / name / 'rig', views.digest(glb)
+    script = rig_script(name)
     report = None if again else rigged(run, source)
-    if report:
+    # A rig another script made (a bird rigged as a quadruped before it had a rig of its own) is not this pet's.
+    if report and views.read(run / 'rig.json').get('script', RIG_SCRIPT.name) == script.name:
         return report
     executable = blender_executable()
     if not executable:
@@ -197,13 +217,13 @@ def rig(out: Path, name: str, again: bool = False) -> dict:
         (run / left).unlink(missing_ok=True)
     attempt = uuid.uuid4().hex
     views.write(run / 'input.json', {'source': str(glb), 'output': str(run), 'attempt': attempt})
-    if blender(executable, run):
+    if blender(executable, run, script):
         error = views.read(run / 'error.json')
         raise Stopped(f'its rig failed ({error.get("code") if error.get("attempt") == attempt else "rig/blender.log"})')
     report = sealed(run, source, attempt)
     if not report or inspect_glb((run / 'motions-standard.glb').read_bytes(), budget_warnings=True)['errors']:
         raise Stopped("its rig's result could not be confirmed (rig/blender.log)")
-    views.write(run / 'rig.json', {'attempt': attempt, 'source_sha256': source})
+    views.write(run / 'rig.json', {'attempt': attempt, 'source_sha256': source, 'script': script.name})
     return report
 
 
@@ -322,8 +342,14 @@ def put_aside(out: Path, name: str) -> int | None:
 
 
 def breeds(path: Path = BREEDS) -> dict:
-    """The app's breeds by file name; `source` is the studio animal each stands for."""
-    return {entry['slug']: entry for entry in json.loads(path.read_text(encoding='utf-8'))} if path.is_file() else {}
+    """The app's breeds by file name; `source` is the studio animal each stands for. A pet of the roster that the app
+    does not list yet is given what its entry will say: an id made from its name, its Korean name, its kind and its
+    place after the dogs."""
+    listed = {entry['slug']: entry for entry in json.loads(path.read_text(encoding='utf-8'))} if path.is_file() else {}
+    for place, (name, pet) in enumerate(ROSTER.items(), start=1):
+        listed.setdefault(name, {'slug': name, 'name': pet['name'], 'species': pet['species'], 'order': ROSTER_ORDER + place,
+                                 'source': hashlib.sha256(f'scripts/pets:{name}'.encode()).hexdigest()[:24]})
+    return listed
 
 
 def lay_out(out: Path, name: str, breed: dict) -> Path:
@@ -340,7 +366,8 @@ def lay_out(out: Path, name: str, breed: dict) -> Path:
     state = receipt(out / name / 'model')
     result = views.read(out / name / 'model' / 'generation-result.json')
     views.write(folder / 'record.json', {
-        'id': breed['source'], 'name': breed['name'], 'species': 'dog', 'order': breed['order'],
+        'id': breed['source'], 'name': breed['name'], 'slug': name, 'species': breed.get('species', 'dog'),
+        'order': breed['order'],
         'source': {'kind': 'scripts/pets', 'pet': name},
         'stages': {
             'model': {'status': 'complete', 'provider': 'Meshy', 'task_id': state.get('task_id'),
@@ -372,7 +399,8 @@ def where(out: Path, name: str) -> dict:
     return {'views': 'drawn' if drawn else 'missing', 'model': made,
             **({'views_changed': True} if state.get('task_id') and current is False else {}),
             'triangles': (views.read(run / 'generated-quality.json').get('metrics') or {}).get('triangles') if glb else None,
-            'rig': 'made' if glb and rigged(folder / 'rig', views.digest(glb)) else 'none'}
+            'rig': 'made' if glb and rigged(folder / 'rig', views.digest(glb))
+            and views.read(folder / 'rig' / 'rig.json').get('script', RIG_SCRIPT.name) == rig_script(name).name else 'none'}
 
 
 def spent(out: Path, names: list[str]) -> dict:
@@ -432,7 +460,7 @@ def main() -> int:
             state = where(out, name)
             asking += state['views'] == 'drawn' and state['model'] == 'none'
             breed = listed.get(name)
-            print(f'{name}: {json.dumps(state)}  {"studio " + breed["source"] if breed else "not a breed of the app"}')
+            print(f'{name}: {json.dumps(state)}  {"animal " + breed["source"] if breed else "not a breed of the app"}')
         print(f'\n--make would ask Meshy for {asking} models ({asking * CREDITS} credits at {CREDITS} each) with '
               f'{json.dumps(MESHY_OPTIONS)}')
         return 0
@@ -477,7 +505,7 @@ def main() -> int:
 
     laid = [lay_out(out, name, listed[name]).name for name in names if name in listed and outcome.get(name) == 'made']
     if laid:
-        print(f'\n{len(laid)} studio animals in {out / "animals"}:\n  cd frontend && node scripts/pets-normalize.mjs '
+        print(f'\n{len(laid)} animals in {out / "animals"}:\n  cd frontend && node scripts/pets-normalize.mjs '
               f'{out / "animals"} {" ".join(laid)}')
     if failed := [name for name, result in outcome.items() if result != 'made']:
         print(f'not finished: {", ".join(failed)}', file=sys.stderr)

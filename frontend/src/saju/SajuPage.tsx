@@ -38,7 +38,17 @@ import { TalkBar } from './ui/TalkBar';
 import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
 import { CareCard } from './ui/CareCard';
-import { CareGarden } from './scene/CareGarden';
+import { CareGarden, type PeerGardenPet } from './scene/CareGarden';
+import { CARE_YARD } from './scene/estate/layout';
+import { buildBrocaInput, extractWordTokens, translateSpeech } from '../pets/flypet/brocaTranslator';
+import {
+  flyPetManager,
+  hashUserId,
+  inferPresetFromBreed,
+  PRIMARCH_PRESETS,
+  type PrimarchId,
+} from '../pets/flypet/flypetClient';
+import { getSpecies, speciesOfModel } from '../pets/flypet/speciesRegistry';
 import { ChristmasTree, TREE_TALL } from './scene/ChristmasTree';
 import { estateHomeOf, landingsOf } from './scene/estateHome';
 import { ChristmasCard, ChristmasComposer, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
@@ -340,6 +350,61 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     [moveTreeTo],
   );
   const treeCardId = useId();
+  const careCardId = useId();
+  const [peerInvite, setPeerInvite] = useState<{ of: string; active: boolean; primarch: PrimarchId }>({
+    of: username,
+    active: false,
+    primarch: 1,
+  });
+  const peerActive = view.isOwner && peerInvite.of === username && peerInvite.active;
+  const peerPrimarch: PrimarchId = peerInvite.of === username ? peerInvite.primarch : 1;
+  const togglePeer = useCallback(() => {
+    setPeerInvite((cur) => ({
+      of: username,
+      active: cur.of === username ? !cur.active : true,
+      primarch: cur.of === username ? cur.primarch : 1,
+    }));
+  }, [username]);
+  const changePeerPrimarch = useCallback(
+    (primarch: PrimarchId) => {
+      setPeerInvite({ of: username, active: true, primarch });
+    },
+    [username],
+  );
+  const aimAtPet = useCallback(() => {
+    stage.current?.focusItem({ x: CARE_YARD[0] + 0.4, z: CARE_YARD[1] }, 0.9);
+  }, []);
+  const showPet = useCallback(() => {
+    setPanelOpen(true);
+    aimAtPet();
+    requestAnimationFrame(() => document.getElementById(careCardId)?.scrollIntoView?.({ block: 'start' }));
+  }, [aimAtPet, careCardId, setPanelOpen]);
+  const peerPets = useMemo<readonly PeerGardenPet[]>(() => {
+    const pet = care.value?.pet;
+    if (!peerActive || !pet) return [];
+    const preset = pet.species ?? speciesOfModel(pet.modelUrl) ?? inferPresetFromBreed(pet.breed);
+    const sp = getSpecies(preset);
+    const primarchLabel = PRIMARCH_PRESETS[peerPrimarch]?.labelKo.split(' ')[0] ?? '동료';
+    const peerUrl =
+      preset === 'dog' && pet.modelUrl.includes('shiba-inu')
+        ? '/gltf/pets/bichon-frise.glb'
+        : sp.modelConfig.glb.url;
+    return [
+      {
+        id: `peer:${pet.id}:${peerPrimarch}`,
+        name: `${primarchLabel} 친구`,
+        breed: sp.labelKo,
+        species: preset,
+        modelUrl: peerUrl,
+        thumbnailUrl: null,
+        emoji: pet.emoji,
+        fedToday: false,
+        pattedToday: false,
+        careDays: 2,
+        primarchId: peerPrimarch,
+      },
+    ];
+  }, [peerActive, peerPrimarch, care.value?.pet]);
   const building = route.kind === 'edit' || (route.kind === 'home' && view.isOwner && !host);
   // 다리 보기: the stage shows the visitor's own home and this one, 이웃, together. It ends with the visit.
   const [bridge, setBridge] = useState({ of: username, shown: false });
@@ -507,6 +572,43 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     return [0.5 + ((seed % 7) - 3) * 0.45, 0, 3.6 + ((seed % 5) - 2) * 0.3];
   }, [viewer?.id]);
   const room = useVillageRoom(username, walking ? (viewer?.id ?? null) : null, myDog, start);
+  const handleTalkSay = useCallback(
+    (line: string): boolean => {
+      const sent = room.say(line);
+      const pet = care.value?.pet;
+      if (!sent || !pet || !flyPetManager.isReady() || !flyPetManager.has(username, pet.id)) return sent;
+      const utterance = line.trim().slice(0, 64);
+      const tokens = extractWordTokens(utterance, 3);
+      if (tokens.length === 0) return sent;
+      const preset = pet.species ?? speciesOfModel(pet.modelUrl) ?? inferPresetFromBreed(pet.breed);
+      const heard = flyPetManager.hearPhrase(username, pet.id, tokens);
+      const nextSnap =
+        flyPetManager.step(username, pet.id, {
+          dt: 0.05,
+          ownerX: 0,
+          ownerY: 0,
+          userIdHash: hashUserId(viewer?.id ?? null),
+        }) ?? flyPetManager.getSnapshot(username, pet.id);
+      if (!nextSnap) return sent;
+      const historySnapshot = [...flyPetManager.getDialogueHistory(username, pet.id)];
+      const summarySnapshot = flyPetManager.getConversationSummary(username, pet.id);
+      flyPetManager.pushDialogueTurn(username, pet.id, 'user', utterance);
+      const input = buildBrocaInput(preset, nextSnap, view.isOwner, {
+        heardWord: heard?.label ?? tokens[0]!.label,
+        ownerUtterance: utterance,
+        dialogueHistory: historySnapshot,
+        conversationSummary: summarySnapshot,
+        speakerLabel: view.isOwner ? '주인' : viewer?.displayName || '방문자',
+        peerName: flyPetManager.getNearestPeerName(username, pet.id),
+      });
+      void translateSpeech('broca', input).then((res) => {
+        flyPetManager.pushDialogueTurn(username, pet.id, 'pet', res.text);
+        flyPetManager.setSpeech(username, pet.id, res.text, res.mode, 5200);
+      });
+      return sent;
+    },
+    [room, care.value?.pet, username, viewer?.id, viewer?.displayName, view.isOwner],
+  );
   const beachOpen = route.kind === 'home' && tab === 'home' && !!host && !placing && !brush && !leavingGift && !waiting && !room.elsewhere;
   const trip = useBeachTrip(beachOpen ? username : null, ISLANDS.home, HOME_BEACH);
   // Where the viewer's dog is going (a press on the ground; twice, it runs) and what it was last asked to do.
@@ -661,6 +763,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                   islandId={username}
                   viewerId={viewer?.id ?? null}
                   targetRef={control}
+                  peerPets={peerPets}
+                  onSelectPet={showPet}
                 />
               )}
               {!wide && treeDesk.tree && treeSpot && <ChristmasTree tree={treeDesk.tree} at={treeSpot} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
@@ -710,7 +814,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         </p>
       )}
       <div className="mg-saju-dock" data-own-decor={canDecorate || undefined}>
-        {walking && room.connected && <TalkBar log={room.log} others={room.present.length} onSay={room.say} onMove={ask} movesEnabled={!trip.ride} />}
+        {walking && room.connected && <TalkBar log={room.log} others={room.present.length} onSay={handleTalkSay} onMove={ask} movesEnabled={!trip.ride} />}
         {walking && room.elsewhere && (
           <p className="mg-saju-elsewhere mg-glass" role="status">
             다른 창에서 이 섬에 들어와 있어요
@@ -730,6 +834,11 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         {canDecorate && (
           <button className="mg-btn mg-saju-edit" type="button" aria-controls={decorId} disabled={!islandDecor} onClick={showDecor}>
             <Icon name="brush" /> <span>꾸미기</span>
+          </button>
+        )}
+        {host && !wide && route.kind === 'home' && route.tab === 'home' && (care.value?.pet || view.isOwner) && (
+          <button className="mg-btn mg-saju-pet-open" type="button" aria-controls={careCardId} data-dock-pet onClick={showPet}>
+            <Icon name="paw" /> <span>{care.value?.pet ? care.value.pet.name : '펫 입양'}</span>
           </button>
         )}
         {/* The tree's button: whoever may hang a gift begins one with it; the owner is shown the tree's card. */}
@@ -846,7 +955,21 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               viewer={viewer}
               profile={host?.profile ?? null}
               chartShared={chartShared}
-              care={<CareCard key={`${username}:${viewer?.id ?? ''}`} username={username} ownerId={view.isOwner ? view.profile.ownerId : null} viewerId={viewer?.id ?? null} care={care} />}
+              care={
+                <CareCard
+                  key={`${username}:${viewer?.id ?? ''}`}
+                  id={careCardId}
+                  username={username}
+                  ownerId={view.isOwner ? view.profile.ownerId : null}
+                  viewerId={viewer?.id ?? null}
+                  care={care}
+                  onFocusPet={aimAtPet}
+                  peerActive={peerActive}
+                  peerPrimarch={peerPrimarch}
+                  onTogglePeer={togglePeer}
+                  onPeerPrimarchChange={changePeerPrimarch}
+                />
+              }
               season={treeDesk.tree && <ChristmasCard id={treeCardId} desk={treeDesk} />}
               beach={<BeachControls ready={beachOpen && drawn} stage={stage} trip={trip} />}
               picture={

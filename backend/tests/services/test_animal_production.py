@@ -478,3 +478,31 @@ def test_a_profile_view_is_asked_for_without_a_mouth_and_the_front_view_with_one
     # Rendered as the plush toy a model is made from, whatever the picture is drawn like.
     assert 'No drawn outlines and no line art' in front
     assert 'Same illustration style as the original' in animal_production.view_prompt({}, 'front', [], '', 'original')
+
+
+def test_a_bird_is_asked_for_on_two_feet_with_its_wings_off_its_body_and_a_beak_where_the_mouth_would_be():
+    """A bird's body is its own: it stands on two feet, its wings are drawn clear of the body (a wing flat against it
+    is modelled as part of it and cannot be moved), and its beak takes the mouth's place. The face stays on the front,
+    as a quadruped's does."""
+    views = animal_production.VIEWS
+    bird = {'body': 'bird'}
+    for view in views:
+        prompt = animal_production.view_prompt(bird, view, list(views[:views.index(view)]), '')
+        assert 'standing upright on its two short legs' in prompt
+        assert 'a clear gap between each wing and the body' in prompt
+        assert 'four legs' not in prompt and 'paws' not in prompt and 'fur colours' not in prompt
+        assert 'The feet rest on the same horizontal line' in prompt
+        assert 'Nothing is held in the wings, feet or beak.' in prompt
+    front = animal_production.view_prompt(bird, 'front', [], '')
+    assert 'ONE small closed beak centred under the eyes' in front and 'no mouth line is drawn' in front
+    for view in ('left', 'right'):
+        prompt = animal_production.view_prompt(bird, view, list(views[:views.index(view)]), '')
+        assert 'true 90-degree profile' in prompt
+        assert 'NO blush and NO cheek patch' in prompt
+        assert 'the beak shows only as the small shape' in prompt
+    assert 'no eye, beak, blush' in animal_production.view_prompt(bird, 'back', ['front', 'left'], '')
+    # A quadruped is asked for as it was.
+    for view in views:
+        earlier = list(views[:views.index(view)])
+        assert animal_production.view_prompt({'body': 'quadruped'}, view, earlier, '') == animal_production.view_prompt({}, view, earlier, '')
+        assert 'standing on all four legs' in animal_production.view_prompt({}, view, earlier, '')

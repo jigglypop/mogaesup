@@ -400,11 +400,25 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 :root[data-theme='dark'] .mg-saju-card {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
+.mg-care-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mg-care-head .mg-heading { margin: 0; }
 .mg-care-item { display: grid; gap: 8px; padding-block-start: 10px; border-block-start: 1px solid var(--mg-hair); }
 .mg-care-item h3, .mg-care-item p { margin: 0; }
 .mg-care-item h3 { font-size: var(--mg-t-lead); }
 .mg-care-item p, .mg-care-item small { font-size: var(--mg-t-aside); color: var(--mg-muted); }
 .mg-care-summary, .mg-care-actions { display: flex; align-items: center; gap: 8px; }
+.mg-care-who { flex: 1 1 auto; min-width: 0; display: grid; gap: 3px; }
+.mg-care-title-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.mg-care-manage { display: inline-flex; align-items: center; gap: 4px; }
+.mg-care-rename { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mg-care-rename .mg-field { width: 9.5em; min-width: 0; }
+.mg-care-confirm { display: grid; gap: 6px; padding: 8px 10px; border-radius: var(--mg-r-control); background: var(--mg-warn-soft, rgba(245, 158, 11, 0.12)); border: 1px solid var(--mg-hair-strong); font-size: var(--mg-t-aside); }
+.mg-care-breed-grid { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 0; scrollbar-width: none; -ms-overflow-style: none; }
+.mg-care-breed-grid::-webkit-scrollbar { display: none; }
+.mg-care-breed-chip { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 4px 9px 4px 5px; border-radius: 999px; border: 1px solid var(--mg-hair-strong); background: var(--mg-card); color: var(--mg-ink); font-size: 12px; font-weight: 600; cursor: pointer; }
+.mg-care-breed-chip.is-active { background: var(--mg-primary-soft); border-color: var(--mg-primary); color: var(--mg-primary); }
+.mg-care-breed-thumb { width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; background: var(--mg-tint); }
+.mg-care-breed-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .mg-care-actions { flex-wrap: wrap; }
 .mg-care-actions .mg-field { width: auto; min-width: 0; max-width: 100%; }
 .mg-care-actions input.mg-field { width: 10em; }

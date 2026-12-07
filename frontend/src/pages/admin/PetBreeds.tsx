@@ -4,16 +4,16 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { problemText } from '../../api/client';
 import { petApi } from '../../api/endpoints';
-import type { AdminPetBreed, CatalogStatus } from '../../api/types';
+import type { AdminPetBreed, CatalogStatus, PetSpecies } from '../../api/types';
 import breedList from '../../pets/breeds.json';
 import { Icon } from '../../ui/icons';
 import { STATUS_LABEL } from './catalogView';
 import { Thumb } from './parts';
 
 type Notice = { tone: 'ok' | 'error'; text: string };
-type ShippedBreed = { slug: string; name: string; order: number; model: string; thumbnail: string; height_m: number; clips: Record<string, number> };
+type ShippedBreed = { slug: string; name: string; species: PetSpecies; order: number; model: string; thumbnail: string; height_m: number; clips: Record<string, number> };
 
-/** The dogs the app ships (frontend/public/gltf/pets, listed in src/pets/breeds.json). */
+/** The dogs, cats and birds the app ships (frontend/public/gltf/pets, listed in src/pets/breeds.json). */
 const SHIPPED = breedList as ShippedBreed[];
 const STATUS_ACTIONS: { status: CatalogStatus; label: string }[] = [
   { status: 'published', label: '공개' },
@@ -69,6 +69,7 @@ export function PetBreeds({ onNotice }: { onNotice: (notice: Notice) => void }) 
       () =>
         petApi.registerBreed({
           id: shipped.slug,
+          species: shipped.species,
           label: shipped.name,
           modelUrl: shipped.model,
           thumbnailUrl: shipped.thumbnail,

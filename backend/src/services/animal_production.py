@@ -69,6 +69,43 @@ CAMERA = {
              "same model; never mirror the left view: one-sided details (bags, bows, flowers, a scarf's loose end, "
              'markings) stay on their true side and are hidden when on the far side.',
 }
+# A bird (`design['body'] == 'bird'`) stands on two feet. Its beak is where the mouth would be and is a shape, so a
+# profile shows it as the outline it is; the eyes and blush stay on the front, as on a quadruped. Its wings are held a
+# little open: a wing drawn flat against the body is modelled as part of the body, and nothing can move it then.
+BIRD_PROFILE = ('The camera is exactly perpendicular to the body: a true 90-degree profile, not a three-quarter view. '
+                'The head points straight ahead, not turned toward the camera. The face is on the FRONT of the head '
+                'and looks away from this camera, so it is not seen from here: the beak shows only as the small shape '
+                'that sticks out of the front edge, and NO blush and NO cheek patch is drawn anywhere in this view. '
+                'The near eye, if it shows at all, is one thin dark sliver on the very front edge; the far eye is '
+                'hidden. The near wing is seen flat-on in the middle of the side; the far wing and the far leg are '
+                'hidden behind the near ones.')
+BIRD_CAMERA = {
+    'front': 'Exact orthographic FRONT view: camera straight in front of the bird, at body height. It faces the '
+             'viewer squarely, head and body not turned, left and right symmetric. Its own left side appears on '
+             'IMAGE-RIGHT. Both eyes and the beak appear once, centred on the front of the head. The beak is the one '
+             'in image 1: ONE small closed beak centred under the eyes, the same shape and the same size; no mouth '
+             'line is drawn. Both wings show, one at each side of the body, the same size.',
+    'left': "Exact orthographic LEFT side profile: camera at the bird's own LEFT side, at body height. The beak "
+            f'points IMAGE-LEFT, the tail points IMAGE-RIGHT. Only its left eye is visible. {BIRD_PROFILE}',
+    'back': "Exact orthographic BACK view: camera straight behind the bird, at body height. Its own left side "
+            'appears on IMAGE-LEFT. Show the back of the head, the back, both wings at the sides, the legs and the '
+            'tail; no eye, beak, blush or other face detail is visible.',
+    'right': "Exact orthographic RIGHT side profile: camera at the bird's own RIGHT side, at body height. The beak "
+             f'points IMAGE-RIGHT, the tail points IMAGE-LEFT. Only its right eye is visible. {BIRD_PROFILE} Rotate '
+             'the same model; never mirror the left view: one-sided details (bows, flowers, markings) stay on their '
+             'true side and are hidden when on the far side.',
+}
+POSE = {
+    'quadruped': 'Pose: standing on all four legs in a neutral stance: body horizontal, four short legs straight '
+                 'down and slightly apart, all four paws flat on the ground, clearly visible and separated, head '
+                 'level and pointing the same way as the body, tail visible. Keep the chibi proportions: large head, '
+                 'small round body, short legs.',
+    'bird': 'Pose: standing upright on its two short legs in a neutral stance: both feet flat on the ground, side by '
+            'side and slightly apart, clearly visible; both wings held a little away from the sides of the body, the '
+            'same on both sides, with a clear gap between each wing and the body and the wing tips pointing down; '
+            'the beak closed; head level and facing the same way as the body; the tail sticking out behind. Keep the '
+            'chibi proportions: one large round head-and-body, small wings, a short tail, short legs.',
+}
 # No pose_mode: a quadruped is generated in its four-legged stance, never a humanoid T/A-pose.
 MESHY_OPTIONS = {'ai_model': 'meshy-7', 'should_texture': True, 'enable_pbr': True, 'should_remesh': True,
                  'topology': 'triangle', 'target_polycount': 30000, 'texture_resolution': '2k',
@@ -118,21 +155,23 @@ def view_prompt(design, view, earlier, note, style='plush'):
     roles += [f'Image {index + 2}: ACCEPTED {name.upper()} VIEW of the same model. Match its design exactly, but '
               'not its camera angle.' for index, name in enumerate(earlier)]
     worn, held = design.get('worn'), design.get('held')
+    bird = design.get('body') == 'bird'
     parts = [
         # Given the views drawn so far as references, the model sometimes answers with a sheet of all of them.
         'One view of a turnaround for 3D modeling of ONE cute chibi animal character: this image shows the character '
         'exactly once, from one camera; never a sheet, a grid or a collage of several views.', *roles,
-        'Keep the identity exactly: the same face, fur colours, markings, ear shape, costume and worn accessories'
+        ('Keep the identity exactly: the same face, feather colours, markings, beak, crest, tail and worn accessories'
+         if bird else
+         'Keep the identity exactly: the same face, fur colours, markings, ear shape, costume and worn accessories')
         # A wink in the picture would stay on the model for good.
         + (f': {worn}.' if worn else '.') + ' Both eyes are open, round and the same size, even where the original '
         'winks or closes one; otherwise the same happy expression.',
-        'Pose: standing on all four legs in a neutral stance: body horizontal, four short legs straight down and '
-        'slightly apart, all four paws flat on the ground, clearly visible and separated, head level and pointing '
-        'the same way as the body, tail visible. Keep the chibi proportions: large head, small round body, short '
-        'legs.',
-        (f'Remove the {held} it holds; nothing' if held else 'Nothing') + ' is held in the paws or mouth.',
-        CAMERA[view],
-        'Full body centred with margin, nothing cropped. The paws rest on the same horizontal line and the model has '
+        POSE['bird' if bird else 'quadruped'],
+        (f'Remove the {held} it holds; nothing' if held else 'Nothing')
+        + (' is held in the wings, feet or beak.' if bird else ' is held in the paws or mouth.'),
+        (BIRD_CAMERA if bird else CAMERA)[view],
+        f'Full body centred with margin, nothing cropped. The {"feet" if bird else "paws"} rest on the same '
+        'horizontal line and the model has '
         'the same size in every view. Transparent background, soft even lighting, no cast shadow, no ground, no added '
         'text, no name label, no background decorations.',
         STYLE[style],

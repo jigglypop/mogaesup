@@ -84,6 +84,8 @@ class Blender:
 
     def __init__(self):
         self.runs: list[dict] = []
+        # The rig script each run was given.
+        self.scripts: list[str] = []
         self.result = self.rigged
 
     def rigged(self, run: Path, arguments: dict) -> int:
@@ -95,9 +97,10 @@ class Blender:
             'attempt': arguments['attempt'], 'source_sha256': source, 'files': {'motions-standard.glb': sha(glb)}})
         return 0
 
-    def __call__(self, executable: str, run: Path) -> int:
+    def __call__(self, executable: str, run: Path, script: Path = models.RIG_SCRIPT) -> int:
         arguments = json.loads((run / 'input.json').read_text(encoding='utf-8'))
         self.runs.append(arguments)
+        self.scripts.append(script.name)
         return self.result(run, arguments)
 
 
@@ -365,6 +368,7 @@ def test_a_finished_pet_is_laid_out_as_the_studio_animal_the_app_reads(studio):
     assert folder == studio.out / 'animals' / BREED['source']
     record = json.loads((folder / 'record.json').read_text(encoding='utf-8'))
     assert (record['id'], record['name'], record['species'], record['order']) == (BREED['source'], '시바견', 'dog', 7)
+    assert record['slug'] == PET
     assert record['stages']['standard']['status'] == 'complete'
     # The clips the rig makes, and nothing else its report may name.
     assert record['stages']['standard']['clips'] == ['bark', 'idle', 'jump', 'lie', 'run', 'sit', 'sit_hold', 'lie_hold', 'walk']
@@ -374,4 +378,45 @@ def test_a_finished_pet_is_laid_out_as_the_studio_animal_the_app_reads(studio):
     assert (folder / 'motions-standard.glb').read_bytes() == (studio.out / PET / 'rig' / 'motions-standard.glb').read_bytes()
     with Image.open(io.BytesIO((folder / 'front.png').read_bytes())) as front:
         assert front.size == (1024, 1024)
-    assert models.breeds(studio.out / 'no-breeds.json') == {}
+    # Without the app's list there are the roster's cats and birds alone, each as its entry will say.
+    assert set(models.breeds(studio.out / 'no-breeds.json')) == set(models.ROSTER)
+
+
+def test_a_cat_takes_the_studios_rig_and_a_bird_its_own(studio):
+    for name in ('cheese-tabby', 'sparrow'):
+        for view in views.VIEWS:
+            draw(studio.out, name, view)
+    assert studio.make(('cheese-tabby', 'sparrow')) == {'cheese-tabby': 'made', 'sparrow': 'made'}
+    assert studio.blender.scripts == ['animal_standard_rig_blender.py', 'bird_rig_blender.py']
+    assert models.RIG_SCRIPT.is_file() and models.BIRD_RIG_SCRIPT.is_file()
+    assert (models.where(studio.out, 'sparrow')['rig'], models.where(studio.out, 'cheese-tabby')['rig']) == ('made', 'made')
+
+    # A bird rigged before it had a rig of its own (by the quadrupeds' script) is rigged again; its model is kept.
+    rig = studio.out / 'sparrow' / 'rig' / 'rig.json'
+    views.write(rig, {key: value for key, value in views.read(rig).items() if key != 'script'})
+    assert models.where(studio.out, 'sparrow')['rig'] == 'none'
+    assert studio.make(('sparrow',)) == {'sparrow': 'made'}
+    assert studio.blender.scripts[-1] == 'bird_rig_blender.py' and len(studio.meshy.posts) == 2
+
+
+def test_a_roster_pet_is_laid_out_under_an_id_made_from_its_name_after_the_dogs(studio):
+    listed = models.breeds(studio.out / 'no-breeds.json')
+    sparrow, tabby = listed['sparrow'], listed['cheese-tabby']
+    assert (sparrow['name'], sparrow['species'], tabby['name'], tabby['species']) == ('참새', 'bird', '치즈태비', 'cat')
+    # An id as a studio animal's is written (24 hex), the same every run, and no two alike.
+    ids = [entry['source'] for entry in listed.values()]
+    assert all(len(value) == 24 and int(value, 16) >= 0 for value in ids) and len(set(ids)) == len(ids)
+    assert models.breeds(studio.out / 'no-breeds.json')['sparrow']['source'] == sparrow['source']
+    assert min(entry['order'] for entry in listed.values()) == models.ROSTER_ORDER + 1
+    # What the app already lists keeps its own entry.
+    app = studio.out / 'breeds.json'
+    app.write_text(json.dumps([{**BREED}, {'slug': 'sparrow', 'name': '참새', 'species': 'bird', 'source': 'a' * 24, 'order': 30}]), encoding='utf-8')
+    assert models.breeds(app)['sparrow']['source'] == 'a' * 24 and models.breeds(app)[PET] == BREED
+
+    for view in views.VIEWS:
+        draw(studio.out, 'sparrow', view)
+    assert studio.make(('sparrow',)) == {'sparrow': 'made'}
+    folder = models.lay_out(studio.out, 'sparrow', sparrow)
+    record = json.loads((folder / 'record.json').read_text(encoding='utf-8'))
+    assert folder.name == sparrow['source']
+    assert (record['slug'], record['name'], record['species'], record['order']) == ('sparrow', '참새', 'bird', sparrow['order'])

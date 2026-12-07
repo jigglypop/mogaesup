@@ -1,23 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { useFrame } from '@react-three/fiber';
 import {
-  AnimationAction,
-  AnimationClip,
-  AnimationMixer,
-  Box3,
   BoxGeometry,
   CanvasTexture,
   Group,
-  LoopRepeat,
+  Mesh,
   MeshBasicMaterial,
-  Object3D,
   SRGBColorSpace,
-  SkinnedMesh,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
-  Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
@@ -26,6 +19,8 @@ import {
   flyPetManager,
   hashUserId,
   inferPresetFromBreed,
+  type PetPhenotype,
+  type PrimarchId,
 } from '../../pets/flypet/flypetClient';
 import {
   flyPetHeadingToYaw,
@@ -34,6 +29,12 @@ import {
   shortestAngleDelta,
   type IslandYardBounds,
 } from '../../pets/flypet/islandBridge';
+import { BirdModel } from '../../pets/flypet/BirdModel';
+import { PetMotion, computeEmergentChannelDelta, drivePetRig, type PetMotionSignals } from '../../pets/flypet/petMotion';
+import { adaptGlbRig, applyPhenotypeToGlbRig, createPose, dropFromMouth, holdInMouth, type PetRigAdapter } from '../../pets/flypet/petRig';
+import { stridesOf } from '../../pets/flypet/petStride';
+import { getSpecies, speciesOfModel } from '../../pets/flypet/speciesRegistry';
+import { computeSpeciesPose, type SpeciesPose } from '../../pets/flypet/speciesRig';
 import { growthStep, type HomeCare, type PlantSpecies } from '../care';
 import { Builder, type V3 } from './build';
 import { Built } from './Built';
@@ -49,6 +50,7 @@ import { usePhotoAsset } from './works';
 const PET_SPOT: V3 = [CARE_YARD[0] + 0.4, 0, CARE_YARD[1]];
 const PLANT_SPOT: V3 = [CARE_YARD[0] - 0.58, 0, CARE_YARD[1]];
 const BOWL_SPOT: V3 = [CARE_YARD[0] + 0.85, 0, CARE_YARD[1] + 0.34];
+const PAD_SPOT: V3 = [CARE_YARD[0] + 1.32, 0, CARE_YARD[1] - 0.52];
 
 const YARD_BOUNDS: IslandYardBounds = {
   originX: CARE_YARD[0],
@@ -63,24 +65,29 @@ const YARD_BOUNDS: IslandYardBounds = {
 };
 
 const HIT_BOX = new BoxGeometry(0.85, 0.85, 0.85);
+const TOY_GEO = new SphereGeometry(0.085, 14, 12);
+const TOY_MAT = new MeshBasicMaterial({ color: '#ec4899' });
+const HEART_GEO = new SphereGeometry(0.042, 10, 8);
+const HEART_MAT = new MeshBasicMaterial({ color: '#f472b6', transparent: true, opacity: 0.9 });
+const HEART_ACCENT_MAT = new MeshBasicMaterial({ color: '#fb7185', transparent: true, opacity: 0.9 });
 
-/** Minimal glass-style speech pill texture for vocalization / sleep status over the 3D pet. */
-function makeBubbleMaterial(text: string, accent: string): SpriteMaterial | null {
+/** Minimal glass-style speech pill texture for vocalization / learned-word / Broca speech over the 3D pet. */
+function makeBubbleMaterial(text: string, accent: string, wide = false): SpriteMaterial | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 160;
-  canvas.height = 64;
+  canvas.width = wide ? 360 : 160;
+  canvas.height = wide ? 72 : 64;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
   ctx.strokeStyle = accent;
   ctx.lineWidth = 4;
-  const r = 24;
+  const r = wide ? 26 : 24;
   const x = 10;
   const y = 10;
-  const w = 140;
-  const h = 44;
+  const w = canvas.width - 20;
+  const h = canvas.height - 20;
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.lineTo(x + w - r, y);
@@ -95,10 +102,10 @@ function makeBubbleMaterial(text: string, accent: string): SpriteMaterial | null
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#1d1830';
-  ctx.font = '700 26px sans-serif';
+  ctx.font = wide ? '700 21px sans-serif' : '700 26px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1);
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1, w - 22);
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   return new SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
@@ -266,57 +273,116 @@ function Plant({ species, wateredDays, wateredToday }: { species: PlantSpecies; 
   );
 }
 
-function FoodBowl({ fed }: { fed: boolean }) {
+const BOWL_KIBBLE_SPOTS: ReadonlyArray<readonly [number, number, number]> = Array.from({ length: 10 }, (_, i) => {
+  const angle = i * 2.4;
+  const radius = Math.sqrt(i) * 0.026;
+  return [Math.cos(angle) * radius, 0.018, Math.sin(angle) * radius] as const;
+});
+
+function FoodBowl({
+  islandId,
+  petId,
+  fed,
+  onToggle,
+}: {
+  islandId: string;
+  petId: string;
+  fed: boolean;
+  onToggle?: () => void;
+}) {
+  const kibbleRef = useRef<Group>(null);
   const build = useMemo(() => {
     const b = new Builder(3601);
     b.cyl(0.17, 0.12, [0, 0.06, 0], '#6dada9', { top: 0.14, sides: 16 });
     b.cyl(0.11, 0.014, [0, 0.122, 0], '#415f5c', { sides: 16 });
-    if (fed) {
-      for (let i = 0; i < 10; i++) {
-        const angle = i * 2.4;
-        const radius = Math.sqrt(i) * 0.026;
-        b.ball(0.028, [Math.cos(angle) * radius, 0.14, Math.sin(angle) * radius], '#b17a46', { detail: 10 });
-      }
-    }
-    return b.finish();
-  }, [fed]);
-  return <group position={BOWL_SPOT}><Built build={build} origin={BOWL_SPOT} /></group>;
-}
-
-/** A small seated dog while a removed or unavailable imported breed has no model. */
-function DogFallback() {
-  const build = useMemo(() => {
-    const b = new Builder(412);
-    b.ball(0.22, [0, 0.22, 0], '#b99571', { scale: [0.8, 1, 1.25], detail: 14 });
-    b.ball(0.17, [0, 0.43, 0.14], '#ccab86', { detail: 14 });
-    for (const side of [-1, 1]) {
-      b.ball(0.09, [side * 0.135, 0.41, 0.11], '#8d6a4f', { scale: [0.65, 1.4, 0.8], detail: 12 });
-      b.ball(0.02, [side * 0.06, 0.47, 0.285], '#322922', { detail: 10 });
-      b.ball(0.07, [side * 0.1, 0.067, 0.17], '#c8a17d', { scale: [0.8, 0.8, 1.23], detail: 12 });
-    }
-    b.ball(0.038, [0, 0.415, 0.307], '#49372b', { detail: 10 });
     return b.finish();
   }, []);
-  return <Built build={build} origin={[0, 0, 0]} />;
-}
-
-/** Strips root horizontal translation so the roaming controller drives the dog's position cleanly. */
-function inPlaceClip(clip: AnimationClip): AnimationClip {
-  const held = clip.clone();
-  const root = held.tracks.find((track) => track.name.endsWith('.position'));
-  if (root) {
-    const values = root.values;
-    const [x, z] = [values[0]!, values[2]!];
-    for (let at = 0; at < values.length; at += 3) {
-      values[at] = x;
-      values[at + 2] = z;
+  const kibbleBuild = useMemo(() => {
+    const b = new Builder(3602);
+    for (const [x, y, z] of BOWL_KIBBLE_SPOTS) {
+      b.ball(0.028, [x, y, z], '#b17a46', { detail: 10 });
     }
-  }
-  return held;
+    return b.finish();
+  }, []);
+  useFrame(() => {
+    const g = kibbleRef.current;
+    if (!g) return;
+    const snap = flyPetManager.getSnapshot(islandId, petId);
+    const amt = snap ? Math.max(0, Math.min(1, snap.food_amount)) : fed ? 0.6 : 0;
+    if (amt <= 0.01) {
+      g.visible = false;
+    } else {
+      g.visible = true;
+      const sx = 0.65 + 0.35 * amt;
+      const sy = 0.3 + 0.7 * amt;
+      g.scale.set(sx, sy, sx);
+    }
+  });
+  return (
+    <group
+      position={BOWL_SPOT}
+      onClick={
+        onToggle
+          ? (event) => {
+              event.stopPropagation();
+              onToggle();
+            }
+          : undefined
+      }
+    >
+      <Built build={build} origin={BOWL_SPOT} />
+      <group ref={kibbleRef} position={[0, 0.122, 0]} visible={fed}>
+        <Built build={kibbleBuild} origin={BOWL_SPOT} />
+      </group>
+    </group>
+  );
 }
 
-const petBox = new Box3();
-const petSize = new Vector3();
+function PeePad({ onRelieve }: { onRelieve?: () => void }) {
+  const build = useMemo(() => {
+    const b = new Builder(3609);
+    b.box([0.52, 0.016, 0.38], [0, 0.008, 0], '#e0f2fe');
+    b.box([0.44, 0.019, 0.3], [0, 0.01, 0], '#bae6fd');
+    return b.finish();
+  }, []);
+  return (
+    <group
+      position={PAD_SPOT}
+      onClick={
+        onRelieve
+          ? (event) => {
+              event.stopPropagation();
+              onRelieve();
+            }
+          : undefined
+      }
+    >
+      <Built build={build} origin={PAD_SPOT} />
+    </group>
+  );
+}
+
+/** How a pet stands when nothing moves it: what a still scene shows. */
+const REST_POSE = createPose();
+/** What the motion layer is given while the engine has not loaded: a pet that only stands or walks. */
+const PATROL: PetMotionSignals = {
+  speed: 0,
+  heading: 0,
+  epg_heading: 0,
+  is_sleeping: false,
+  wake_stretch_remaining: 0,
+  sez_active: false,
+  sez_osc: 0,
+  lc10a: 0,
+  pam: 0,
+  cpg_wave: 0,
+  gaze_alert_target: 'none',
+  vocal_active: false,
+};
+
+export type PeerGardenPet = NonNullable<HomeCare['pet']> & {
+  primarchId?: PrimarchId;
+};
 
 /**
  * The island's adopted pet driven by `flypet-wasm` (FlyWire v783 352-neuron connectome).
@@ -328,36 +394,56 @@ function RoamingPet({
   viewerId,
   targetRef,
   wateredSignal,
+  primarchId,
+  spawnSpot = PET_SPOT,
+  onSelect,
 }: {
   pet: NonNullable<HomeCare['pet']>;
   islandId: string;
   viewerId: string | null;
   targetRef?: RefObject<WalkerControl | null>;
   wateredSignal: number;
+  primarchId?: PrimarchId;
+  spawnSpot?: V3;
+  onSelect?: () => void;
 }) {
   const still = useStill();
-  const [loaded, setLoaded] = useState<{
-    object: Object3D;
-    mixer: AnimationMixer | null;
-    idle: AnimationAction | null;
-    walk: AnimationAction | null;
-    sleep: AnimationAction | null;
-    vocal: AnimationAction | null;
-  } | null>(null);
-  const [failed, setFailed] = useState(false);
-  usePhotoAsset(!!loaded || failed);
-
-  // Pet grows slightly larger and livelier as bond (careDays) increases.
-  const targetHeight = 0.72 + Math.min(0.14, pet.careDays * 0.02);
-  const preset = useMemo(() => inferPresetFromBreed(pet.breed), [pet.breed]);
+  // A four-legged pet's model, read into the standard rig (`petRig.ts`). A bird's is read by `BirdModel`.
+  const [rig, setRig] = useState<PetRigAdapter | null>(null);
+  const [birdReady, setBirdReady] = useState(false);
+  const showBird = useCallback(() => setBirdReady(true), []);
+  // The breed's species as the server names it; else of the model it is drawn from, else of its name.
+  const preset = useMemo(
+    () => pet.species ?? speciesOfModel(pet.modelUrl) ?? inferPresetFromBreed(pet.breed),
+    [pet.species, pet.modelUrl, pet.breed],
+  );
+  const species = useMemo(() => getSpecies(preset), [preset]);
+  const isBird = species.rigType === 'avian';
+  // Pet grows slightly larger and livelier as bond (careDays) increases. A species stands its own share of a dog's height.
+  const targetHeight = (0.72 + Math.min(0.14, pet.careDays * 0.02)) * species.size;
   const userIdHash = useMemo(() => hashUserId(viewerId), [viewerId]);
 
+  // The model the species is drawn from where the breed has none of its own, and how a four-legged one carries itself.
+  const model = species.modelConfig;
+  const modelUrl = pet.modelUrl || model.glb.url;
+  const motion = useMemo(() => (model.gait ? new PetMotion(model.gait, hashUserId(pet.id)) : null), [model.gait, pet.id]);
+  const toy = useMemo(() => {
+    const ball = new Mesh(TOY_GEO, TOY_MAT);
+    ball.visible = false;
+    return ball;
+  }, []);
+
+  usePhotoAsset(isBird ? birdReady : !!rig);
+
   const wasmBound = useRef(false);
+  const phenotypeRef = useRef<PetPhenotype | null>(null);
+  const [livePhenotype, setLivePhenotype] = useState<PetPhenotype | null>(null);
   useEffect(() => {
     if (still) return undefined;
     let live = true;
     let acquired = false;
-    const initialFly = islandWorldToFlyPet(PET_SPOT[0], PET_SPOT[2], YARD_BOUNDS);
+    let unsub: (() => void) | null = null;
+    const initialFly = islandWorldToFlyPet(spawnSpot[0], spawnSpot[2], YARD_BOUNDS);
     void flyPetManager
       .init()
       .then(() => {
@@ -365,8 +451,36 @@ function RoamingPet({
         flyPetManager.acquire(islandId, pet.id, {
           breed: pet.breed,
           preset,
+          displayName: pet.name,
           initialPos: initialFly,
         });
+        if (primarchId !== undefined) {
+          flyPetManager.applyPrimarch(islandId, pet.id, primarchId);
+        }
+        const syncPheno = () => {
+          const ph = flyPetManager.getPhenotype(islandId, pet.id);
+          phenotypeRef.current = ph;
+          setLivePhenotype((prev) =>
+            prev &&
+            ph &&
+            prev.lineage_id === ph.lineage_id &&
+            prev.generation === ph.generation &&
+            prev.primarch_id === ph.primarch_id &&
+            prev.epistasis_mode === ph.epistasis_mode &&
+            prev.morphology.coat_hue === ph.morphology.coat_hue &&
+            prev.morphology.chubbiness === ph.morphology.chubbiness
+              ? prev
+              : ph,
+          );
+        };
+        syncPheno();
+        unsub = flyPetManager.subscribe(islandId, pet.id, syncPheno);
+        const [padX, padY] = islandWorldToFlyPet(PAD_SPOT[0], PAD_SPOT[2], YARD_BOUNDS);
+        flyPetManager.setPadPos(islandId, pet.id, padX, padY);
+        if (pet.fedToday) {
+          const [bx, by] = islandWorldToFlyPet(BOWL_SPOT[0], BOWL_SPOT[2], YARD_BOUNDS);
+          flyPetManager.fillFoodBowl(islandId, pet.id, bx, by, 0.6);
+        }
         acquired = true;
         wasmBound.current = true;
       })
@@ -376,106 +490,131 @@ function RoamingPet({
     return () => {
       live = false;
       wasmBound.current = false;
+      unsub?.();
       if (acquired) {
         flyPetManager.release(islandId, pet.id);
       }
     };
-  }, [islandId, pet.id, pet.breed, preset, still]);
+  }, [islandId, pet.id, pet.breed, pet.name, preset, primarchId, spawnSpot, still]);
 
   const vocalMat = useMemo(
-    () => makeBubbleMaterial(preset === 'cat' ? '야옹!' : '멍!', '#c23a33'),
-    [preset],
+    () => makeBubbleMaterial(species.vocalText, '#c23a33'),
+    [species.vocalText],
   );
   const sleepMat = useMemo(() => makeBubbleMaterial('Zzz', '#6a4de0'), []);
+  const eatMat = useMemo(
+    () =>
+      makeBubbleMaterial(
+        species.rigType === 'avian' ? '콕콕' : '냠냠',
+        '#13764f',
+      ),
+    [species.rigType],
+  );
+  const alertMat = useMemo(
+    () => makeBubbleMaterial(preset === 'cat' ? '화장실!' : '산책!', '#c23a33'),
+    [preset],
+  );
+  const toyMat = useMemo(() => makeBubbleMaterial('물었다!', '#d97706'), []);
+  const dartMat = useMemo(() => makeBubbleMaterial('깜짝!', '#c23a33'), []);
+  const dynamicBubbleRef = useRef<{ key: string; mat: SpriteMaterial | null; wide: boolean }>({
+    key: '',
+    mat: null,
+    wide: false,
+  });
   useEffect(
     () => () => {
-      vocalMat?.map?.dispose();
-      vocalMat?.dispose();
-      sleepMat?.map?.dispose();
-      sleepMat?.dispose();
+      for (const mat of [vocalMat, sleepMat, eatMat, alertMat, toyMat, dartMat]) {
+        mat?.map?.dispose();
+        mat?.dispose();
+      }
+      dynamicBubbleRef.current.mat?.map?.dispose();
+      dynamicBubbleRef.current.mat?.dispose();
+      dynamicBubbleRef.current = { key: '', mat: null, wide: false };
     },
-    [vocalMat, sleepMat],
+    [vocalMat, sleepMat, eatMat, alertMat, toyMat, dartMat],
   );
 
+  // The breed's own model file, else its species': jointed by the standard bones, so the six motions and the
+  // connectome layers move every four-legged pet alike.
   useEffect(() => {
+    if (isBird) return undefined;
     let live = true;
-    const skinned = new Set<SkinnedMesh['skeleton']>();
-    let mixer: AnimationMixer | null = null;
-    loadDecorModel(pet.modelUrl).then(
+    let made: PetRigAdapter | null = null;
+    const show = (next: PetRigAdapter) => {
+      if (!live) {
+        next.dispose();
+        return;
+      }
+      made = next;
+      setRig(next);
+    };
+    loadDecorModel(modelUrl).then(
       (scene) => {
         if (!live) return;
-        const copy = cloneSkinned(scene);
-        const byName = (wanted: readonly string[]) =>
-          scene.animations.find((item) => wanted.includes(item.name.toLowerCase()));
-        const idleClip = byName(['idle', 'stand', 'breathe']);
-        const walkClip = byName(['walk', 'run', 'trot']);
-        const sleepClip = byName(['lie_hold', 'lie', 'sleep', 'sit_hold']);
-        const vocalClip = byName(['bark', 'jump']);
-        let idle: AnimationAction | null = null;
-        let walk: AnimationAction | null = null;
-        let sleep: AnimationAction | null = null;
-        let vocal: AnimationAction | null = null;
-        if (idleClip || walkClip || sleepClip || vocalClip) {
-          mixer = new AnimationMixer(copy);
-          if (idleClip) {
-            idle = mixer.clipAction(inPlaceClip(idleClip));
-            idle.setLoop(LoopRepeat, Infinity);
-            idle.play();
-          }
-          if (walkClip) {
-            walk = mixer.clipAction(inPlaceClip(walkClip));
-            walk.setLoop(LoopRepeat, Infinity);
-          }
-          if (sleepClip) {
-            sleep = mixer.clipAction(inPlaceClip(sleepClip));
-            sleep.setLoop(LoopRepeat, Infinity);
-          }
-          if (vocalClip) {
-            vocal = mixer.clipAction(inPlaceClip(vocalClip));
-            vocal.setLoop(LoopRepeat, Infinity);
-          }
-          mixer.setTime(0);
-          copy.updateMatrixWorld(true);
+        try {
+          const copy = cloneSkinned(scene);
+          copy.traverse((part) => {
+            part.castShadow = true;
+            part.receiveShadow = true;
+          });
+          const adapted = adaptGlbRig(copy, {
+            height: targetHeight,
+            animations: scene.animations,
+            bones: model.glb.bones,
+            clips: model.glb.clips,
+            strides: stridesOf(modelUrl),
+          });
+          applyPhenotypeToGlbRig(adapted, phenotypeRef.current, 1);
+          show(adapted);
+        } catch {
+          // A file that is not a pet's model draws nothing.
         }
-        petBox.setFromObject(copy).getSize(petSize);
-        const scale = petSize.y > 0 ? targetHeight / petSize.y : 1;
-        copy.scale.setScalar(scale);
-        petBox.setFromObject(copy);
-        copy.position.y -= petBox.min.y;
-        copy.traverse((part) => {
-          if (part instanceof SkinnedMesh) skinned.add(part.skeleton);
-          part.castShadow = true;
-          part.receiveShadow = true;
-        });
-        setLoaded({ object: copy, mixer, idle, walk, sleep, vocal });
       },
-      () => {
-        if (live) setFailed(true);
-      },
+      () => undefined,
     );
     return () => {
       live = false;
-      mixer?.stopAllAction();
-      for (const skeleton of skinned) skeleton.dispose();
+      made?.dispose();
+      setRig((current) => (current === made ? null : current));
     };
-  }, [pet.modelUrl, targetHeight]);
+  }, [modelUrl, targetHeight, isBird, model]);
+
+  // v4.2 Immediate refresh hook: sync GLB genetic shader uniforms & scales immediately when phenotype updates!
+  useEffect(() => {
+    if (rig && rig.kind === 'glb') {
+      applyPhenotypeToGlbRig(rig, phenotypeRef.current ?? livePhenotype, 1);
+    }
+  }, [rig, livePhenotype]);
 
   const holder = useRef<Group>(null);
   const body = useRef<Group>(null);
   const bubble = useRef<Sprite>(null);
-  const activeClip = useRef<'idle' | 'walk' | 'sleep' | 'vocal'>('idle');
+  const hearts = useRef<Group>(null);
+  const yard = useRef<Group>(null);
+  const poseRef = useRef<SpeciesPose | null>(null);
+  // The toy lies in the yard, or hangs from the mouth socket of whatever rig holds it.
+  useEffect(() => {
+    yard.current?.add(toy);
+    return () => {
+      toy.removeFromParent();
+    };
+  }, [toy]);
   const moodBoost = (pet.fedToday ? 1 : 0) + (pet.pattedToday ? 1 : 0);
 
   const roam = useRef({
-    x: PET_SPOT[0],
-    z: PET_SPOT[2],
+    x: spawnSpot[0],
+    z: spawnSpot[2],
+    altitudeY: species.habitat.minY,
     yaw: 0.35,
-    goalX: PET_SPOT[0],
-    goalZ: PET_SPOT[2],
+    goalX: spawnSpot[0],
+    goalZ: spawnSpot[2],
     mode: 'idle' as 'idle' | 'walk',
     wait: 1.4,
     hop: 0,
     celebrate: 0,
+    bellyBlend: 0,
+    cuddleBlend: 0,
+    nudgeBlend: 0,
     seed: 17,
     prevFed: pet.fedToday,
     prevPat: pet.pattedToday,
@@ -490,6 +629,7 @@ function RoamingPet({
     const watered = wateredSignal > state.prevWater;
     if (newlyFed) {
       const [bx, by] = islandWorldToFlyPet(BOWL_SPOT[0], BOWL_SPOT[2], YARD_BOUNDS);
+      flyPetManager.fillFoodBowl(islandId, pet.id, bx, by, 1.0);
       flyPetManager.triggerAction(islandId, pet.id, ACTION.TREAT, {
         targetX: bx,
         targetY: by,
@@ -546,10 +686,13 @@ function RoamingPet({
     if (still) {
       group.position.set(PET_SPOT[0], 0, PET_SPOT[2]);
       group.rotation.set(0, 0.35, 0);
-      inner.position.y = 0;
+      inner.position.set(0, 0, 0);
       inner.rotation.set(0, 0, 0);
       inner.scale.setScalar(1);
       if (bubble.current) bubble.current.visible = false;
+      if (hearts.current) hearts.current.visible = false;
+      toy.visible = false;
+      rig?.pose(REST_POSE, 0);
       return;
     }
 
@@ -558,28 +701,45 @@ function RoamingPet({
     const t = clock.elapsedTime;
     if (state.celebrate > 0) state.celebrate = Math.max(0, state.celebrate - delta);
 
-    let wantClip: 'idle' | 'walk' | 'sleep' | 'vocal' = 'idle';
-    let lift = 0;
-    let waddle = 0;
-    let scaleY = 1;
-    let scaleXZ = 1;
-    let mixerRate = 1;
-    let bubbleMode: 'none' | 'vocal' | 'sleep' = 'none';
+    // What the motion layer reads this frame (the engine's snapshot, or the patrol standing in for it), and the hop of
+    // a pet just fed or patted, as a share of its height.
+    let signals: PetMotionSignals = PATROL;
+    let hop = 0;
+    let bubbleMode: 'none' | 'vocal' | 'sleep' | 'eat' | 'alert' | 'toy' | 'dart' = 'none';
 
     const canUseWasm = wasmBound.current && flyPetManager.has(islandId, pet.id);
     const snap = canUseWasm
       ? (() => {
           const walkerAt = targetRef?.current?.at;
-          const [ownerX, ownerY] = walkerAt
-            ? islandWorldToFlyPet(walkerAt[0], walkerAt[2], YARD_BOUNDS)
-            : islandWorldToFlyPet(PET_SPOT[0], PET_SPOT[2], YARD_BOUNDS);
-          return flyPetManager.step(islandId, pet.id, {
+          const beside =
+            !!walkerAt &&
+            ((walkerAt[0] - YARD_BOUNDS.originX) / (YARD_BOUNDS.radiusX + 0.9)) ** 2 +
+              ((walkerAt[2] - YARD_BOUNDS.originZ) / (YARD_BOUNDS.radiusZ + 0.9)) ** 2 <=
+              1;
+          let goal: readonly [number, number];
+          if (beside && walkerAt) {
+            goal = [walkerAt[0], walkerAt[2]];
+            state.wait = 0.6;
+          } else {
+            state.wait -= delta;
+            if (state.wait <= 0) {
+              [state.goalX, state.goalZ] = pickGoal();
+              // How long it stays before it goes somewhere else in the yard.
+              state.wait = (moodBoost > 0 ? 1.6 : 2.6) + nextRandom() * 2.6;
+            }
+            goal = [state.goalX, state.goalZ];
+          }
+          const [ownerX, ownerY] = islandWorldToFlyPet(goal[0], goal[1], YARD_BOUNDS);
+          const stepped = flyPetManager.step(islandId, pet.id, {
             dt: delta,
             ownerX,
             ownerY,
             userIdHash,
             externalLoop: true,
           });
+          // v4.0 peer-to-peer cross-observation when 2+ pets inhabit the same island
+          flyPetManager.syncIslandPeers(islandId);
+          return stepped;
         })()
       : null;
 
@@ -588,35 +748,49 @@ function RoamingPet({
       const blend = Math.min(1, delta * 10);
       state.x += (wx - state.x) * blend;
       state.z += (wz - state.z) * blend;
-      const targetYaw = flyPetHeadingToYaw(snap.heading);
-      state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * 9);
+      // A four-legged pet turns its head to where the EPG ring points (the motion layer's doing): its body keeps its
+      // own heading. A bird, with no neck to turn, still faces the ring through a need alert.
+      const gazeAngle =
+        species.rigType === 'avian' && snap.gaze_alert_target && snap.gaze_alert_target !== 'none'
+          ? snap.epg_heading
+          : snap.heading;
+      const targetYaw = flyPetHeadingToYaw(gazeAngle);
+      state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * (snap.is_darting ? 16 : 9));
 
+      const pose = computeSpeciesPose(species, snap, state.altitudeY, delta, t, poseRef.current);
+      state.altitudeY = pose.altitudeY;
+      poseRef.current = pose;
+
+      signals = snap;
+      // What is said over its head. How its body moves is the motion layer's (`petMotion.ts`), from the same snapshot.
       if (snap.is_sleeping) {
-        wantClip = 'sleep';
-        const breath = Math.sin(t * 1.45) * 0.022;
-        scaleXZ = loaded?.sleep ? 1 + breath * 0.6 : 1.07 + breath;
-        scaleY = loaded?.sleep ? 1 - breath * 0.5 : 0.74 - breath;
-        waddle = snap.cpg_wave * 0.03;
         bubbleMode = 'sleep';
+      } else if (snap.is_darting) {
+        bubbleMode = 'dart';
+      } else if (snap.sez_active) {
+        bubbleMode = 'eat';
+      } else if (snap.gaze_alert_target && snap.gaze_alert_target !== 'none') {
+        bubbleMode = 'alert';
       } else if (snap.vocal_active) {
-        wantClip = 'vocal';
-        lift = Math.abs(Math.sin(t * 11)) * 0.11;
-        waddle = snap.cpg_wave * 0.1;
         bubbleMode = 'vocal';
-      } else if (snap.speed > 0.08) {
-        wantClip = 'walk';
-        mixerRate = 0.85 + snap.speed * 0.65;
-        state.hop += delta * (8 + snap.speed * 4);
-        lift = (loaded?.walk ? 0 : Math.abs(Math.sin(state.hop)) * 0.07) + Math.abs(snap.cpg_wave) * 0.025;
-        waddle = Math.sin(state.hop) * (loaded?.walk ? 0.02 : 0.055) + snap.cpg_wave * 0.09;
-      } else {
-        wantClip = 'idle';
-        lift = Math.abs(snap.cpg_wave) * 0.032;
-        waddle = snap.cpg_wave * 0.11 + Math.sin(t * 2.1) * 0.014;
+      } else if (snap.holding_toy) {
+        bubbleMode = 'toy';
       }
 
       if (state.celebrate > 0 && !snap.is_sleeping) {
-        lift += Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.18;
+        hop = (Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.18) / targetHeight;
+      }
+
+      // The toy: hung from the mouth socket while it is held, lying in the yard while it is chased.
+      if (snap.holding_toy || snap.lc10a > 0.04) {
+        toy.visible = true;
+        if (!(snap.holding_toy && rig && holdInMouth(rig, toy))) {
+          if (yard.current) dropFromMouth(toy, yard.current);
+          const [tx, tz] = flyPetToIslandWorld(snap.toy_x, snap.toy_y, YARD_BOUNDS);
+          toy.position.set(tx, snap.holding_toy ? state.altitudeY + targetHeight * 0.42 : 0.085, tz);
+        }
+      } else {
+        toy.visible = false;
       }
     } else {
       // Safe fallback patrol before WASM finishes loading or if WASM failed
@@ -644,56 +818,154 @@ function RoamingPet({
           state.z += (dz / dist) * step;
         }
       }
-      wantClip = state.mode;
-      mixerRate = state.mode === 'walk' ? 1.15 : 1;
-      if (state.celebrate > 0) {
-        lift = Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.22;
-        waddle = Math.sin(state.celebrate * 16) * 0.08;
-      } else if (state.mode === 'walk') {
-        state.hop += delta * (moodBoost > 0 ? 12 : 9.5);
-        lift = loaded?.walk ? 0 : Math.abs(Math.sin(state.hop)) * 0.075;
-        waddle = Math.sin(state.hop) * (loaded?.walk ? 0.025 : 0.065);
-      } else {
-        waddle = Math.sin(t * 2.2) * 0.02;
+      if (isBird) {
+        const fallbackPose = computeSpeciesPose(
+          species,
+          {
+            speed: state.mode === 'walk' ? speed : 0,
+            omega: 0,
+            is_sleeping: false,
+            sez_active: false,
+            sez_osc: 0,
+            vocal_active: false,
+            cpg_wave: Math.sin(t * 2 * Math.PI * 4.5) * (state.mode === 'walk' ? 0.55 : 0.22),
+            food_amount: pet.fedToday ? 0.4 : 0,
+            is_darting: false,
+          },
+          state.altitudeY,
+          delta,
+          t,
+          poseRef.current,
+        );
+        state.altitudeY = fallbackPose.altitudeY;
+        poseRef.current = fallbackPose;
       }
+      // The patrol only stands and walks: the motion layer is told that much, in the engine's own units.
+      signals = { ...PATROL, speed: state.mode === 'walk' ? speed / YARD_BOUNDS.worldPerFlyMeter : 0, cpg_wave: Math.sin(t * 2 * Math.PI * 4.5) * 0.2 };
+      if (state.celebrate > 0) hop = (Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.22) / targetHeight;
+      toy.visible = false;
     }
 
-    // Crossfade rigged clips if present.
-    if (loaded?.mixer) {
-      const actionOf = (mode: 'idle' | 'walk' | 'sleep' | 'vocal') => {
-        if (mode === 'walk') return loaded.walk ?? loaded.idle;
-        if (mode === 'sleep') return loaded.sleep ?? loaded.idle;
-        if (mode === 'vocal') return loaded.vocal ?? loaded.idle;
-        return loaded.idle;
+    // v4.0.1 smooth 3D affection blends (belly_up lifted >= 0.88H to clear Y=0, smooth nudgeBlend,
+    // head-preserving leg-fold cuddle crouch without floor-clipping tilt, and walk damping during belly_up)
+    const affection = snap?.affection_behavior ?? 'none';
+    const affBlendRate = 1 - Math.exp(-delta * 8.0);
+    state.bellyBlend += ((affection === 'belly_up' ? 1 : 0) - state.bellyBlend) * affBlendRate;
+    state.cuddleBlend += ((affection === 'cuddle' ? 1 : 0) - state.cuddleBlend) * affBlendRate;
+    state.nudgeBlend += ((affection === 'nudge' ? 1 : 0) - state.nudgeBlend) * affBlendRate;
+    const nudgePoke = state.nudgeBlend * (0.5 + 0.5 * Math.sin(t * 6.8));
+
+    // The six motions and the connectome layers, on whatever the pet is modelled as.
+    const liveGen = phenotypeRef.current ?? livePhenotype;
+    const geneChub = liveGen?.morphology.chubbiness ?? 0.5;
+    const geneVigor = liveGen?.neural.vigor ?? 0.5;
+    if (rig && motion) {
+      const walkScale = state.bellyBlend > 0.15 ? Math.max(0, 1 - (state.bellyBlend - 0.15) / 0.35) : 1;
+      const strideScale = liveGen?.morphology.stride_scale ?? 1;
+      const rigSignals: PetMotionSignals = {
+        ...signals,
+        speed: signals.speed * walkScale * strideScale,
+        belly_blend: state.bellyBlend,
+        cuddle_blend: state.cuddleBlend,
+        gene_chubbiness: geneChub,
+        gene_vigor: geneVigor,
       };
-      if (wantClip !== activeClip.current) {
-        const from = actionOf(activeClip.current);
-        const to = actionOf(wantClip);
-        if (to && to !== from) {
-          to.reset().play();
-          if (from) from.crossFadeTo(to, 0.22, false);
-        }
-        activeClip.current = wantClip;
+      drivePetRig(rig, motion, delta, rigSignals, { turnSign: -1, hop, ground: YARD_BOUNDS.worldPerFlyMeter });
+      if (rig.kind === 'glb') {
+        applyPhenotypeToGlbRig(rig, liveGen, affBlendRate);
       }
-      loaded.mixer.update(delta * mixerRate);
     }
 
-    group.position.set(state.x, 0, state.z);
-    group.rotation.y = state.yaw;
-    inner.position.y = lift;
-    inner.rotation.z = waddle;
-    inner.scale.set(scaleXZ, scaleY, scaleXZ);
+    if (isBird) {
+      group.position.set(state.x, state.altitudeY, state.z);
+      group.rotation.y = state.yaw;
+      const ch = computeEmergentChannelDelta({
+        ...signals,
+        gene_chubbiness: geneChub,
+        gene_vigor: geneVigor,
+      });
+      const sqY = ch.squashY;
+      const sqXZ = 1 / Math.sqrt(sqY);
+      inner.position.set(ch.offsetX, ch.offsetY * 0.45, nudgePoke * 0.08 + ch.offsetZ);
+      inner.rotation.set(ch.bodyPitch * 0.7, ch.bodyYaw, ch.bodyRoll, 'YXZ');
+      inner.scale.set(sqXZ, sqY, sqXZ);
+    } else {
+      group.position.set(state.x, 0, state.z);
+      group.rotation.y = state.yaw;
+      // A belly rub is asked for lying down (the motion layer's doing): the pet is never turned over.
+      inner.position.set(0, 0, nudgePoke * 0.10);
+      inner.rotation.set(nudgePoke * 0.16, 0, 0);
+      inner.scale.setScalar(1);
+    }
+
+    if (hearts.current) {
+      const showHearts =
+        affection === 'nudge' ||
+        affection === 'belly_up' ||
+        affection === 'cuddle' ||
+        affection === 'gift_bring';
+      hearts.current.visible = showHearts;
+      if (showHearts) {
+        const baseY = targetHeight * 0.72;
+        hearts.current.children.forEach((child, idx) => {
+          const phase = (t * 0.85 + idx * 0.21) % 1;
+          const angle = t * 1.4 + idx * 1.3;
+          const radius = 0.16 + (idx % 3) * 0.07;
+          child.position.set(Math.cos(angle) * radius, baseY + phase * 0.55, Math.sin(angle) * radius);
+          const pulse = Math.sin(phase * Math.PI);
+          child.scale.set(0.95 * pulse, 1.1 * pulse, 0.75 * pulse);
+        });
+      }
+    }
 
     const sprite = bubble.current;
     if (sprite) {
-      if (bubbleMode === 'vocal' && vocalMat) {
-        if (sprite.material !== vocalMat) sprite.material = vocalMat;
+      const liveSpeech = canUseWasm ? flyPetManager.getSpeech(islandId, pet.id) : null;
+      const dynamicText =
+        liveSpeech?.text ??
+        (bubbleMode === 'vocal' && snap?.utterance_hint ? snap.utterance_hint : null);
+
+      let activeMat: SpriteMaterial | null = null;
+      let wideBubble = false;
+
+      if (dynamicText) {
+        const accent = liveSpeech?.mode === 'broca' ? '#6a4de0' : '#c23a33';
+        wideBubble = dynamicText.length > 6;
+        const cacheKey = `${accent}:${wideBubble ? 'w' : 's'}:${dynamicText}`;
+        if (dynamicBubbleRef.current.key !== cacheKey) {
+          dynamicBubbleRef.current.mat?.map?.dispose();
+          dynamicBubbleRef.current.mat?.dispose();
+          dynamicBubbleRef.current = {
+            key: cacheKey,
+            mat: makeBubbleMaterial(dynamicText, accent, wideBubble),
+            wide: wideBubble,
+          };
+        }
+        activeMat = dynamicBubbleRef.current.mat;
+      } else {
+        activeMat =
+          bubbleMode === 'dart'
+            ? dartMat
+            : bubbleMode === 'eat'
+              ? eatMat
+              : bubbleMode === 'alert'
+                ? alertMat
+                : bubbleMode === 'toy'
+                  ? toyMat
+                  : bubbleMode === 'vocal'
+                    ? vocalMat
+                    : bubbleMode === 'sleep'
+                      ? sleepMat
+                      : null;
+      }
+
+      if (activeMat) {
+        if (sprite.material !== activeMat) sprite.material = activeMat;
+        sprite.scale.set(wideBubble ? 1.48 : 0.72, wideBubble ? 0.32 : 0.29, 1);
         sprite.visible = true;
-        sprite.position.y = targetHeight + 0.34 + Math.sin(t * 8) * 0.04;
-      } else if (bubbleMode === 'sleep' && sleepMat) {
-        if (sprite.material !== sleepMat) sprite.material = sleepMat;
-        sprite.visible = true;
-        sprite.position.y = targetHeight + 0.24 + Math.sin(t * 1.8) * 0.05;
+        const speedBob = bubbleMode === 'sleep' ? 1.8 : 6;
+        const baseBubbleY = targetHeight + 0.32;
+        sprite.position.y = baseBubbleY + Math.sin(t * speedBob) * 0.04;
       } else {
         sprite.visible = false;
       }
@@ -701,50 +973,113 @@ function RoamingPet({
   });
 
   return (
-    <group ref={holder} position={PET_SPOT} rotation={[0, 0.35, 0]} userData={MOVING}>
-      <group ref={body}>
-        {loaded ? <primitive object={loaded.object} /> : failed ? <DogFallback /> : null}
+    <>
+      <group ref={holder} position={PET_SPOT} rotation={[0, 0.35, 0]} userData={MOVING}>
+        <group ref={body}>
+          {isBird ? (
+            <BirdModel
+              url={modelUrl}
+              height={targetHeight}
+              species={species}
+              poseRef={poseRef}
+              phenotype={livePhenotype}
+              phenotypeRef={phenotypeRef}
+              load={loadDecorModel}
+              onReady={showBird}
+            />
+          ) : rig ? (
+            <primitive object={rig.object} />
+          ) : null}
+        </group>
+        <group ref={hearts} visible={false}>
+          {Array.from({ length: 5 }, (_, idx) => (
+            <mesh key={idx} geometry={HEART_GEO} material={idx % 2 === 0 ? HEART_MAT : HEART_ACCENT_MAT} />
+          ))}
+        </group>
+        <sprite ref={bubble} visible={false} position={[0, targetHeight + 0.3, 0]} scale={[0.72, 0.29, 1]} />
+        <mesh
+          geometry={HIT_BOX}
+          position={[0, targetHeight * 0.5, 0]}
+          visible={false}
+          onClick={(event) => {
+            event.stopPropagation();
+            roam.current.celebrate = 1.2;
+            flyPetManager.triggerAction(islandId, pet.id, ACTION.PET, { userIdHash });
+            onSelect?.();
+          }}
+        />
       </group>
-      <sprite ref={bubble} visible={false} position={[0, targetHeight + 0.3, 0]} scale={[0.72, 0.29, 1]} />
-      <mesh
-        geometry={HIT_BOX}
-        position={[0, targetHeight * 0.5, 0]}
-        visible={false}
-        onClick={(event) => {
-          event.stopPropagation();
-          roam.current.celebrate = 1.2;
-          flyPetManager.triggerAction(islandId, pet.id, ACTION.PET, { userIdHash });
-        }}
-      />
-    </group>
+      <group ref={yard} userData={MOVING} />
+    </>
   );
 }
+
+const PEER_SPOT: V3 = [CARE_YARD[0] - 0.38, 0, CARE_YARD[1] + 0.56];
 
 export function CareGarden({
   care,
   islandId = 'default',
   viewerId = null,
   targetRef,
+  peerPets,
+  onSelectPet,
 }: {
   care: HomeCare;
   islandId?: string;
   viewerId?: string | null;
   targetRef?: RefObject<WalkerControl | null>;
+  peerPets?: ReadonlyArray<PeerGardenPet>;
+  onSelectPet?: () => void;
 }) {
   const wateredSignal = care.plant ? care.plant.wateredDays * 2 + (care.plant.wateredToday ? 1 : 0) : 0;
+  const pet = care.pet;
+  const userIdHash = hashUserId(viewerId);
   return (
     <>
-      {care.pet && (
+      {pet && (
         <>
           <RoamingPet
-            key={`${islandId}:${care.pet.id}:${care.pet.modelUrl}`}
-            pet={care.pet}
+            key={`${islandId}:${pet.id}:${pet.modelUrl}`}
+            pet={pet}
             islandId={islandId}
             viewerId={viewerId}
             targetRef={targetRef}
             wateredSignal={wateredSignal}
+            onSelect={onSelectPet}
           />
-          <FoodBowl fed={care.pet.fedToday} />
+          {peerPets?.map((peer) =>
+            peer.id !== pet.id ? (
+              <RoamingPet
+                key={`${islandId}:peer:${peer.id}:${peer.modelUrl}:${peer.primarchId ?? ''}`}
+                pet={peer}
+                islandId={islandId}
+                viewerId={viewerId}
+                targetRef={targetRef}
+                wateredSignal={wateredSignal}
+                primarchId={peer.primarchId}
+                spawnSpot={PEER_SPOT}
+              />
+            ) : null,
+          )}
+          <FoodBowl
+            islandId={islandId}
+            petId={pet.id}
+            fed={pet.fedToday}
+            onToggle={() => {
+              const [bx, by] = islandWorldToFlyPet(BOWL_SPOT[0], BOWL_SPOT[2], YARD_BOUNDS);
+              const cur = flyPetManager.getSnapshot(islandId, pet.id)?.food_amount ?? 0;
+              if (cur > 0.05) {
+                flyPetManager.emptyFoodBowl(islandId, pet.id, bx, by);
+              } else {
+                flyPetManager.fillFoodBowl(islandId, pet.id, bx, by, 1.0);
+              }
+            }}
+          />
+          <PeePad
+            onRelieve={() => {
+              flyPetManager.relieveBladder(islandId, pet.id, userIdHash);
+            }}
+          />
         </>
       )}
       {care.plant && (

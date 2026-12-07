@@ -99,7 +99,7 @@ export type BreedInfo = {
   motion: BreedMotion;
 };
 
-type LocalBreed = { slug: string; model: string; height_m: number; length_m: number; stride_mps: { walk: number; run: number }; clips: Record<string, number> };
+type LocalBreed = { slug: string; model: string; height_m: number; length_m: number; stride_mps?: { walk: number; run: number }; clips: Record<string, number> };
 const LOCAL = new Map((breedList as LocalBreed[]).map((breed) => [breed.model, breed]));
 const DEFAULT_CLIPS = ['idle', 'walk', 'run', 'bark', 'jump', 'sit', 'lie', 'sit_hold', 'lie_hold'];
 
@@ -117,8 +117,8 @@ export function breedInfo(breed: PetBreed): BreedInfo {
     thumbnailUrl: breed.thumbnailUrl,
     clips,
     height,
-    strideSpeed: (local?.stride_mps.walk ?? 0.045) * PET_SCALE,
-    runStrideSpeed: (local?.stride_mps.run ?? local?.stride_mps.walk ?? 0.045) * PET_SCALE,
+    strideSpeed: (local?.stride_mps?.walk ?? 0.045) * PET_SCALE,
+    runStrideSpeed: (local?.stride_mps?.run ?? local?.stride_mps?.walk ?? 0.045) * PET_SCALE,
     motion: { clips: new Set(clips), mouth: { ahead: length * 0.48, up: height * PET_SCALE * 0.55 } },
   };
 }

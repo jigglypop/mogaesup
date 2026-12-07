@@ -26,7 +26,7 @@ async fn shown(db: &mut PgConnection, owner: Uuid) -> ApiResult<Json<Value>> {
         "SELECT jsonb_build_object(
            'nextDayAt', (({TODAY} + 1)::timestamp AT TIME ZONE 'Asia/Seoul'),
            'pet', CASE WHEN p.id IS NOT NULL THEN jsonb_build_object(
-               'id', p.id, 'name', p.name, 'breed', b.label, 'modelUrl', b.model_url, 'thumbnailUrl', b.thumbnail_url, 'emoji', b.emoji,
+               'id', p.id, 'name', p.name, 'breed', b.label, 'species', b.animal, 'modelUrl', b.model_url, 'thumbnailUrl', b.thumbnail_url, 'emoji', b.emoji,
                'fedToday', COALESCE(p.fed_on = {TODAY}, false), 'pattedToday', COALESCE(p.patted_on = {TODAY}, false),
                'careDays', p.care_days) END,
            'plant', CASE WHEN g.id IS NOT NULL THEN jsonb_build_object(

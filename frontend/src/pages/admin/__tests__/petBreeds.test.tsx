@@ -52,7 +52,7 @@ describe('PetBreeds', () => {
     expect(add.map((button) => button.textContent?.trim())).toEqual([first.name]);
     await act(async () => add[0]!.click());
     expect(pets.registerBreed).toHaveBeenCalledWith({
-      id: first.slug, label: first.name, modelUrl: first.model, thumbnailUrl: first.thumbnail,
+      id: first.slug, species: first.species, label: first.name, modelUrl: first.model, thumbnailUrl: first.thumbnail,
       clips: Object.keys(first.clips), heightM: first.height_m, sortOrder: first.order,
     });
     expect(view.container.querySelector('.mg-admin-pets-shipped')).toBeNull();

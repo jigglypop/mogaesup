@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, problemText } from '../api/client';
+import type { PetSpecies } from '../api/types';
 
 export type PlantSpecies = 'sunflower' | 'tomato';
 export type HomeCare = {
   nextDayAt: string;
-  pet: { id: string; name: string; breed: string; modelUrl: string; thumbnailUrl: string | null; emoji: string; fedToday: boolean; pattedToday: boolean; careDays: number } | null;
+  pet: { id: string; name: string; breed: string; species?: PetSpecies; modelUrl: string; thumbnailUrl: string | null; emoji: string; fedToday: boolean; pattedToday: boolean; careDays: number } | null;
   plant: { id: string; species: PlantSpecies; wateredDays: number; wateredToday: boolean } | null;
   lastHarvest: { species: PlantSpecies; date: string; today: boolean } | null;
 };

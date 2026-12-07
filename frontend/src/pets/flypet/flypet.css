@@ -47,11 +47,24 @@
 
 .flypet-seg {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
   background: var(--mg-tint);
   border-radius: var(--mg-r-control);
   border: 1px solid var(--mg-hair);
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.flypet-seg::-webkit-scrollbar {
+  display: none;
+}
+
+.flypet-species-seg {
+  max-width: 100%;
+  overflow-x: auto;
+  flex-wrap: wrap;
 }
 
 .flypet-btn {
@@ -276,6 +289,49 @@
 .flypet-bar-fill.is-primary { background: var(--mg-primary); }
 .flypet-bar-fill.is-warn { background: var(--mg-warn-dot); }
 .flypet-bar-fill.is-muted { background: var(--mg-muted); }
+.flypet-bar-fill.is-accent { background: var(--mg-accent); }
+
+.flypet-wta-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-wta-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.flypet-wta-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 5px;
+  border-radius: 6px;
+  background: var(--mg-tint);
+  border: 1px solid transparent;
+}
+
+.flypet-wta-slot.is-winner {
+  background: var(--mg-primary-soft);
+  border-color: var(--mg-primary);
+}
+
+.flypet-wta-name {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--mg-muted);
+}
+
+.flypet-wta-slot.is-winner .flypet-wta-name {
+  color: var(--mg-primary);
+}
 
 .flypet-dn-foot {
   display: flex;
@@ -382,4 +438,501 @@
   background: var(--mg-primary-soft);
   color: var(--mg-primary);
   border-color: var(--mg-primary);
+}
+
+/* v2.5 Language pipeline: chat bar, pure/broca toggle, speech bubble, and BrainOverlay vocab */
+.flypet-chat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.flypet-chat-input {
+  flex: 1 1 150px;
+  min-width: 110px;
+  padding: 6px 10px;
+  border-radius: var(--mg-r-control);
+  border: 1px solid var(--mg-hair-strong);
+  background: var(--mg-card);
+  color: var(--mg-ink);
+  font-family: var(--mg-font);
+  font-size: 13px;
+}
+
+.flypet-chat-input:focus {
+  outline: 2px solid var(--mg-primary);
+  outline-offset: 1px;
+}
+
+.flypet-speech-bubble {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: var(--mg-r-control);
+  background: var(--mg-glass-strong);
+  border: 1px solid var(--mg-primary);
+  color: var(--mg-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.flypet-speech-tag {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+  white-space: nowrap;
+}
+
+.flypet-vocab-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-vocab-empty {
+  font-size: 11px;
+  color: var(--mg-muted);
+}
+
+.flypet-vocab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 116px;
+  overflow-y: auto;
+}
+
+.flypet-vocab-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.flypet-vocab-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.flypet-vocab-label {
+  font-weight: 700;
+  color: var(--mg-ink);
+}
+
+.flypet-vocab-meta {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  color: var(--mg-muted);
+}
+
+/* v2.6 Language stage badge, maturity bar & episodic memory chips */
+.flypet-lang-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-lang-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.flypet-stage-badge {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--mg-good-soft);
+  color: var(--mg-good);
+  border: 1px solid var(--mg-good);
+}
+
+.flypet-episode-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.flypet-episode-tag {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--mg-tint);
+  color: var(--mg-ink);
+  border: 1px solid var(--mg-hair);
+}
+
+.flypet-conflict-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--mg-warn-soft);
+  color: var(--mg-warn);
+  border: 1px solid var(--mg-warn);
+}
+
+.flypet-style-tag {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+}
+
+.flypet-v3-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-v3-pill {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--mg-tint);
+  color: var(--mg-muted);
+  border: 1px solid var(--mg-hair);
+}
+
+.flypet-v3-pill.is-affection {
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+  border-color: var(--mg-primary);
+}
+
+.flypet-v3-pill.is-anticipate {
+  background: var(--mg-good-soft);
+  color: var(--mg-good);
+  border-color: var(--mg-good);
+}
+
+.flypet-v3-pill.is-recruit {
+  background: var(--mg-warn-soft);
+  color: var(--mg-warn);
+  border-color: var(--mg-warn);
+}
+
+.flypet-v3-pill.is-dream {
+  background: var(--mg-accent-soft, var(--mg-primary-soft));
+  color: var(--mg-primary);
+  border-color: var(--mg-primary);
+}
+
+.flypet-stage-badge.is-stage5 {
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+  border-color: var(--mg-primary);
+}
+
+.flypet-introspection {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  color: var(--mg-muted);
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--mg-tint);
+}
+
+.flypet-causal-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.flypet-causal-tag {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+  border: 1px solid var(--mg-primary);
+}
+
+.flypet-causal-tag.is-neg {
+  background: var(--mg-bad-soft);
+  color: var(--mg-bad);
+  border-color: var(--mg-bad);
+}
+
+.flypet-fact-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--mg-good-soft);
+  color: var(--mg-good);
+  border: 1px solid var(--mg-good);
+}
+
+/* The lab's 3D view of the pet, over the room's lower left corner. The room under it still takes the pointer. */
+.flypet-3d {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: clamp(200px, 34%, 440px);
+  aspect-ratio: 4 / 3;
+  border-radius: var(--mg-r-card);
+  border: 1px solid var(--mg-hair-strong);
+  background: var(--mg-glass-strong);
+  backdrop-filter: var(--mg-blur);
+  box-shadow: var(--mg-shadow);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* v4.1 Genetics, Primarch & Generational Breeding Panel */
+.flypet-genetics-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--mg-glass-strong);
+  backdrop-filter: var(--mg-blur);
+  border: 1px solid var(--mg-hair);
+  border-radius: var(--mg-r-card);
+  box-shadow: var(--mg-shadow-soft);
+}
+
+.flypet-genetics-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.flypet-genetics-summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--mg-ink);
+}
+
+.flypet-genetics-meta {
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  color: var(--mg-muted);
+}
+
+.flypet-genetics-traits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  color: var(--mg-muted);
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--mg-tint);
+}
+
+.flypet-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--mg-hair-strong);
+  vertical-align: middle;
+}
+
+.flypet-swatch-sm {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid var(--mg-hair-strong);
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.flypet-breed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-breed-result {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--mg-good-soft);
+  border: 1px solid var(--mg-good);
+  font-size: 12px;
+  color: var(--mg-ink);
+}
+
+.flypet-blend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mg-mono);
+  font-size: 11px;
+}
+
+.flypet-inbreed-warn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--mg-bad-soft);
+  color: var(--mg-bad);
+  border: 1px solid var(--mg-bad);
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.flypet-meshy-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-meshy-list {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 0;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.flypet-meshy-list::-webkit-scrollbar {
+  display: none;
+}
+
+.flypet-motor-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.flypet-motor-live {
+  border-color: var(--mg-primary);
+  color: var(--mg-primary);
+}
+
+.flypet-habit-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--mg-tint);
+  color: var(--mg-ink);
+  border: 1px solid var(--mg-hair-strong);
+}
+
+.flypet-habit-badge.is-live {
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+  border-color: var(--mg-primary);
+}
+
+.flypet-habit-badge.is-consolidated {
+  background: var(--mg-good-soft);
+  color: var(--mg-good);
+  border-color: var(--mg-good);
+}
+
+.flypet-clicker-flash {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.flypet-clicker-flash.is-good {
+  background: var(--mg-good-soft);
+  color: var(--mg-good);
+  border: 1px solid var(--mg-good);
+}
+
+.flypet-clicker-flash.is-warn {
+  background: var(--mg-warn-soft);
+  color: var(--mg-warn);
+  border: 1px solid var(--mg-warn);
+}
+
+.flypet-meshy-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 3px 8px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--mg-hair-strong);
+  background: var(--mg-card);
+  color: var(--mg-ink);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.flypet-meshy-chip.is-active {
+  background: var(--mg-primary-soft);
+  border-color: var(--mg-primary);
+  color: var(--mg-primary);
+}
+
+.flypet-meshy-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--mg-tint);
+}
+
+.flypet-embed-genetics {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: var(--mg-r-control);
+  background: var(--mg-glass-strong);
+  border: 1px solid var(--mg-hair);
 }

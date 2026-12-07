@@ -36,6 +36,7 @@ use crate::{
     catalog,
     error::{ApiError, ApiResult, bad, conflict, not_found},
     homes::visible_home,
+    openai,
     rebac::CATALOG_EDITOR,
     security::{client_address, plain_text, rate_limit},
 };
@@ -101,12 +102,89 @@ const INVALID_PICTURE: ApiError =
     bad("invalid_thumbnail_url", "앱에 든 펫 그림(/gltf/pets/*.webp, *.png)만 쓸 수 있어요.");
 const INVALID_HEIGHT: ApiError = bad("invalid_height", "키는 0.1~3 m로 입력해 주세요.");
 const INVALID_CLIPS: ApiError = bad("invalid_clips", "애니메이션 이름을 확인해 주세요.");
+const INVALID_SPECIES: ApiError = bad("invalid_species", "강아지, 고양이, 새 가운데 하나여야 해요.");
+const INVALID_BROCA: ApiError = bad("invalid_broca", "브로카 번역 요청 수치를 확인해 주세요.");
+const BROCA_UNAVAILABLE: ApiError =
+    ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "broca_unavailable", "지금은 브로카 번역기를 사용할 수 없어요.");
+
+const BROCA_PER_WINDOW: u32 = 60;
+const BROCA_SPECIES: [&str; 6] = ["dog", "cat", "rabbit", "fox", "bird", "fish"];
+const BROCA_SLOTS: [&str; 4] = ["Owner", "Toy", "Food", "Door"];
+const BROCA_AFFECTIONS: [&str; 6] = ["", "none", "nudge", "belly_up", "cuddle", "gift_bring"];
+const BROCA_OWNER_STATES: [&str; 4] = ["", "playful", "calm", "away"];
+const BROCA_CONFLICTS: [&str; 6] =
+    ["", "sleepy_and_hungry", "play_vs_hungry", "urgent_bladder_play", "tired_of_touch", "want_owner_but_wary"];
+const BROCA_ABOUT_ITSELF: [&str; 7] = ["인공지능", "언어 모델", "언어모델", "AI", "GPT", "OpenAI", "챗봇"];
+const BROCA_STAGE5_FORBIDDEN: [&str; 12] = [
+    "하시는군요",
+    "이해합니다",
+    "도움이 필요하시면",
+    "무엇을 도와드릴까요",
+    "bond_depth",
+    "prediction_error",
+    "skepticism",
+    "x_hab",
+    "hunger",
+    "ppl1",
+    "rpe",
+    "sNPF",
+];
+
+const BROCA_SYSTEM_BASE: &str = "\
+너는 커넥톰 기반 반려동물의 브로카 영역(언어 번역기)이다.\n\
+- 성격이나 감정을 임의로 연기하거나 지어내지 말고, 반드시 전달된 시냅스 수치만 근거로 번역하라.\n\
+- 수치 해석 규칙:\n\
+  * isSleeping이 true면 잠들었거나 졸린 상태만 표현한다.\n\
+  * x_hab이 0.40 미만이면 반복 자극에 지치거나 귀찮아한다.\n\
+  * ppl1이 0.15 이상이거나 valence가 -0.15 미만이면 경계하거나 위축된다.\n\
+  * hunger가 0.65 이상이면 배고픔을, bladder가 0.65 이상이면 배변/산책 급함을 표현한다.\n\
+  * recruitmentActive가 true면 목표물(밥그릇/문)로 주인을 직접 이끌며 요청한다.\n\
+  * bondDepth가 높고 affectionBehavior(belly_up/cuddle/nudge/gift_bring)가 활성이면 친밀한 애교를 표현한다.\n\
+  * anticipatedSlot이 있으면 곧 일어날 행동을 먼저 눈치채고 기대하는 반응을 반영한다.\n\
+  * lastDream이 비어 있지 않으면 방금 자다 깨어난 상태이므로 그 꿈 얘기를 자연스럽게 꺼낸다.\n\
+  * expectationBroken이 true이거나 skepticism이 0.50을 넘으면 \"아까 줄 것처럼 굴더니!\"처럼 기대가 깨진 의심과 투정을 드러낸다.\n\
+  * peerName이 있으면 함께 있는 동료 펫을 자연스럽게 언급할 수 있다.\n\
+  * driveConflict가 비어 있지 않으면 두 욕구가 부딪혀 투정하거나 망설이는 마음을 그대로 드러낸다(예: sleepy_and_hungry=졸린데 배고픔, play_vs_hungry=놀고 싶은데 배고픔, tired_of_touch=좋아하지만 만지는 건 피곤함, want_owner_but_wary=다가가고 싶지만 경계됨).\n\
+  * valence가 높고 isOwner가 true면 반갑고 친밀하게, isOwner가 false면 speakerLabel을 낯선 상대로 대하듯 말한다.\n\
+  * matchedSlot과 heardWord가 있으면 그 학습된 단어를 알아들은 반응을 반영한다.\n\
+- 마크다운, 따옴표, 이모지, 설명, AI/모델 언급 없이 말풍선에 띄울 텍스트만 출력하라.\n";
+
+fn broca_system_prompt(stage: u8) -> String {
+    let stage_rule = match stage {
+        0 => {
+            "출력 제약(Stage 0 - 옹알이): 완성된 문장을 절대 쓰지 마라. 종별 울음소리(예: 멍, 야옹, 짹짹, 뻐끔)와 1~2음절 옹알이(예: 응, 어?, 음, 킁)만 12자 이내로 출력하라."
+        }
+        1 => {
+            "출력 제약(Stage 1 - 2어문): 완성 문장과 조사(은/는/이/가/을/를/에/도)를 모두 생략하라. learnedVocab 단어와 핵심 욕구 단어 2~3개만 띄어쓰기로 조합해(예: 맘마 배고파, 공 놀자, 주인 좋아) 20자 이내로 출력하라."
+        }
+        2 => {
+            "출력 제약(Stage 2 - 단문): 전달된 시냅스 상태와 driveConflict에 근거한 자연스러운 1인칭 한국어 단문 1문장(38자 이내)만 출력하라."
+        }
+        3 => {
+            "출력 제약(Stage 3 - 3세급 에피소드 맥락 대화): ownerUtterance와 직전 dialogueHistory(최대 3턴)에 자연스럽게 대답하되, recentEpisodes(누가 무엇을 했는지 기억), driveConflict(욕구 갈등 투정), styleTokens(주인에게 물든 말투/단어)를 녹여 3살 아이 같은 1인칭 한국어 1~2문장(90자 이내)으로 말하라. curiosity가 0.55 이상이면 상대에게 짧은 호기심 질문(예: 또 놀아줄 거야?, 어디 가?, 그건 뭐야?)을 덧붙일 수 있다."
+        }
+        4 => {
+            "출력 제약(Stage 4 - 장기 기억·예측·애교·메타인지 대화): 기상 직후 lastDream이 있으면 꿈 얘기를 반갑게 꺼내라. expectationBroken이 true이면 \"아까 간식 줄 것처럼 굴더니!\"처럼 기대가 어긋난 의심/투정을 표현하라. bondDepth가 높고 affectionBehavior(belly_up=배 보이기, cuddle=옆구리 밀착, nudge=애교 부비기, gift_bring=장난감 선물)가 활성이면 애교 섞인 친밀한 어조로 말하라. recruitmentActive가 true면 주인을 직접 이끌며 요청하라(예: \"밥그릇 비었어, 이리 와봐!\"). anticipatedSlot, semanticFacts, peerName, personalityDrift, ownerState, dialogueHistory, recentEpisodes, styleTokens를 반영해 1인칭 한국어 1~2문장(110자 이내)으로 답하라."
+        }
+        _ => {
+            "출력 지침(Stage 5 - 인간 수준 대화 유창함 · 언어 제약 완전 해제):\n\
+1) 수치 은닉 원칙: hunger, bond_depth, skepticism, prediction_error, x_hab, pam, ppl1, rpe, sNPF, dFB 같은 내부 변수명이나 숫자·퍼센트를 절대 직접 입 밖에 내지 마라. 오직 말투, 감정선, 행간, 농담, 망설임, 호흡으로만 자연스럽게 드러내라.\n\
+2) AI 상투어 전면 금지: \"~하시는군요\", \"이해합니다\", \"도움이 필요하시면\", \"무엇을 도와드릴까요\", \"말씀해 주세요\" 같은 비서형/AI형 말투를 절대 쓰지 말고, 오래 함께 지낸 친한 사람·반려존재의 자연스러운 한국어 구어체로 말하라.\n\
+3) 리듬 & 티키타카: 유저의 직전 발화(ownerUtterance), 최근 dialogueHistory(최대 12턴) 및 이전 대화 요약(conversationSummary)의 주제·약속·감정선을 자연스럽게 이어받고, 상황에 따라 1~3문장으로 호흡을 조절하라. 대화가 끊기지 않게 필요 시 가벼운 되묻기나 자기 경험(lastDream, causalEdges, recentEpisodes)을 슬쩍 섞어라.\n\
+4) 시냅스 정합성 엄수: 말은 인간처럼 유창하되 기분·태도·기억은 반드시 전달된 커넥톰 상태와 일치해야 한다(x_hab이 낮으면 귀찮거나 지친 티를 내고, ppl1이 높으면 경계하며, bondDepth가 높으면 편하게 장난치고, expectationBroken이면 은근히 서운하거나 의심하는 투로 반응하라)."
+        }
+    };
+    format!("{BROCA_SYSTEM_BASE}{stage_rule}")
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/pets/breeds", get(breeds))
         .route("/api/pets/me", get(mine).post(adopt).patch(update).delete(release))
         .route("/api/pets/me/brain", put(save_brain))
+        // `POST /api/pets/broca` (`broca_translate`) is not routed: it spends the reading model for whoever calls it,
+        // signed in or not, and nothing counts those calls by the month as the readings are counted. No page calls
+        // it (`useRemoteLlm` is never set); pets speak from the words kept in the page.
         .route("/api/pets/admin/breeds", get(admin_breeds).post(add_breed))
         .route("/api/pets/admin/breeds/{id}", patch(change_breed))
         .route("/api/homes/{username}/pet", get(island_pet))
@@ -238,12 +316,18 @@ async fn missing(state: &AppState, owner: Uuid) -> ApiResult<ApiError> {
 
 // ---- Breeds
 
-const BREED_COLUMNS: &str = "b.id AS breed_id, b.label, b.emoji, b.model_url, b.thumbnail_url, b.clips, b.height_m";
+const BREED_COLUMNS: &str =
+    "b.id AS breed_id, b.animal, b.label, b.emoji, b.model_url, b.thumbnail_url, b.clips, b.height_m";
 
-/// A breed as pages draw it: its model, picture, clips and the height the engine draws it at.
+/// The animals a breed may be: a dog, a cat or a bird. It is kept in `pet_breeds.animal` (the table's `species` lets in
+/// a dog alone and is not read) and pages get it as `species`.
+const SPECIES: [&str; 3] = ["dog", "cat", "bird"];
+
+/// A breed as pages draw it: what animal it is, its model, picture, clips and the height the engine draws it at.
 fn breed(row: &PgRow) -> Value {
     json!({
         "id": row.get::<String, _>("breed_id"),
+        "species": row.get::<String, _>("animal"),
         "label": row.get::<String, _>("label"),
         "emoji": row.get::<String, _>("emoji"),
         "modelUrl": row.get::<String, _>("model_url"),
@@ -505,13 +589,12 @@ async fn release(
 
 const ADMIN_SELECT: &str =
     "SELECT b.id AS breed_id, b.label, b.emoji, b.model_url, b.thumbnail_url, b.clips, b.height_m,
-    b.species, b.source, b.source_ref, b.status, b.sort_order, b.created_at, b.updated_at,
+    b.animal, b.source, b.source_ref, b.status, b.sort_order, b.created_at, b.updated_at,
     (SELECT count(*) FROM pets p WHERE p.breed_id = b.id) AS pets FROM pet_breeds b";
 
 /// A breed with what the editors' screen shows: where it came from, its status and order, and how many pets are of it.
 fn admin_breed(row: &PgRow) -> Value {
     let mut value = breed(row);
-    value["species"] = json!(row.get::<String, _>("species"));
     value["source"] = json!(row.get::<String, _>("source"));
     value["sourceRef"] = json!(row.get::<Option<String>, _>("source_ref"));
     value["status"] = json!(row.get::<String, _>("status"));
@@ -598,6 +681,8 @@ fn packaged(url: &str, extensions: &[&str]) -> bool {
 #[serde(rename_all = "camelCase")]
 struct NewBreed {
     id: String,
+    /// `dog` where left out.
+    species: Option<String>,
     label: String,
     emoji: Option<String>,
     model_url: String,
@@ -620,6 +705,18 @@ async fn add_breed(
     let id = catalog::catalog_id(&body.id)?;
     let label = catalog::label(&body.label, MAX_LABEL, "invalid_label")?;
     let emoji = body.emoji.as_deref().map(|v| catalog::label(v, 16, "invalid_emoji")).transpose()?;
+    let species = body.species.as_deref().unwrap_or("dog");
+    if !SPECIES.contains(&species) {
+        return Err(INVALID_SPECIES);
+    }
+    let emoji = emoji.unwrap_or_else(|| {
+        match species {
+            "cat" => "🐱",
+            "bird" => "🐦",
+            _ => "🐶",
+        }
+        .to_owned()
+    });
     if !packaged(&body.model_url, &["glb"]) {
         return Err(INVALID_MODEL);
     }
@@ -633,9 +730,9 @@ async fn add_breed(
     }
     let added: Option<String> = sqlx::query_scalar(
         "INSERT INTO pet_breeds (id, label, emoji, model_url, thumbnail_url, clips, height_m, source, status,
-           sort_order)
-         VALUES ($1, $2, COALESCE($3, '🐶'), $4, $5, $6, COALESCE($7, 0.55), 'builtin', COALESCE($8, 'draft'),
-           COALESCE($9, 100))
+           sort_order, animal)
+         VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, 0.55), 'builtin', COALESCE($8, 'draft'),
+           COALESCE($9, 100), $10)
          ON CONFLICT (id) DO NOTHING RETURNING id",
     )
     .bind(id)
@@ -647,6 +744,7 @@ async fn add_breed(
     .bind(height(body.height_m)?)
     .bind(status(body.status)?)
     .bind(body.sort_order)
+    .bind(species)
     .fetch_optional(&state.db)
     .await?;
     if added.is_none() {
@@ -713,6 +811,397 @@ pub(crate) fn relay_frame(frame: &Value) -> Option<Value> {
         "gesture": gesture,
         "ball": ball,
     }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrocaVocabItem {
+    label: String,
+    slot: String,
+    strength: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrocaDialogueTurn {
+    role: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrocaCausalEdge {
+    cause: String,
+    effect: String,
+    weight: f64,
+    valence: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrocaNeuroIntrospection {
+    #[serde(default)]
+    rpe: f64,
+    #[serde(default)]
+    synaptic_fatigue: f64,
+    #[serde(default)]
+    dominant_drive: String,
+    #[serde(default)]
+    drift_summary: String,
+    #[serde(default)]
+    drift_vector: Vec<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrocaRequest {
+    species: String,
+    is_owner: bool,
+    valence: f64,
+    hunger: f64,
+    bladder: f64,
+    #[serde(rename = "x_hab", alias = "xHab")]
+    x_hab: f64,
+    pam: f64,
+    ppl1: f64,
+    wta_winner: String,
+    is_sleeping: bool,
+    #[serde(default)]
+    heard_word: String,
+    #[serde(default)]
+    matched_slot: Option<String>,
+    #[serde(default)]
+    learned_vocab: Vec<BrocaVocabItem>,
+    #[serde(default)]
+    language_stage: u8,
+    #[serde(default)]
+    recent_episodes: Vec<String>,
+    #[serde(default)]
+    style_tokens: Vec<String>,
+    #[serde(default)]
+    owner_utterance: String,
+    #[serde(default)]
+    dialogue_history: Vec<BrocaDialogueTurn>,
+    #[serde(default)]
+    conversation_summary: Option<String>,
+    #[serde(default)]
+    drive_conflict: String,
+    #[serde(default)]
+    curiosity: f64,
+    #[serde(default)]
+    speaker_label: String,
+    #[serde(default)]
+    bond_depth: f64,
+    #[serde(default)]
+    affection_behavior: String,
+    #[serde(default)]
+    owner_state: String,
+    #[serde(default)]
+    anticipated_slot: Option<String>,
+    #[serde(default)]
+    recruitment_active: bool,
+    #[serde(default)]
+    semantic_facts: Vec<String>,
+    #[serde(default)]
+    last_dream: Option<String>,
+    #[serde(default)]
+    skepticism: f64,
+    #[serde(default)]
+    expectation_broken: bool,
+    #[serde(default)]
+    personality_drift: f64,
+    #[serde(default)]
+    peer_name: String,
+    #[serde(default)]
+    causal_edges: Vec<BrocaCausalEdge>,
+    #[serde(default)]
+    neuro_introspection: Option<BrocaNeuroIntrospection>,
+}
+
+fn clean_broca_text(raw: &str, max_chars: usize) -> ApiResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().count() > max_chars || !plain_text(trimmed, false) {
+        return Err(INVALID_BROCA);
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn clean_broca_multiline(raw: &str, max_chars: usize) -> ApiResult<String> {
+    let normalized = raw.replace("\r\n", "\n");
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().count() > max_chars || !plain_text(trimmed, true) {
+        return Err(INVALID_BROCA);
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn broca_openai_request(payload: &BrocaRequest, model: &str, effort: &str) -> ApiResult<Value> {
+    if !BROCA_SPECIES.contains(&payload.species.as_str())
+        || !BROCA_SLOTS.contains(&payload.wta_winner.as_str())
+        || !BROCA_CONFLICTS.contains(&payload.drive_conflict.as_str())
+        || !BROCA_AFFECTIONS.contains(&payload.affection_behavior.as_str())
+        || !BROCA_OWNER_STATES.contains(&payload.owner_state.as_str())
+        || payload.language_stage > 5
+        || !payload.valence.is_finite()
+        || !(-1.0..=1.0).contains(&payload.valence)
+        || !payload.hunger.is_finite()
+        || !(0.0..=1.0).contains(&payload.hunger)
+        || !payload.bladder.is_finite()
+        || !(0.0..=1.0).contains(&payload.bladder)
+        || !payload.x_hab.is_finite()
+        || !(0.0..=1.0).contains(&payload.x_hab)
+        || !payload.pam.is_finite()
+        || !(0.0..=10.0).contains(&payload.pam)
+        || !payload.ppl1.is_finite()
+        || !(0.0..=10.0).contains(&payload.ppl1)
+        || !payload.curiosity.is_finite()
+        || !(0.0..=1.0).contains(&payload.curiosity)
+        || !payload.bond_depth.is_finite()
+        || !(0.0..=1.0).contains(&payload.bond_depth)
+        || !payload.skepticism.is_finite()
+        || !(0.0..=1.0).contains(&payload.skepticism)
+        || !payload.personality_drift.is_finite()
+        || !(0.0..=1.0).contains(&payload.personality_drift)
+        || payload.learned_vocab.len() > 24
+        || payload.recent_episodes.len() > 8
+        || payload.style_tokens.len() > 8
+        || payload.dialogue_history.len() > 24
+        || payload.semantic_facts.len() > 12
+        || payload.causal_edges.len() > 8
+    {
+        return Err(INVALID_BROCA);
+    }
+    let matched_slot = match payload.matched_slot.as_deref() {
+        None | Some("") => None,
+        Some(slot) if BROCA_SLOTS.contains(&slot) => Some(slot),
+        Some(_) => return Err(INVALID_BROCA),
+    };
+    let anticipated_slot = match payload.anticipated_slot.as_deref() {
+        None | Some("") => None,
+        Some(slot) if BROCA_SLOTS.contains(&slot) => Some(slot),
+        Some(_) => return Err(INVALID_BROCA),
+    };
+    let last_dream = match payload.last_dream.as_deref() {
+        None => None,
+        Some(raw) => {
+            let cleaned = clean_broca_text(raw, 40)?;
+            if cleaned.is_empty() { None } else { Some(cleaned) }
+        }
+    };
+    let conversation_summary = match payload.conversation_summary.as_deref() {
+        None => None,
+        Some(raw) => {
+            let cleaned = clean_broca_multiline(raw, 320)?;
+            if cleaned.is_empty() { None } else { Some(cleaned) }
+        }
+    };
+    let heard_word = clean_broca_text(&payload.heard_word, 24)?;
+    let owner_utterance = clean_broca_text(&payload.owner_utterance, 64)?;
+    let speaker_label = clean_broca_text(&payload.speaker_label, 16)?;
+    let peer_name = clean_broca_text(&payload.peer_name, 24)?;
+    let mut vocab = Vec::with_capacity(payload.learned_vocab.len());
+    for item in &payload.learned_vocab {
+        if !BROCA_SLOTS.contains(&item.slot.as_str())
+            || !item.strength.is_finite()
+            || !(0.0..=1.0).contains(&item.strength)
+        {
+            return Err(INVALID_BROCA);
+        }
+        let label = clean_broca_text(&item.label, 24)?;
+        if !label.is_empty() {
+            vocab.push(json!({
+                "label": label,
+                "slot": item.slot,
+                "strength": (item.strength * 100.0).round() / 100.0,
+            }));
+        }
+    }
+    let mut recent_episodes = Vec::with_capacity(payload.recent_episodes.len());
+    for ep in &payload.recent_episodes {
+        let cleaned = clean_broca_text(ep, 36)?;
+        if !cleaned.is_empty() {
+            recent_episodes.push(cleaned);
+        }
+    }
+    let mut style_tokens = Vec::with_capacity(payload.style_tokens.len());
+    for tok in &payload.style_tokens {
+        let cleaned = clean_broca_text(tok, 24)?;
+        if !cleaned.is_empty() {
+            style_tokens.push(cleaned);
+        }
+    }
+    let mut dialogue_history = Vec::with_capacity(payload.dialogue_history.len());
+    for turn in &payload.dialogue_history {
+        if turn.role != "user" && turn.role != "pet" {
+            return Err(INVALID_BROCA);
+        }
+        let cleaned = clean_broca_text(&turn.text, 120)?;
+        if !cleaned.is_empty() {
+            dialogue_history.push(json!({ "role": turn.role, "text": cleaned }));
+        }
+    }
+    let mut semantic_facts = Vec::with_capacity(payload.semantic_facts.len());
+    for fact in &payload.semantic_facts {
+        let cleaned = clean_broca_text(fact, 36)?;
+        if !cleaned.is_empty() {
+            semantic_facts.push(cleaned);
+        }
+    }
+    let mut causal_edges = Vec::with_capacity(payload.causal_edges.len());
+    for edge in &payload.causal_edges {
+        if !edge.weight.is_finite()
+            || !(0.0..=10.0).contains(&edge.weight)
+            || !edge.valence.is_finite()
+            || !(-1.0..=1.0).contains(&edge.valence)
+        {
+            return Err(INVALID_BROCA);
+        }
+        let cause = clean_broca_text(&edge.cause, 32)?;
+        let effect = clean_broca_text(&edge.effect, 32)?;
+        if !cause.is_empty() && !effect.is_empty() {
+            causal_edges.push(json!({
+                "cause": cause,
+                "effect": effect,
+                "weight": (edge.weight * 100.0).round() / 100.0,
+                "valence": (edge.valence * 100.0).round() / 100.0,
+            }));
+        }
+    }
+    let neuro_introspection = match &payload.neuro_introspection {
+        None => Value::Null,
+        Some(ni) => {
+            if !ni.rpe.is_finite()
+                || !(-1.0..=1.0).contains(&ni.rpe)
+                || !ni.synaptic_fatigue.is_finite()
+                || !(0.0..=1.0).contains(&ni.synaptic_fatigue)
+                || ni.drift_vector.len() > 8
+                || !ni.drift_vector.iter().all(|v| v.is_finite() && (-0.26..=0.26).contains(v))
+            {
+                return Err(INVALID_BROCA);
+            }
+            let dominant_drive = clean_broca_text(&ni.dominant_drive, 32)?;
+            let drift_summary = clean_broca_text(&ni.drift_summary, 64)?;
+            let drift_vector: Vec<f64> = ni.drift_vector.iter().map(|v| (v * 1000.0).round() / 1000.0).collect();
+            json!({
+                "rpe": (ni.rpe * 1000.0).round() / 1000.0,
+                "synapticFatigue": (ni.synaptic_fatigue * 1000.0).round() / 1000.0,
+                "dominantDrive": dominant_drive,
+                "driftSummary": drift_summary,
+                "driftVector": drift_vector,
+            })
+        }
+    };
+    let affection = if payload.affection_behavior.is_empty() { "none" } else { payload.affection_behavior.as_str() };
+    let owner_state = if payload.owner_state.is_empty() { "calm" } else { payload.owner_state.as_str() };
+    let snapshot_json = json!({
+        "species": payload.species,
+        "languageStage": payload.language_stage,
+        "isOwner": payload.is_owner,
+        "speakerLabel": speaker_label,
+        "valence": (payload.valence * 100.0).round() / 100.0,
+        "hunger": (payload.hunger * 100.0).round() / 100.0,
+        "bladder": (payload.bladder * 100.0).round() / 100.0,
+        "x_hab": (payload.x_hab * 100.0).round() / 100.0,
+        "pam": (payload.pam * 1000.0).round() / 1000.0,
+        "ppl1": (payload.ppl1 * 1000.0).round() / 1000.0,
+        "wtaWinner": payload.wta_winner,
+        "isSleeping": payload.is_sleeping,
+        "driveConflict": payload.drive_conflict,
+        "curiosity": (payload.curiosity * 100.0).round() / 100.0,
+        "bondDepth": (payload.bond_depth * 100.0).round() / 100.0,
+        "affectionBehavior": affection,
+        "ownerState": owner_state,
+        "anticipatedSlot": anticipated_slot,
+        "recruitmentActive": payload.recruitment_active,
+        "semanticFacts": semantic_facts,
+        "lastDream": last_dream,
+        "skepticism": (payload.skepticism * 100.0).round() / 100.0,
+        "expectationBroken": payload.expectation_broken,
+        "personalityDrift": (payload.personality_drift * 100.0).round() / 100.0,
+        "peerName": peer_name,
+        "causalEdges": causal_edges,
+        "neuroIntrospection": neuro_introspection,
+        "heardWord": heard_word,
+        "ownerUtterance": if payload.language_stage >= 2 { owner_utterance } else { String::new() },
+        "matchedSlot": matched_slot,
+        "learnedVocab": vocab,
+        "recentEpisodes": recent_episodes,
+        "styleTokens": style_tokens,
+        "dialogueHistory": if payload.language_stage >= 3 { dialogue_history } else { Vec::new() },
+        "conversationSummary": if payload.language_stage >= 3 { conversation_summary } else { None },
+    });
+    let max_tokens = if payload.language_stage >= 5 {
+        420
+    } else if payload.language_stage >= 3 {
+        220
+    } else {
+        120
+    };
+    Ok(json!({
+        "model": model,
+        "reasoning": {"effort": effort},
+        "input": [
+            {"role": "developer", "content": broca_system_prompt(payload.language_stage)},
+            {"role": "user", "content": snapshot_json.to_string()},
+        ],
+        "max_output_tokens": max_tokens,
+        "store": false,
+    }))
+}
+
+fn sanitize_broca_answer(raw: &str, stage: u8) -> Option<String> {
+    let max_lines = if stage >= 5 {
+        4
+    } else if stage >= 3 {
+        2
+    } else {
+        1
+    };
+    let joined = raw.lines().map(str::trim).filter(|l| !l.is_empty()).take(max_lines).collect::<Vec<_>>().join(" ");
+    let line = joined.replace("**", "").trim_matches(|c| matches!(c, '"' | '\'' | '“' | '”' | '`')).trim().to_owned();
+    let max_chars = match stage {
+        0 => 24,
+        1 => 32,
+        2 => 65,
+        3 => 115,
+        4 => 130,
+        _ => 380,
+    };
+    if line.is_empty()
+        || line.chars().count() > max_chars
+        || !plain_text(&line, false)
+        || BROCA_ABOUT_ITSELF.iter().any(|w| line.contains(w))
+        || (stage >= 5 && BROCA_STAGE5_FORBIDDEN.iter().any(|w| line.contains(w)))
+    {
+        return None;
+    }
+    Some(line)
+}
+
+/// `POST /api/pets/broca`: translates a validated FlyWire connectome snapshot JSON into
+/// stage-constrained Korean speech (Stage 0 babble -> Stage 3 episodic dialogue). Not routed: see [`router`].
+#[allow(dead_code)]
+async fn broca_translate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<BrocaRequest>,
+) -> ApiResult<Json<Value>> {
+    let viewer = optional_user(&state, &headers).await?;
+    match &viewer {
+        None => rate_limit(&state, format!("pet-broca:{}", client_address(&headers)), BROCA_PER_WINDOW)?,
+        Some(user) => rate_limit(&state, format!("pet-broca-member:{}", user.id), BROCA_PER_WINDOW)?,
+    }
+    let req = broca_openai_request(&payload, &state.config.openai.reading_model, &state.config.openai.reading_effort)?;
+    let key = state.config.openai.api_key.as_deref().ok_or(BROCA_UNAVAILABLE)?;
+    let written = openai::respond(&state.http, &state.config.openai, key, &req).await.map_err(|_| BROCA_UNAVAILABLE)?;
+    let text = sanitize_broca_answer(&written.text, payload.language_stage).ok_or(BROCA_UNAVAILABLE)?;
+    Ok(Json(json!({ "text": text, "source": "broca-llm", "languageStage": payload.language_stage })))
 }
 
 #[cfg(test)]
@@ -875,5 +1364,149 @@ mod tests {
         long["padding"] = json!("x".repeat(MAX_FRAME_BYTES));
         assert_eq!(relay_frame(&long), None, "past 512 bytes");
         assert_eq!(relay_frame(&json!([1, 2])), None);
+    }
+
+    #[test]
+    fn broca_request_validates_synaptic_bounds_and_sanitizes_output() {
+        for (stage, expected_marker) in [
+            (0u8, "Stage 0 - 옹알이"),
+            (1u8, "Stage 1 - 2어문"),
+            (2u8, "Stage 2 - 단문"),
+            (3u8, "Stage 3 - 3세급 에피소드 맥락 대화"),
+            (4u8, "Stage 4 - 장기 기억·예측·애교·메타인지 대화"),
+            (5u8, "Stage 5 - 인간 수준 대화 유창함 · 언어 제약 완전 해제"),
+        ] {
+            let mut history_24 = Vec::with_capacity(24);
+            for turn in 0..12 {
+                history_24.push(json!({ "role": "user", "text": format!("안녕 {turn}!") }));
+                history_24.push(json!({ "role": "pet", "text": format!("반가워, 기다렸어 {turn}!") }));
+            }
+            let valid: BrocaRequest = serde_json::from_value(json!({
+                "species": "dog",
+                "languageStage": stage,
+                "isOwner": true,
+                "speakerLabel": "주인",
+                "valence": 0.65,
+                "hunger": 0.82,
+                "bladder": 0.15,
+                "x_hab": 0.91,
+                "pam": 0.12,
+                "ppl1": 0.01,
+                "wtaWinner": "Food",
+                "isSleeping": false,
+                "driveConflict": "sleepy_and_hungry",
+                "curiosity": 0.72,
+                "bondDepth": 0.84,
+                "affectionBehavior": "belly_up",
+                "ownerState": "calm",
+                "anticipatedSlot": "Food",
+                "recruitmentActive": true,
+                "semanticFacts": ["주인은_간식을_잘줌", "부르면_간식이_나옴"],
+                "lastDream": "주인:장난감 물어오기",
+                "skepticism": 0.62,
+                "expectationBroken": true,
+                "personalityDrift": 0.34,
+                "peerName": "나비",
+                "causalEdges": [
+                    { "cause": "부르기", "effect": "간식", "weight": 2.1, "valence": 0.72 }
+                ],
+                "neuroIntrospection": {
+                    "rpe": -0.24,
+                    "synapticFatigue": 0.09,
+                    "dominantDrive": "Food(sNPF)",
+                    "driftSummary": "u_dep -12%, r_target -9%",
+                    "driftVector": [0.0, -0.09, 0.04, -0.12, 0.0, 0.0, 0.0, 0.08]
+                },
+                "heardWord": "맘마",
+                "ownerUtterance": "오늘 뭐 했어? 맘마 먹을까?",
+                "matchedSlot": "Food",
+                "learnedVocab": [{ "label": "맘마", "slot": "Food", "strength": 0.78 }],
+                "recentEpisodes": ["먹이 섭취", "주인:장난감 물어오기"],
+                "styleTokens": ["맘마", "공"],
+                "dialogueHistory": history_24,
+                "conversationSummary": "주제: 산책, 간식\n약속: 이따 공놀이 하자\n분위기: 다정하고 편한 흐름"
+            }))
+            .unwrap();
+            let req = broca_openai_request(&valid, "gpt-6-luna", "low").unwrap();
+            assert_eq!(req["store"], json!(false));
+            assert_eq!(req["input"][0]["role"], json!("developer"));
+            let dev_prompt = req["input"][0]["content"].as_str().unwrap();
+            assert!(dev_prompt.contains(expected_marker));
+            if stage == 5 {
+                assert!(dev_prompt.contains("수치 은닉 원칙"));
+                assert!(dev_prompt.contains("AI 상투어 전면 금지"));
+            }
+            let user_body = req["input"][1]["content"].as_str().unwrap();
+            assert!(user_body.contains("먹이 섭취"));
+            assert!(user_body.contains("주인은_간식을_잘줌"));
+            assert!(user_body.contains("\"affectionBehavior\":\"belly_up\""));
+            assert!(user_body.contains("\"recruitmentActive\":true"));
+            assert!(user_body.contains("\"expectationBroken\":true"));
+            assert!(user_body.contains("\"peerName\":\"나비\""));
+            assert!(user_body.contains("\"dominantDrive\":\"Food(sNPF)\""));
+            assert!(user_body.contains("\"cause\":\"부르기\""));
+            // Working memory dialogueHistory & conversationSummary are gated to Stage 3+!
+            if stage < 3 {
+                assert!(user_body.contains("\"dialogueHistory\":[]"));
+                assert!(user_body.contains("\"conversationSummary\":null"));
+            } else {
+                assert!(user_body.contains("반가워, 기다렸어 11!"));
+                assert!(user_body.contains("이따 공놀이 하자"));
+            }
+        }
+
+        // Reject > 24 dialogueHistory entries
+        let overflow_history: Vec<Value> = (0..25)
+            .map(|i| json!({ "role": if i % 2 == 0 { "user" } else { "pet" }, "text": format!("턴 {i}") }))
+            .collect();
+        let too_many_turns: BrocaRequest = serde_json::from_value(json!({
+            "species": "dog",
+            "languageStage": 5,
+            "isOwner": true,
+            "valence": 0.2,
+            "hunger": 0.3,
+            "bladder": 0.1,
+            "x_hab": 0.9,
+            "pam": 0.0,
+            "ppl1": 0.0,
+            "wtaWinner": "Owner",
+            "isSleeping": false,
+            "dialogueHistory": overflow_history
+        }))
+        .unwrap();
+        assert_eq!(broca_openai_request(&too_many_turns, "m", "low").unwrap_err().code, "invalid_broca");
+
+        let bad_stage: BrocaRequest = serde_json::from_value(json!({
+            "species": "dog",
+            "languageStage": 6,
+            "isOwner": true,
+            "valence": 0.0,
+            "hunger": 0.5,
+            "bladder": 0.1,
+            "x_hab": 1.0,
+            "pam": 0.0,
+            "ppl1": 0.0,
+            "wtaWinner": "Owner",
+            "isSleeping": false
+        }))
+        .unwrap();
+        assert_eq!(broca_openai_request(&bad_stage, "m", "low").unwrap_err().code, "invalid_broca");
+
+        assert_eq!(sanitize_broca_answer(" \"멍! 어?\" ", 0).as_deref(), Some("멍! 어?"));
+        assert_eq!(sanitize_broca_answer(" \"맘마 배고파\" ", 1).as_deref(), Some("맘마 배고파"));
+        assert_eq!(sanitize_broca_answer(" \"배고파! 맘마 줘!\" ", 2).as_deref(), Some("배고파! 맘마 줘!"));
+        assert_eq!(
+            sanitize_broca_answer("아까 밥 먹었어.\n지금도 맘마 또 먹고 싶어!", 3).as_deref(),
+            Some("아까 밥 먹었어. 지금도 맘마 또 먹고 싶어!")
+        );
+        assert_eq!(
+            sanitize_broca_answer("밥그릇 비었어, 이리 와봐! 지금 간식 줄 차례지?", 4).as_deref(),
+            Some("밥그릇 비었어, 이리 와봐! 지금 간식 줄 차례지?")
+        );
+        let stage5_fluent = "방금 눈 떴는데 아까 너랑 공놀이하던 꿈이 아직도 생생해. 아까 간식 줄 것처럼 굴어놓고 그냥 가서 살짝 서운했는데, 이번엔 진짜 챙겨줄 거지?";
+        assert_eq!(sanitize_broca_answer(stage5_fluent, 5).as_deref(), Some(stage5_fluent));
+        assert_eq!(sanitize_broca_answer("저는 AI 언어 모델입니다.", 5), None);
+        assert_eq!(sanitize_broca_answer("이해합니다. 도움이 필요하시면 말씀해 주세요.", 5), None);
+        assert_eq!(sanitize_broca_answer("내 bond_depth가 높아서 기분이 좋아.", 5), None);
     }
 }

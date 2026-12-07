@@ -21,6 +21,8 @@ const { stage, api } = vi.hoisted(() => ({
   api: {
     breeds: vi.fn(),
     adopt: vi.fn(),
+    updatePet: vi.fn(),
+    releasePet: vi.fn(),
     mine: vi.fn(),
     get: vi.fn(),
     visit: vi.fn(),
@@ -61,7 +63,7 @@ vi.mock('../../shell/Shell', () => ({
 }));
 vi.mock('../../minihome/Guestbook', () => ({ Guestbook: ({ username }: { username: string }) => <p className="guestbook">{username}</p> }));
 vi.mock('../../api/endpoints', () => ({
-  petApi: { breeds: api.breeds, adopt: api.adopt },
+  petApi: { breeds: api.breeds, adopt: api.adopt, update: api.updatePet, release: api.releasePet },
   homeApi: { mine: api.mine, get: api.get, visit: api.visit },
   sajuApi: { village: api.village, save: api.save, remove: api.remove, reading: api.reading, read: api.read, picture: api.picture, draw: api.draw, decor: api.decor, placeDecor: api.placeDecor, giveFlag: api.giveFlag, giveGift: api.giveGift, dropFlag: api.dropFlag },
   socialApi: { ilchons: api.ilchons, requests: api.requests, status: api.status, guestbook: () => Promise.resolve({ entries: [], total: 0, nextBefore: null }) },
@@ -186,7 +188,7 @@ describe('섬 화면', () => {
       throw new Error('돌봄 마당 없음');
     };
     const own = await open('/@sol');
-    await type(own.container.querySelector<HTMLInputElement>('[aria-label="강아지 이름"]')!, '소금');
+    await type(own.container.querySelector<HTMLInputElement>('[aria-label="이름"]')!, '소금');
     for (const label of ['입양하기', '먹이 주기', '쓰다듬기', '씨앗 심기', '물 주기']) {
       await act(async () => button(own.container, label)!.click());
       await settle();
@@ -206,8 +208,94 @@ describe('섬 화면', () => {
     expect(guest.container.querySelector('.mg-saju-care')?.textContent).toContain('소금');
     expect(button(guest.container, '물 주기')).toBeUndefined();
     expect(button(guest.container, '먹이 주기')).toBeUndefined();
+    expect(guest.container.querySelector('[data-pet-rename]')).toBeNull();
+    expect(guest.container.querySelector('[data-genetics-toggle]')).toBeNull();
+    expect(guest.container.querySelector('[data-flypet-clicker="reward"]')).toBeNull();
     expect(garden().plant?.wateredDays).toBe(1);
     await guest.unmount();
+  });
+
+  it('내 섬에서 고양이·새 입양, 이름 변경, 동료 펫 초대 및 떠나보내기로 내 펫을 키운다', async () => {
+    const nextDayAt = new Date(Date.now() + 3600_000).toISOString();
+    let saved: HomeCare = { nextDayAt, pet: null, plant: null, lastHarvest: null };
+    const breeds = [
+      { id: 'shiba-inu', species: 'dog' as const, label: '시바견', emoji: '🐶', modelUrl: '/gltf/pets/shiba-inu.glb', thumbnailUrl: null },
+      { id: 'cheese-tabby', species: 'cat' as const, label: '치즈태비', emoji: '🐱', modelUrl: '/gltf/pets/cheese-tabby.glb', thumbnailUrl: null },
+      { id: 'sparrow', species: 'bird' as const, label: '참새', emoji: '🐦', modelUrl: '/gltf/pets/sparrow.glb', thumbnailUrl: null },
+    ];
+    vi.mocked(careApi.read).mockImplementation(async () => saved);
+    api.breeds.mockResolvedValue({ breeds });
+    api.adopt.mockImplementation(async ({ breedId, name }: { breedId: string; name: string }) => {
+      const picked = breeds.find((b) => b.id === breedId) ?? breeds[0]!;
+      saved = {
+        ...saved,
+        pet: {
+          id: 'pet-cat-1',
+          name,
+          breed: picked.label,
+          species: picked.species,
+          modelUrl: picked.modelUrl,
+          thumbnailUrl: null,
+          emoji: picked.emoji,
+          fedToday: false,
+          pattedToday: false,
+          careDays: 0,
+        },
+      };
+      return { pet: saved.pet };
+    });
+    api.updatePet.mockImplementation(async ({ name }: { name: string }) => {
+      saved = { ...saved, pet: { ...saved.pet!, name } };
+      return { pet: saved.pet };
+    });
+    api.releasePet.mockImplementation(async () => {
+      saved = { ...saved, pet: null };
+    });
+    const gardenProps = () => {
+      const layer = stage.props?.decor;
+      if (!isValidElement<{ children: ReactNode }>(layer)) throw new Error('마당 레이어 없음');
+      for (const node of Children.toArray(layer.props.children)) {
+        if (isValidElement<{ care: HomeCare; peerPets?: ReadonlyArray<{ id: string; species?: string; primarchId?: number }> }>(node) && node.type === CareGarden) {
+          return node.props;
+        }
+      }
+      throw new Error('돌봄 마당 없음');
+    };
+
+    const own = await open('/@sol');
+    // Dock shortcut starts as '펫 입양' for owner without a pet
+    expect(own.container.querySelector('[data-dock-pet]')?.textContent).toContain('펫 입양');
+
+    // Switch species tab to 고양이 and adopt 치즈태비
+    await act(async () => button(own.container, '고양이')!.click());
+    await type(own.container.querySelector<HTMLInputElement>('[aria-label="이름"]')!, '치즈');
+    await act(async () => button(own.container, '입양하기')!.click());
+    await settle();
+    expect(api.adopt).toHaveBeenCalledWith({ expectedOwnerId: sol.id, name: '치즈', breedId: 'cheese-tabby', home: { x: 0, z: 0 } });
+    expect(own.container.querySelector('[data-dock-pet]')?.textContent).toContain('치즈');
+
+    // Rename pet inline
+    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-rename]')!.click());
+    await type(own.container.querySelector<HTMLInputElement>('[aria-label="새 이름"]')!, '망고');
+    await act(async () => button(own.container, '저장')!.click());
+    await settle();
+    expect(api.updatePet).toHaveBeenCalledWith({ name: '망고', expectedOwnerId: sol.id, petId: 'pet-cat-1' });
+    expect(own.container.querySelector('[data-dock-pet]')?.textContent).toContain('망고');
+
+    // Open genetics drawer and invite an island peer pet into CareGarden
+    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-genetics-toggle]')!.click());
+    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-island-peer-toggle]')!.click());
+    await settle();
+    expect(gardenProps().peerPets).toHaveLength(1);
+    expect(gardenProps().peerPets?.[0]?.species).toBe('cat');
+
+    // Release pet with confirmation -> returns to adoption form
+    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-release]')!.click());
+    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-release-submit]')!.click());
+    await settle();
+    expect(api.releasePet).toHaveBeenCalledWith({ expectedOwnerId: sol.id, petId: 'pet-cat-1' });
+    expect(own.container.querySelector('[data-dock-pet]')?.textContent).toContain('펫 입양');
+    await own.unmount();
   });
 
   it('물 준 날에 따라 싹, 본잎, 봉오리, 꽃이나 열매로 자란다', () => {

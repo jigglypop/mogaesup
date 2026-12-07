@@ -2,6 +2,7 @@
   {
     "slug": "golden-retriever",
     "name": "골든리트리버",
+    "species": "dog",
     "source": "c0105e174869ed6f38b56085",
     "order": 1,
     "model": "/gltf/pets/golden-retriever.glb",
@@ -30,6 +31,7 @@
   {
     "slug": "bichon-frise",
     "name": "비숑프리제",
+    "species": "dog",
     "source": "91094f742dbb388fb05f5e44",
     "order": 2,
     "model": "/gltf/pets/bichon-frise.glb",
@@ -58,6 +60,7 @@
   {
     "slug": "poodle",
     "name": "푸들",
+    "species": "dog",
     "source": "a69572dde678a32079af6302",
     "order": 3,
     "model": "/gltf/pets/poodle.glb",
@@ -86,6 +89,7 @@
   {
     "slug": "welsh-corgi",
     "name": "웰시코기",
+    "species": "dog",
     "source": "0fe21567b168507ffc299c2c",
     "order": 4,
     "model": "/gltf/pets/welsh-corgi.glb",
@@ -114,6 +118,7 @@
   {
     "slug": "samoyed",
     "name": "사모예드",
+    "species": "dog",
     "source": "8d0d57b90dd2abb3bb87507b",
     "order": 5,
     "model": "/gltf/pets/samoyed.glb",
@@ -142,6 +147,7 @@
   {
     "slug": "siberian-husky",
     "name": "시베리안허스키",
+    "species": "dog",
     "source": "147207a1a4da0fbe68ba4623",
     "order": 6,
     "model": "/gltf/pets/siberian-husky.glb",
@@ -170,6 +176,7 @@
   {
     "slug": "shiba-inu",
     "name": "시바견",
+    "species": "dog",
     "source": "fa357047d711d0f6328e2f32",
     "order": 7,
     "model": "/gltf/pets/shiba-inu.glb",
@@ -198,6 +205,7 @@
   {
     "slug": "dachshund",
     "name": "닥스훈트",
+    "species": "dog",
     "source": "fd0ec825ccedc6e7bac18286",
     "order": 8,
     "model": "/gltf/pets/dachshund.glb",
@@ -226,6 +234,7 @@
   {
     "slug": "maltese",
     "name": "말티즈",
+    "species": "dog",
     "source": "6394aa3fa72edf58217fcc4f",
     "order": 9,
     "model": "/gltf/pets/maltese.glb",
@@ -254,6 +263,7 @@
   {
     "slug": "french-bulldog",
     "name": "프렌치불독",
+    "species": "dog",
     "source": "171e47f9d22dec6dfffed9e0",
     "order": 10,
     "model": "/gltf/pets/french-bulldog.glb",
@@ -282,6 +292,7 @@
   {
     "slug": "pug",
     "name": "퍼그",
+    "species": "dog",
     "source": "505cb0c57d1b44fe143418c1",
     "order": 11,
     "model": "/gltf/pets/pug.glb",
@@ -310,6 +321,7 @@
   {
     "slug": "dalmatian",
     "name": "달마시안",
+    "species": "dog",
     "source": "2c8f11ce4dc9ac4d67a86a22",
     "order": 12,
     "model": "/gltf/pets/dalmatian.glb",
@@ -338,6 +350,7 @@
   {
     "slug": "pomeranian",
     "name": "포메라니안",
+    "species": "dog",
     "source": "ad7b816f3c345474c608b12e",
     "order": 13,
     "model": "/gltf/pets/pomeranian.glb",
@@ -366,6 +379,7 @@
   {
     "slug": "schnauzer",
     "name": "슈나우저",
+    "species": "dog",
     "source": "87dbcb6935256725e039a9f3",
     "order": 14,
     "model": "/gltf/pets/schnauzer.glb",
@@ -394,6 +408,7 @@
   {
     "slug": "cocker-spaniel",
     "name": "코카스파니엘",
+    "species": "dog",
     "source": "374cac242f065685aadf2692",
     "order": 15,
     "model": "/gltf/pets/cocker-spaniel.glb",
@@ -422,6 +437,7 @@
   {
     "slug": "chihuahua",
     "name": "치와와",
+    "species": "dog",
     "source": "27b52a8779933beac02d9902",
     "order": 17,
     "model": "/gltf/pets/chihuahua.glb",
@@ -450,6 +466,7 @@
   {
     "slug": "border-collie",
     "name": "보더콜리",
+    "species": "dog",
     "source": "12eb94391cddc24dea7caf57",
     "order": 18,
     "model": "/gltf/pets/border-collie.glb",
@@ -478,6 +495,7 @@
   {
     "slug": "papillon",
     "name": "파피용",
+    "species": "dog",
     "source": "e5e69ad0bc50a9d22716971a",
     "order": 19,
     "model": "/gltf/pets/papillon.glb",
@@ -506,6 +524,7 @@
   {
     "slug": "bulldog",
     "name": "불독",
+    "species": "dog",
     "source": "5393d5e7d3c29db9b9382035",
     "order": 20,
     "model": "/gltf/pets/bulldog.glb",
@@ -530,5 +549,269 @@
       "sit_hold": 2,
       "lie_hold": 3
     }
+  },
+  {
+    "slug": "cheese-tabby",
+    "name": "치즈태비",
+    "species": "cat",
+    "source": "bda6e17d70fdb661a0f7d6d1",
+    "order": 21,
+    "model": "/gltf/pets/cheese-tabby.glb",
+    "thumbnail": "/gltf/pets/cheese-tabby.webp",
+    "sha256": "2775c6c374057bc247f13ad09cb0d0af8284c564b99f7722c3e4089c3d1a999d",
+    "bytes": 496180,
+    "height_m": 0.55,
+    "length_m": 0.581,
+    "width_m": 0.369,
+    "stride_mps": {
+      "walk": 0.442,
+      "run": 0.938
+    },
+    "clips": {
+      "bark": 1,
+      "idle": 2,
+      "jump": 1.5,
+      "lie": 2,
+      "run": 0.3,
+      "sit": 2,
+      "walk": 0.4,
+      "sit_hold": 2,
+      "lie_hold": 3
+    }
+  },
+  {
+    "slug": "mackerel-tabby",
+    "name": "고등어태비",
+    "species": "cat",
+    "source": "f4d9259d5c36b6aecdbb842f",
+    "order": 22,
+    "model": "/gltf/pets/mackerel-tabby.glb",
+    "thumbnail": "/gltf/pets/mackerel-tabby.webp",
+    "sha256": "f5680e6973d1a337912d8269e932a5567411be63fbdc891f69d3a1f0627f846f",
+    "bytes": 579048,
+    "height_m": 0.55,
+    "length_m": 0.504,
+    "width_m": 0.385,
+    "stride_mps": {
+      "walk": 0.219,
+      "run": 0.325
+    },
+    "clips": {
+      "bark": 1,
+      "idle": 2,
+      "jump": 1.5,
+      "lie": 2,
+      "run": 0.3,
+      "sit": 2,
+      "walk": 0.4,
+      "sit_hold": 2,
+      "lie_hold": 3
+    }
+  },
+  {
+    "slug": "calico",
+    "name": "삼색이",
+    "species": "cat",
+    "source": "7cbad1f3d624181298dece2a",
+    "order": 23,
+    "model": "/gltf/pets/calico.glb",
+    "thumbnail": "/gltf/pets/calico.webp",
+    "sha256": "fed1221036825d1032a9161c8e57bb61e2ed22daf2c9bc8e6a49529968f8a5a9",
+    "bytes": 535340,
+    "height_m": 0.55,
+    "length_m": 0.569,
+    "width_m": 0.39,
+    "stride_mps": {
+      "walk": 0.269,
+      "run": 0.514
+    },
+    "clips": {
+      "bark": 1,
+      "idle": 2,
+      "jump": 1.5,
+      "lie": 2,
+      "run": 0.3,
+      "sit": 2,
+      "walk": 0.4,
+      "sit_hold": 2,
+      "lie_hold": 3
+    }
+  },
+  {
+    "slug": "tuxedo",
+    "name": "턱시도",
+    "species": "cat",
+    "source": "e6a3c008b9fffbfd0910787f",
+    "order": 24,
+    "model": "/gltf/pets/tuxedo.glb",
+    "thumbnail": "/gltf/pets/tuxedo.webp",
+    "sha256": "45a6c154f9d247deb6fd5cd153b90112ff30cb2c00ff83d36611f9bac02126a7",
+    "bytes": 561152,
+    "height_m": 0.55,
+    "length_m": 0.499,
+    "width_m": 0.381,
+    "stride_mps": {
+      "walk": 0.327,
+      "run": 0.51
+    },
+    "clips": {
+      "bark": 1,
+      "idle": 2,
+      "jump": 1.5,
+      "lie": 2,
+      "run": 0.3,
+      "sit": 2,
+      "walk": 0.4,
+      "sit_hold": 2,
+      "lie_hold": 3
+    }
+  },
+  {
+    "slug": "siamese",
+    "name": "샴",
+    "species": "cat",
+    "source": "f8076fa3dea91c7a3a099071",
+    "order": 26,
+    "model": "/gltf/pets/siamese.glb",
+    "thumbnail": "/gltf/pets/siamese.webp",
+    "sha256": "4f62572e51704b0b4ba89b4962a66dbd2b3a674f6c7260e40abbf7ffc4b4f0bd",
+    "bytes": 494452,
+    "height_m": 0.55,
+    "length_m": 0.513,
+    "width_m": 0.377,
+    "stride_mps": {
+      "walk": 0.309,
+      "run": 0.592
+    },
+    "clips": {
+      "bark": 1,
+      "idle": 2,
+      "jump": 1.5,
+      "lie": 2,
+      "run": 0.3,
+      "sit": 2,
+      "walk": 0.4,
+      "sit_hold": 2,
+      "lie_hold": 3
+    }
+  },
+  {
+    "slug": "scottish-fold",
+    "name": "스코티시폴드",
+    "species": "cat",
+    "source": "0d0cc243b56e39fd3387505a",
+    "order": 28,
+    "model": "/gltf/pets/scottish-fold.glb",
+    "thumbnail": "/gltf/pets/scottish-fold.webp",
+    "sha256": "074dcf37051e70a4e2d03466ccb877aeacfa2a3165d573589ba961f6442ed443",
+    "bytes": 519092,
+    "height_m": 0.55,
+    "length_m": 0.537,
+    "width_m": 0.423,
+    "stride_mps": {
+      "walk": 0.407,
+      "run": 0.704
+    },
+    "clips": {
+      "bark": 1,
+      "idle": 2,
+      "jump": 1.5,
+      "lie": 2,
+      "run": 0.3,
+      "sit": 2,
+      "walk": 0.4,
+      "sit_hold": 2,
+      "lie_hold": 3
+    }
+  },
+  {
+    "slug": "long-tailed-tit",
+    "name": "흰머리오목눈이",
+    "species": "bird",
+    "source": "18e5f3a2a7a2ec3a52e48a85",
+    "order": 29,
+    "model": "/gltf/pets/long-tailed-tit.glb",
+    "thumbnail": "/gltf/pets/long-tailed-tit.webp",
+    "sha256": "3891550bd0b5f2d3859368737d1fe9de6a1ef42dcc5d6ccd4d7bb0b1f3c08ca4",
+    "bytes": 464976,
+    "height_m": 0.3,
+    "length_m": 0.274,
+    "width_m": 0.225,
+    "clips": {}
+  },
+  {
+    "slug": "sparrow",
+    "name": "참새",
+    "species": "bird",
+    "source": "0da5e9fc436e3e3288fea23c",
+    "order": 30,
+    "model": "/gltf/pets/sparrow.glb",
+    "thumbnail": "/gltf/pets/sparrow.webp",
+    "sha256": "bee3a696d0c03b45ce45f383c15a0fac0b6ddec232bca9a81fad184e18e10729",
+    "bytes": 477208,
+    "height_m": 0.3,
+    "length_m": 0.232,
+    "width_m": 0.226,
+    "clips": {}
+  },
+  {
+    "slug": "budgie",
+    "name": "사랑앵무",
+    "species": "bird",
+    "source": "7d9c8b9dbeb47e9262b9c3b2",
+    "order": 31,
+    "model": "/gltf/pets/budgie.glb",
+    "thumbnail": "/gltf/pets/budgie.webp",
+    "sha256": "73893c48c97d70ea4b9baccff6bbf21af6751dcf9df66050dfeddaf82f5c9347",
+    "bytes": 473020,
+    "height_m": 0.3,
+    "length_m": 0.244,
+    "width_m": 0.241,
+    "clips": {}
+  },
+  {
+    "slug": "cockatiel",
+    "name": "왕관앵무",
+    "species": "bird",
+    "source": "d7eed456cfde6267ad6d42f2",
+    "order": 32,
+    "model": "/gltf/pets/cockatiel.glb",
+    "thumbnail": "/gltf/pets/cockatiel.webp",
+    "sha256": "aa24024c985898d990e16e89bdf41b17f564f73192782a2ce924c6b5775e7591",
+    "bytes": 459052,
+    "height_m": 0.3,
+    "length_m": 0.2,
+    "width_m": 0.206,
+    "clips": {}
+  },
+  {
+    "slug": "java-sparrow",
+    "name": "문조",
+    "species": "bird",
+    "source": "6adc3941fe71a65e9f5204f5",
+    "order": 33,
+    "model": "/gltf/pets/java-sparrow.glb",
+    "thumbnail": "/gltf/pets/java-sparrow.webp",
+    "sha256": "58332db4cdbdfc35698563410daa232c4c17fdad61e6f4e3fb65c8b047b97558",
+    "bytes": 366176,
+    "height_m": 0.3,
+    "length_m": 0.243,
+    "width_m": 0.233,
+    "clips": {}
+  },
+  {
+    "slug": "bluebird",
+    "name": "파랑새",
+    "species": "bird",
+    "source": "6cfaf50584b2c4008c40e17f",
+    "order": 34,
+    "model": "/gltf/pets/bluebird.glb",
+    "thumbnail": "/gltf/pets/bluebird.webp",
+    "sha256": "3454a6deb5da4ba0aacdd0771da64916e511a595144177f9c932f05f213256f2",
+    "bytes": 514348,
+    "height_m": 0.3,
+    "length_m": 0.211,
+    "width_m": 0.251,
+    "clips": {}
   }
 ]

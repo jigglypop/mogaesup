@@ -21,6 +21,74 @@ export class FlyPet {
         wasm.__wbg_flypet_free(ptr, 0);
     }
     /**
+     * v4.1 Apply a Primarch founder genotype (`0..=3`) to this pet while keeping its species archetype.
+     * @param {number} preset_id
+     */
+    apply_primarch(preset_id) {
+        wasm.flypet_apply_primarch(this.__wbg_ptr, preset_id);
+    }
+    /**
+     * v4.1 Breed `self` directly with another live `FlyPet` instance and return the child's state JSON.
+     * @param {FlyPet} peer
+     * @param {bigint} seed
+     * @returns {string}
+     */
+    breed_with(peer, seed) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            _assertClass(peer, FlyPet);
+            const ret = wasm.flypet_breed_with(this.__wbg_ptr, peer.__wbg_ptr, seed);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * v4.1 Breed `self` with its cached nearby peer and return the child's full state JSON
+     * (including `genome`, `generation`, `lineage_id`, `parent_lineages`, and `inbreeding_coeff`).
+     * @param {bigint} seed
+     * @returns {string}
+     */
+    breed_with_peer(seed) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.flypet_breed_with_peer(this.__wbg_ptr, seed);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * v4.2 Universal clicker gentle correction: releases mild PPL1 and suppresses recent
+     * 4-channel combinations inside the 2.5s trace without spiking skepticism.
+     * @returns {any}
+     */
+    clicker_correct() {
+        const ret = wasm.flypet_clicker_correct(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * v4.2 Universal clicker positive reinforcement: releases PAM dopamine and reinforces
+     * recent 4-channel motor combinations inside the 2.5s eligibility trace ring buffer.
+     * @returns {any}
+     */
+    clicker_reward() {
+        const ret = wasm.flypet_clicker_reward(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * Static FlyWire v783 connectome & Ch24 stability metadata JSON.
      * @returns {string}
      */
@@ -65,6 +133,54 @@ export class FlyPet {
             throw takeFromExternrefTable0(ret[1]);
         }
         return FlyPet.__wrap(ret[0]);
+    }
+    /**
+     * v4.1 Return JSON string describing neural knobs, 3D morphology, epistasis, generation & lineage.
+     * @returns {string}
+     */
+    get_phenotype_json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.flypet_get_phenotype_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * v2.7 multi-keyword KC superposition (up to 3 `{ hash, label }` tokens JSON array).
+     * @param {string} tokens_json
+     * @returns {any}
+     */
+    hear_phrase(tokens_json) {
+        const ptr0 = passStringToWasm0(tokens_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_hear_phrase(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * v2.5 pure-connectome word input: projects `word_hash` into PN(24)->KC(160, 7.5%),
+     * maintains a 5s eligibility trace for PAM classical conditioning, and immediately drives
+     * the matched WTA slot if already learned.
+     * @param {number} word_hash
+     * @param {string} raw_label
+     * @returns {any}
+     */
+    hear_word(word_hash, raw_label) {
+        const val2 = +word_hash;
+        const ptr0 = passStringToWasm0(raw_label, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_hear_word(this.__wbg_ptr, val2, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * Restore personalized state from JSON previously exported via `export_state_json()`.
@@ -126,6 +242,29 @@ export class FlyPet {
         return FlyPet.__wrap(ret[0]);
     }
     /**
+     * v4.0 Pet-to-Pet Social Contagion & Observational Imitation:
+     * When within 1.2m of a positively valued peer, weakly transfers `(peer_word_hash, peer_slot)`
+     * into `w_kc_slot` at 35% of direct conditioning strength.
+     * @param {number} peer_id_hash
+     * @param {number} peer_x
+     * @param {number} peer_y
+     * @param {number} peer_slot
+     * @param {number} peer_word_hash
+     * @param {string} peer_word_label
+     * @returns {boolean}
+     */
+    observe_peer(peer_id_hash, peer_x, peer_y, peer_slot, peer_word_hash, peer_word_label) {
+        const val2 = +peer_id_hash;
+        const val3 = +peer_x;
+        const val4 = +peer_y;
+        const val5 = +peer_slot;
+        const val6 = +peer_word_hash;
+        const ptr0 = passStringToWasm0(peer_word_label, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_observe_peer(this.__wbg_ptr, val2, val3, val4, val5, val6, ptr0, len0);
+        return ret !== 0;
+    }
+    /**
      * Normalized active preset name (`"dog"`, `"cat"`, or custom).
      * @returns {string}
      */
@@ -151,6 +290,12 @@ export class FlyPet {
         return ret;
     }
     /**
+     * Relieve bladder/walk need (`bladder = 0`) with a PAM dopamine reward pulse.
+     */
+    relieve_bladder() {
+        wasm.flypet_relieve_bladder(this.__wbg_ptr);
+    }
+    /**
      * Reset spatial coordinates cleanly while preserving learned synaptic memory.
      * @param {number} x
      * @param {number} y
@@ -158,6 +303,29 @@ export class FlyPet {
      */
     reset_position(x, y, heading) {
         wasm.flypet_reset_position(this.__wbg_ptr, x, y, heading);
+    }
+    /**
+     * v2.7 set active social actor label (e.g. `"주인"`, `"이웃 A"`) for Who+What episodic memory.
+     * @param {string} label
+     */
+    set_actor_label(label) {
+        const ptr0 = passStringToWasm0(label, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.flypet_set_actor_label(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * Set internal bladder level (`0..1`) directly.
+     * @param {number} bladder
+     */
+    set_bladder(bladder) {
+        wasm.flypet_set_bladder(this.__wbg_ptr, bladder);
+    }
+    /**
+     * v3.0 set long-term attachment depth (`0.0..=1.0`) directly.
+     * @param {number} bond
+     */
+    set_bond_depth(bond) {
+        wasm.flypet_set_bond_depth(this.__wbg_ptr, bond);
     }
     /**
      * Set home door coordinates (used for CX path-integrated door waiting during absence).
@@ -168,11 +336,35 @@ export class FlyPet {
         wasm.flypet_set_door_pos(this.__wbg_ptr, x, y);
     }
     /**
+     * Update food bowl coordinates and fill amount (`0..1`) for SEZ/sNPF feeding.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} amount
+     */
+    set_food_bowl(x, y, amount) {
+        wasm.flypet_set_food_bowl(this.__wbg_ptr, x, y, amount);
+    }
+    /**
+     * Set internal hunger level (`0..1`) directly.
+     * @param {number} hunger
+     */
+    set_hunger(hunger) {
+        wasm.flypet_set_hunger(this.__wbg_ptr, hunger);
+    }
+    /**
      * Update internal need level (0.0 .. 1.0) driving the Vocal CPG threshold.
      * @param {number} need
      */
     set_need(need) {
         wasm.flypet_set_need(this.__wbg_ptr, need);
+    }
+    /**
+     * Set pee-pad / walk landmark coordinates for 1 Hz gaze alternation alerts.
+     * @param {number} x
+     * @param {number} y
+     */
+    set_pad_pos(x, y) {
+        wasm.flypet_set_pad_pos(this.__wbg_ptr, x, y);
     }
     /**
      * Switch species preset or custom tuning parameters while preserving learned synaptic weights.
@@ -185,6 +377,70 @@ export class FlyPet {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * v4.1 Set peer social bond (`0.0..=1.0`) directly for deterministic breeding/social tests.
+     * @param {number} bond
+     */
+    set_peer_bond(bond) {
+        wasm.flypet_set_peer_bond(this.__wbg_ptr, bond);
+    }
+    /**
+     * v4.1 Cache partner genetics from a peer's `export_state_json()` or `PeerGenetics` JSON so
+     * `breed_with_peer(seed)` performs diploid crossover with that live peer.
+     * @param {string} peer_state_json
+     */
+    set_peer_genetics_json(peer_state_json) {
+        const ptr0 = passStringToWasm0(peer_state_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_set_peer_genetics_json(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * v4.0 set sleep pressure (`0.0..=1.0`) directly for circadian / dream replay testing.
+     * @param {number} pressure
+     */
+    set_sleep_pressure(pressure) {
+        wasm.flypet_set_sleep_pressure(this.__wbg_ptr, pressure);
+    }
+    /**
+     * Update live toy position and speed for LC10a visual hunting.
+     * @param {boolean} present
+     * @param {number} x
+     * @param {number} y
+     * @param {number} speed
+     */
+    set_toy(present, x, y, speed) {
+        wasm.flypet_set_toy(this.__wbg_ptr, present, x, y, speed);
+    }
+    /**
+     * v4.1 Spawn one of the 4 founder Primarchs (`0=Solar, 1=Luna, 2=Terra, 3=Aether`).
+     * @param {number} preset_id
+     * @returns {FlyPet}
+     */
+    static spawn_primarch(preset_id) {
+        const ret = wasm.flypet_spawn_primarch(preset_id);
+        return FlyPet.__wrap(ret);
+    }
+    /**
+     * v4.1 Spawn a Primarch founder (`0..=3`) on any species body plan (`"dog"`, `"cat"`, `"bird"`, `"fish"`, `"fox"`, `"rabbit"`).
+     * @param {number} preset_id
+     * @param {string} species
+     * @param {number} seed
+     * @returns {FlyPet}
+     */
+    static spawn_primarch_species(preset_id, species, seed) {
+        const val2 = +preset_id;
+        const val3 = +seed;
+        const ptr0 = passStringToWasm0(species, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_spawn_primarch_species(val2, ptr0, len0, val3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return FlyPet.__wrap(ret[0]);
     }
     /**
      * Advance the 4-circuit FlyWire connectome by `dt` seconds and return a snapshot object.
@@ -213,11 +469,61 @@ export class FlyPet {
         }
         return takeFromExternrefTable0(ret[0]);
     }
+    /**
+     * Extended v2 step accepting live toy `(toy_x, toy_y, toy_speed)` and food `(food_x, food_y, food_amount)` inputs.
+     * @param {number} dt
+     * @param {number} owner_x
+     * @param {number} owner_y
+     * @param {number} stim_strength
+     * @param {number} user_id_hash
+     * @param {number} action_code
+     * @param {number} toy_x
+     * @param {number} toy_y
+     * @param {number} toy_speed
+     * @param {number} food_x
+     * @param {number} food_y
+     * @param {number} food_amount
+     * @returns {any}
+     */
+    step_v2(dt, owner_x, owner_y, stim_strength, user_id_hash, action_code, toy_x, toy_y, toy_speed, food_x, food_y, food_amount) {
+        const ret = wasm.flypet_step_v2(this.__wbg_ptr, dt, owner_x, owner_y, stim_strength, user_id_hash, action_code, toy_x, toy_y, toy_speed, food_x, food_y, food_amount);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Stage 5 explicit debug/test unlock toggle (`language_stage = 5` transcendent introspection).
+     * @param {boolean} enabled
+     */
+    unlock_stage5(enabled) {
+        wasm.flypet_unlock_stage5(this.__wbg_ptr, enabled);
+    }
+    /**
+     * Return top-16 learned vocabulary entries as a JSON array string.
+     * @returns {string}
+     */
+    vocab_json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.flypet_vocab_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
 }
 if (Symbol.dispose) FlyPet.prototype[Symbol.dispose] = FlyPet.prototype.free;
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg_Error_208446807d0d1e30: function(arg0, arg1) {
+            const ret = Error(getStringFromWasm0(arg0, arg1));
+            return ret;
+        },
         __wbg_String_8564e559799eccda: function(arg0, arg1) {
             const ret = String(arg1);
             const ptr1 = passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -252,6 +558,11 @@ function __wbg_get_imports() {
             const ret = getStringFromWasm0(arg0, arg1);
             return ret;
         },
+        __wbindgen_generic_0000000000000003: function(arg0) {
+            // Cast intrinsic for `U64 -> Externref`.
+            const ret = BigInt.asUintN(64, arg0);
+            return ret;
+        },
         __wbindgen_init_externref_table: function() {
             const table = wasm.__wbindgen_externrefs;
             table.set(0, undefined);
@@ -270,6 +581,12 @@ function __wbg_get_imports() {
 const FlyPetFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_flypet_free(ptr, 1));
+
+function _assertClass(instance, klass) {
+    if (!(instance instanceof klass)) {
+        throw new Error(`expected instance of ${klass.name}`);
+    }
+}
 
 let cachedDataViewMemory0 = null;
 function getDataViewMemory0() {

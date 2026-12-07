@@ -1,5 +1,5 @@
-// Turns the character studio's finished dogs into island pet breeds: public/gltf/pets/<slug>.glb, its picture
-// public/gltf/pets/<slug>.webp and the list src/pets/breeds.json the app reads.
+// Turns the character studio's finished dogs, and the cats and birds scripts/pets makes, into island pet breeds:
+// public/gltf/pets/<slug>.glb, its picture public/gltf/pets/<slug>.webp and the list src/pets/breeds.json the app reads.
 //
 // Input: a folder with one sub-folder per studio animal, named by its 24-hex id, holding the studio's own files
 // (library/animals/<id>/ in the studio bucket, read only):
@@ -9,7 +9,13 @@
 //   front.png              the front view the dog was modelled from (the picture)
 //   aws s3 cp s3://<studio bucket>/assets/avatar-factory/1/library/animals/<id>/<file> <folder>/<id>/<file>
 // The same three files, under the studio id of the breed each replaces, are what scripts/pets/models.py lays out in
-// scripts/pets/out/animals from the models it makes on this machine.
+// scripts/pets/out/animals from the models it makes on this machine. A cat or a bird has no studio animal: its record
+// names its file (`slug`) and its kind (`species`), and its id is made from its name.
+//
+// A cat is a quadruped with the dogs' skeleton and clips, and goes the dogs' way. A bird has a skeleton of its own
+// (scripts/pets/bird_rig_blender.py: body, head, two wings, two legs and a tail) and no clips: the app moves its
+// joints itself. It is checked for those joints, stood on the origin at BIRD_HEIGHT between its feet, and its
+// materials, maps and geometry are treated as a dog's.
 //
 // Each model is checked (the studio's sha256, the 24 standard joints, the seven clips and their lengths, facing +Z as
 // the engine's NPCs do), stood on the origin at HEIGHT metres in the first frame of `idle` (the pose the engine
@@ -25,9 +31,10 @@
 // 3 mm below it, on every key and between keys (GROUNDED); the run warns about a dog whose sit or lie could only clear
 // the ground nearly standing (KEPT).
 //
-// breeds.json lists, in the studio's order: slug, name (Korean), source (studio id), order, model and thumbnail
-// (paths the app serves), sha256 and bytes of the model, height_m / length_m / width_m in the first frame of idle,
-// stride_mps (the ground speed at which walk and run, played at 1x, keep planted paws still) and clips (seconds).
+// breeds.json lists, in the studio's order: slug, name (Korean), species (dog, cat or bird), source (the animal's id),
+// order, model and thumbnail (paths the app serves), sha256 and bytes of the model, height_m / length_m / width_m in
+// the first frame of idle (a bird: as it was modelled), stride_mps (the ground speed at which walk and run, played at
+// 1x, keep planted paws still; a bird has none) and clips (seconds; none for a bird).
 //
 // Usage: node scripts/pets-normalize.mjs <folder> [ids...]   (default: every dog in the folder that is not EXCLUDED)
 // PETS_OUTPUT=<dir> writes <dir>/public/gltf/pets and <dir>/src/pets/breeds.json instead of this app's.
@@ -50,6 +57,11 @@ const manifestPath = join(outputRoot, 'src/pets/breeds.json');
 
 /** Metres from the ground to the top of the ears or hat in the first frame of `idle`: the design's template height. */
 const HEIGHT = 0.55;
+/** A bird stands this tall beside them, crest included. */
+const BIRD_HEIGHT = 0.3;
+/** The joints a bird's skeleton must have (a tail is not asked of one drawn without). */
+const BIRD_JOINTS = ['root', 'body', 'head', 'wing_L', 'wing_R', 'leg_L', 'leg_R'];
+const SPECIES = ['dog', 'cat', 'bird'];
 /** The studio's clips (backend/src/services/animal_standard_rig_blender.py), in seconds, all in place at 24 fps. */
 const CLIPS = { walk: 1, run: 0.5, idle: 2, bark: 1, jump: 1.5, sit: 2, lie: 2 };
 /** Still loops cut from the middle of the hold in `sit` (hold 0.5–1.5 s) and `lie` (hold 0.6–1.6 s). */
@@ -410,15 +422,16 @@ function lowestOf(document, skinning, animation) {
 
 // --- Checks ------------------------------------------------------------------------------------------------------
 
-/** The joints by name, or a reason the model is not the studio's standard dog (with `clips` lasting their seconds). */
-function check(document, clips = CLIPS) {
+/** The joints by name, or a reason the model is not the studio's standard dog (with `clips` lasting their seconds)
+ *  or, with a bird's `names`, not a bird. */
+function check(document, clips = CLIPS, names = JOINTS) {
   const root = document.getRoot();
   const skins = root.listSkins();
   if (skins.length !== 1) return { problem: `${skins.length} skins` };
   const skinned = root.listNodes().filter((node) => node.getSkin() && node.getMesh());
   if (skinned.length !== 1) return { problem: `${skinned.length} skinned meshes` };
   const joints = Object.fromEntries(skins[0].listJoints().map((joint) => [joint.getName(), joint]));
-  const missing = JOINTS.filter((name) => !joints[name]);
+  const missing = names.filter((name) => !joints[name]);
   if (missing.length) return { problem: `missing joints ${missing.join(', ')}` };
   for (const [name, seconds] of Object.entries(clips)) {
     const animation = clipOf(document, name);
@@ -1196,19 +1209,101 @@ const io = new NodeIO()
   .registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 
-/** One dog: the breed entry, or a string saying why it was skipped. */
+/** The model as the app ships it: matte, its maps small WebP, its geometry (and clips) meshopt-compressed. */
+async function pack(document) {
+  for (const material of document.getRoot().listMaterials()) {
+    material.setMetallicFactor(0).setRoughnessFactor(1).setMetallicRoughnessTexture(null);
+  }
+  await document.transform(
+    dedup(),
+    prune(),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', ...COLOR_MAP }),
+    textureCompress({ encoder: sharp, targetFormat: 'webp', ...NORMAL_MAP }),
+    meshopt({ encoder: MeshoptEncoder }),
+  );
+  return io.writeBinary(document);
+}
+
+const trianglesOf = (document) =>
+  document.getRoot().listMeshes().flatMap((mesh) => mesh.listPrimitives()).reduce((sum, primitive) => sum + primitive.getIndices().getCount() / 3, 0);
+
+/** One bird: the breed entry, or a string saying why it was skipped. */
+async function normalizeBird({ id, name, slug, order, bytes, picture }) {
+  const document = await io.readBinary(bytes);
+  const { joints, problem } = check(document, {}, BIRD_JOINTS);
+  if (problem) return `${id} ${name}: ${problem}`;
+  if (document.getRoot().listAnimations().length) return `${id} ${name}: a bird's skeleton has no clips`;
+  const rest = pose(document, undefined, 0);
+  const at = (joint) => positionOf(rest, joints[joint]);
+  // Facing +Z, its left at +X: the left wing at its left, the head over the body, a tail behind it.
+  if (at('wing_L')[0] <= at('wing_R')[0] || at('head')[1] <= at('body')[1] || (joints.tail && at('tail')[2] >= at('head')[2])) {
+    return `${id} ${name}: does not face +Z`;
+  }
+
+  // Stand it on the origin at BIRD_HEIGHT, centred between its feet, through a parent of everything in the scene.
+  const box = skinningOf(document).box(rest);
+  const centre = [0, 2].map((axis) => (at('leg_L')[axis] + at('leg_R')[axis]) / 2);
+  const scale = BIRD_HEIGHT / box.size[1];
+  const scene = sceneOf(document);
+  const fit = document.createNode(slug);
+  for (const child of scene.listChildren()) {
+    scene.removeChild(child);
+    fit.addChild(child);
+  }
+  scene.addChild(fit);
+  fit.setScale([scale, scale, scale]).setTranslation([-centre[0] * scale, -box.min[1] * scale, -centre[1] * scale]);
+  const glb = await pack(document);
+
+  // Read the written file back and check what the app will load.
+  const written = await io.readBinary(glb);
+  const again = check(written, {}, BIRD_JOINTS);
+  if (again.problem) throw new Error(`${slug}: written file: ${again.problem}`);
+  const placed = skinningOf(written).box(pose(written, undefined, 0));
+  if (Math.abs(placed.size[1] - BIRD_HEIGHT) > 0.005 || Math.abs(placed.min[1]) > 0.005) {
+    throw new Error(`${slug}: written file stands ${placed.size[1]} m tall from ${placed.min[1]}`);
+  }
+
+  mkdirSync(modelDir, { recursive: true });
+  writeFileSync(join(modelDir, `${slug}.glb`), glb);
+  await writePicture(picture, join(modelDir, `${slug}.webp`));
+  const entry = {
+    slug,
+    name,
+    species: 'bird',
+    source: id,
+    order,
+    model: `/gltf/pets/${slug}.glb`,
+    thumbnail: `/gltf/pets/${slug}.webp`,
+    sha256: sha256(glb),
+    bytes: glb.byteLength,
+    height_m: round(placed.size[1]),
+    length_m: round(placed.size[2]),
+    width_m: round(placed.size[0]),
+    clips: {},
+  };
+  console.log(
+    `${slug} ${name}: ${(glb.byteLength / 1024).toFixed(0)} KB (from ${(bytes.length / 1048576).toFixed(1)} MB), ${trianglesOf(written)} triangles, ` +
+      `${entry.width_m} x ${entry.height_m} x ${entry.length_m} m, a bird: ${Object.keys(again.joints).join(', ')}`,
+  );
+  return entry;
+}
+
+/** One dog or cat: the breed entry, or a string saying why it was skipped. A bird goes its own way. */
 async function normalize(folder, id) {
   const record = JSON.parse(readFileSync(join(folder, id, 'record.json'), 'utf8'));
   const name = record.name;
+  const species = record.species ?? 'dog';
   if (EXCLUDED[id]) return `${id}: excluded (${EXCLUDED[id]})`;
-  if (record.species !== 'dog') return `${id} ${name}: species ${record.species}`;
+  if (!SPECIES.includes(species)) return `${id} ${name}: species ${species}`;
   if (record.stages?.standard?.status !== 'complete') return `${id} ${name}: standard stage not complete`;
-  const slug = SLUGS[name];
+  const slug = record.slug ?? SLUGS[name];
   if (!slug) throw new Error(`${id}: no slug for ${name}; add it to SLUGS`);
+  if (!/^[a-z0-9][a-z0-9-]{1,63}$/.test(slug)) throw new Error(`${id}: ${slug} is not a file name`);
   const bytes = readFileSync(join(folder, id, 'motions-standard.glb'));
   if (sha256(bytes) !== record.files?.['motions-standard.glb']) return `${id} ${name}: motions-standard.glb is not the file the record names`;
   const picture = join(folder, id, 'front.png');
   if (!existsSync(picture)) return `${id} ${name}: no front.png`;
+  if (species === 'bird') return normalizeBird({ id, name, slug, order: record.order ?? 0, bytes, picture });
 
   const document = await io.readBinary(bytes);
   const { joints, problem } = check(document);
@@ -1260,17 +1355,7 @@ async function normalize(folder, id) {
     return Math.hypot(ankle[1] - knee[1], ankle[2] - knee[2]);
   });
   for (const hold of HOLDS) addHold(document, rig, hold);
-  for (const material of document.getRoot().listMaterials()) {
-    material.setMetallicFactor(0).setRoughnessFactor(1).setMetallicRoughnessTexture(null);
-  }
-  await document.transform(
-    dedup(),
-    prune(),
-    textureCompress({ encoder: sharp, targetFormat: 'webp', ...COLOR_MAP }),
-    textureCompress({ encoder: sharp, targetFormat: 'webp', ...NORMAL_MAP }),
-    meshopt({ encoder: MeshoptEncoder }),
-  );
-  const glb = await io.writeBinary(document);
+  const glb = await pack(document);
 
   // Read the written file back and check what the app will load.
   const written = await io.readBinary(glb);
@@ -1295,10 +1380,11 @@ async function normalize(folder, id) {
   mkdirSync(modelDir, { recursive: true });
   writeFileSync(join(modelDir, `${slug}.glb`), glb);
   await writePicture(picture, join(modelDir, `${slug}.webp`));
-  const triangles = written.getRoot().listMeshes().flatMap((mesh) => mesh.listPrimitives()).reduce((sum, primitive) => sum + primitive.getIndices().getCount() / 3, 0);
+  const triangles = trianglesOf(written);
   const entry = {
     slug,
     name,
+    species,
     source: id,
     order: record.order ?? 0,
     model: `/gltf/pets/${slug}.glb`,

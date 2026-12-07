@@ -527,13 +527,18 @@ export type Look = {
 };
 
 /** A dog anyone may adopt (`GET /api/pets/breeds`, published ones only). */
+/** What animal a breed is. */
+export type PetSpecies = 'dog' | 'cat' | 'bird';
+
 export type PetBreed = {
   id: string;
+  /** A dog where a server from before the cats and birds leaves it out. */
+  species?: PetSpecies;
   label: string;
   emoji: string;
   modelUrl: string;
   thumbnailUrl: string | null;
-  /** Engine clip names the model plays (idle, walk, run, sit_hold, …). */
+  /** Engine clip names the model plays (idle, walk, run, sit_hold, …); none for a bird, whose joints the page moves. */
   clips: string[];
   /** Metres from the ground to the top of the ears in the first frame of idle: the engine template's height. */
   heightM: number;
@@ -541,7 +546,7 @@ export type PetBreed = {
 
 /** A breed as the catalog's editors see it (`/api/pets/admin/breeds`). */
 export type AdminPetBreed = PetBreed & {
-  species: 'dog';
+  species: PetSpecies;
   status: CatalogStatus;
   sortOrder: number;
   source: 'builtin' | 'factory';
@@ -555,7 +560,7 @@ export type AdminPetBreed = PetBreed & {
 export type AdminPetBreedChanges = Partial<Pick<AdminPetBreed, 'label' | 'emoji' | 'status' | 'sortOrder' | 'heightM'>>;
 
 /** A model the app ships (`/gltf/pets/<slug>.glb`, its picture beside it) offered as a breed; a draft unless `status`. */
-export type PetBreedRegistration = Pick<PetBreed, 'id' | 'label' | 'modelUrl' | 'thumbnailUrl' | 'clips'> & {
+export type PetBreedRegistration = Pick<PetBreed, 'id' | 'species' | 'label' | 'modelUrl' | 'thumbnailUrl' | 'clips'> & {
   emoji?: string;
   heightM?: number;
   status?: CatalogStatus;

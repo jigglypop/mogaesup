@@ -82,24 +82,27 @@ async fn adopted(app: &TestApp, username: &str, name: &str) -> (String, Uuid, Va
 }
 
 #[tokio::test]
-async fn 앱에_든_강아지_19종이_공개_품종으로_들어가_있다() {
+async fn 앱에_든_강아지_고양이_새가_공개_품종으로_들어가_있다() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let shipped: Value =
         serde_json::from_str(&fs::read_to_string(repo.join("frontend/src/pets/breeds.json")).unwrap()).unwrap();
     let shipped = shipped.as_array().unwrap();
-    assert_eq!(shipped.len(), 19);
+    let of = |species: &str| shipped.iter().filter(|pet| pet["species"] == species).count();
+    assert_eq!((of("dog"), of("cat"), of("bird")), (19, 6, 6));
+    assert_eq!(shipped.len(), 31);
 
     let app = TestApp::new(None).await;
     let listed = app.call("GET", "/api/pets/breeds", None, None).await;
     assert_eq!(listed.status, StatusCode::OK);
     let breeds = listed.body["breeds"].as_array().unwrap();
-    assert_eq!(breeds.len(), shipped.len(), "every shipped dog is a breed: a new one needs a migration row");
+    assert_eq!(breeds.len(), shipped.len(), "every shipped pet is a breed: a new one needs a migration row");
     let mut by_order: Vec<&Value> = shipped.iter().collect();
     by_order.sort_by_key(|dog| dog["order"].as_i64().unwrap());
     for (breed, dog) in breeds.iter().zip(by_order) {
         let slug = dog["slug"].as_str().unwrap();
         assert_eq!(breed["id"], dog["slug"], "the studio's order");
         assert_eq!(breed["label"], dog["name"], "{slug}");
+        assert_eq!(breed["species"], dog["species"], "{slug}");
         assert_eq!(breed["modelUrl"], dog["model"], "{slug}");
         assert_eq!(breed["thumbnailUrl"], dog["thumbnail"], "{slug}");
         assert_eq!(breed["heightM"], dog["height_m"], "{slug}");
@@ -107,7 +110,13 @@ async fn 앱에_든_강아지_19종이_공개_품종으로_들어가_있다() {
             breed["clips"].as_array().unwrap().iter().map(|clip| clip.as_str().unwrap()).collect();
         let shipped_clips: HashSet<&str> = dog["clips"].as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(clips, shipped_clips, "{slug}");
-        assert!(clips.contains("sit_hold") && clips.contains("lie_hold"), "{slug}");
+        // A dog or a cat sits and lies by its clips; a bird's model has a skeleton and no clips.
+        if dog["species"] == "bird" {
+            assert!(clips.is_empty(), "{slug}");
+            assert_eq!(breed["emoji"], "🐦", "{slug}");
+        } else {
+            assert!(clips.contains("sit_hold") && clips.contains("lie_hold"), "{slug}");
+        }
         // The app ships the model and its picture.
         let public = repo.join("frontend/public");
         let glb = fs::read(public.join(dog["model"].as_str().unwrap().trim_start_matches('/'))).unwrap();
@@ -132,7 +141,7 @@ async fn 앱에_든_강아지_19종이_공개_품종으로_들어가_있다() {
     sqlx::raw_sql(&seeded.sql).execute(&app.state.db).await.unwrap();
     let listed = app.call("GET", "/api/pets/breeds", None, None).await;
     let ids: Vec<&str> = listed.body["breeds"].as_array().unwrap().iter().map(|b| b["id"].as_str().unwrap()).collect();
-    assert_eq!(ids.len(), 18);
+    assert_eq!(ids.len(), 30);
     assert!(!ids.contains(&"pug"));
     let all = app.call("GET", "/api/pets/admin/breeds", None, Some(&editor)).await;
     let pug = all.body["breeds"].as_array().unwrap().iter().find(|breed| breed["id"] == "pug").unwrap().clone();
@@ -351,6 +360,19 @@ async fn 뇌_저장은_10분에_30번까지다() {
     app.cleanup().await;
 }
 
+/// A pet speaks from the words kept in the page. A path that hands what it says to a paid model is not served until
+/// its calls are counted by the month as the readings are.
+#[tokio::test]
+async fn 펫의_말을_유료_모델에_맡기는_경로는_없다() {
+    let app = TestApp::new(None).await;
+    let (cookie, _, _) = adopted(&app, "talk_owner", "초코").await;
+    for caller in [None, Some(cookie.as_str())] {
+        let asked = app.call("POST", "/api/pets/broca", Some(json!({})), caller).await;
+        assert_eq!(asked.status, StatusCode::NOT_FOUND, "{:?}", asked.body);
+    }
+    app.cleanup().await;
+}
+
 #[tokio::test]
 async fn 섬의_펫은_그_섬을_볼_수_있는_사람에게만_보인다() {
     let app = TestApp::new(None).await;
@@ -415,7 +437,7 @@ async fn 카탈로그_편집자는_품종을_내리고_올리고_앱에_든_모�
     // Every breed, with how many pets are of it.
     let all = app.call("GET", "/api/pets/admin/breeds", None, Some(&editor)).await;
     let breeds = all.body["breeds"].as_array().unwrap();
-    assert_eq!(breeds.len(), 19);
+    assert_eq!(breeds.len(), 31);
     let shiba = breeds.iter().find(|breed| breed["id"] == "shiba-inu").unwrap();
     assert_eq!(
         (shiba["pets"].as_i64(), shiba["status"].as_str(), shiba["sortOrder"].as_i64()),
@@ -458,13 +480,20 @@ async fn 카탈로그_편집자는_품종을_내리고_올리고_앱에_든_모�
     let add = |body: Value| app.call("POST", "/api/pets/admin/breeds", Some(body), Some(&editor));
     let new = json!({"id": "jindo", "label": "진돗개", "modelUrl": "/gltf/pets/jindo.glb",
         "thumbnailUrl": "/gltf/pets/jindo.webp", "clips": ["idle", "walk", "sit_hold"], "heightM": 0.5,
-        "sortOrder": 30});
+        "sortOrder": 40});
     let added = add(new.clone()).await;
     assert_eq!(added.status, StatusCode::CREATED, "{:?}", added.body);
     assert_eq!(
         (added.body["status"].as_str(), added.body["source"].as_str(), added.body["emoji"].as_str()),
         (Some("draft"), Some("builtin"), Some("🐶"))
     );
+    assert_eq!(added.body["species"], "dog");
+    // A cat or a bird is said to be one, and has its own mark where none is given.
+    let cat = add(json!({"id": "nabi", "species": "cat", "label": "나비", "modelUrl": "/gltf/pets/nabi.glb",
+        "clips": ["idle"]}))
+    .await;
+    assert_eq!(cat.status, StatusCode::CREATED, "{:?}", cat.body);
+    assert_eq!((cat.body["species"].as_str(), cat.body["emoji"].as_str()), (Some("cat"), Some("🐱")));
     assert_eq!(added.body["clips"], json!(["idle", "walk", "sit_hold"]));
     assert_eq!(add(new.clone()).await.body["code"], "breed_exists");
     for (field, value, code) in [
@@ -473,6 +502,7 @@ async fn 카탈로그_편집자는_품종을_내리고_올리고_앱에_든_모�
         ("modelUrl", json!("/gltf/pets/../decor/door-basic.glb"), "invalid_model_url"),
         ("thumbnailUrl", json!("/gltf/pets/jindo.glb"), "invalid_thumbnail_url"),
         ("clips", json!(["Idle"]), "invalid_clips"),
+        ("species", json!("fish"), "invalid_species"),
         ("id", json!("Jindo"), "invalid_id"),
     ] {
         let mut wrong = new.clone();

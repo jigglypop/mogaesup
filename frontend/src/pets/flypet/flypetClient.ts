@@ -7,8 +7,14 @@
  * persisted memory under `mogaesup.flypet.v1.${islandId}.${petId}`.
  */
 import initWasm, { FlyPet } from './pkg/flypet_wasm';
+import {
+  inferSpeciesFromBreed,
+  isSpeciesId,
+  speciesParamsJson,
+  type SpeciesId,
+} from './speciesRegistry';
 
-export type FlyPetPreset = 'dog' | 'cat';
+export type FlyPetPreset = SpeciesId;
 
 export const ACTION = {
   IDLE: 0,
@@ -19,9 +25,326 @@ export const ACTION = {
   STARTLE: 5,
   ABSENT: 6,
   DOOR_REUNION: 7,
+  RELIEVE: 8,
 } as const;
 
 export type ActionCode = (typeof ACTION)[keyof typeof ACTION];
+
+export const WTA_SLOT_LABELS = ['Owner', 'Toy', 'Food', 'Door'] as const;
+
+export interface VocabEntry {
+  hash: number;
+  label: string;
+  slot: number;
+  strength: number;
+}
+
+export interface HearWordResult {
+  hash: number;
+  label: string;
+  matched_slot?: number | null;
+  slot_scores: [number, number, number, number];
+  strength: number;
+  vocab: VocabEntry[];
+}
+
+export interface FlyPetSpeech {
+  text: string;
+  mode: 'pure' | 'broca';
+  untilMs: number;
+}
+
+export interface FlyPetDialogueTurn {
+  role: 'user' | 'pet';
+  text: string;
+}
+
+/** Working dialogue memory window: 12 turns = 24 utterances. */
+export const MAX_DIALOGUE_TURNS = 12;
+export const MAX_DIALOGUE_UTTERANCES = MAX_DIALOGUE_TURNS * 2;
+
+const SUMMARY_STOPWORDS: ReadonlySet<string> = new Set([
+  '그냥',
+  '근데',
+  '진짜',
+  '너무',
+  '정말',
+  '아까',
+  '지금',
+  '이거',
+  '저거',
+  '그거',
+  '우리',
+  '오늘',
+  '조금',
+  '많이',
+  '여기',
+  '거기',
+  '있어',
+  '없어',
+  '그래',
+  '응응',
+  '안녕',
+  '뭐해',
+]);
+
+const PROMISE_CUE_RE = /줄게|할게|갈게|가자|먹자|놀자|약속|이따|내일|다음에|줄래|볼래|챙겨|기다려/;
+const WARM_CUE_RE = /좋아|사랑|고마|반가|신나|재밌|귀여|행복|보고싶|포근|최고/;
+const TENSE_CUE_RE = /피곤|졸려|귀찮|놀랐|무서|미안|화났|서운|경계|굴더니|진짜야|싫어/;
+
+/**
+ * Compress dialogue turns evicted past the 12-turn (24-utterance) working window into
+ * a compact 2-3 line summary capturing topics, promises, and emotional arc.
+ */
+export function compressDialogueOverflow(
+  existingSummary: string,
+  evicted: readonly FlyPetDialogueTurn[],
+): string {
+  if (evicted.length === 0) return existingSummary;
+
+  const topics: string[] = [];
+  const promises: string[] = [];
+  let mood = '';
+
+  for (const line of existingSummary.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    if (line.startsWith('주제:')) {
+      for (const item of line.slice(3).split(',').map((s) => s.trim()).filter(Boolean)) {
+        if (!topics.includes(item)) topics.push(item);
+      }
+    } else if (line.startsWith('약속:')) {
+      for (const item of line.slice(3).split('/').map((s) => s.trim()).filter(Boolean)) {
+        if (!promises.includes(item)) promises.push(item);
+      }
+    } else if (line.startsWith('분위기:')) {
+      mood = line.slice(4).trim();
+    }
+  }
+
+  let warmScore = 0;
+  let tenseScore = 0;
+  for (const turn of evicted) {
+    const clean = turn.text.replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    if (WARM_CUE_RE.test(clean)) warmScore += 1;
+    if (TENSE_CUE_RE.test(clean)) tenseScore += 1;
+    if (PROMISE_CUE_RE.test(clean)) {
+      const snippet = clean.slice(0, 34);
+      if (!promises.includes(snippet)) promises.push(snippet);
+    }
+    if (turn.role === 'user') {
+      const words = clean
+        .replace(/[!?.~,'"()[\]{}…]+/g, ' ')
+        .split(/\s+/)
+        .map((w) => w.trim())
+        .filter((w) => w.length >= 2 && !SUMMARY_STOPWORDS.has(w));
+      for (const w of words) {
+        const tok = w.slice(0, 12);
+        if (!topics.includes(tok)) topics.push(tok);
+      }
+    }
+  }
+
+  const keptTopics = topics.slice(-6);
+  const keptPromises = promises.slice(-2);
+  if (tenseScore > warmScore && tenseScore > 0) {
+    mood = '약간 피곤하거나 서운·경계 섞인 흐름';
+  } else if (warmScore > 0) {
+    mood = '다정하고 편하게 농담 주고받는 흐름';
+  } else if (!mood) {
+    mood = '차분하게 일상을 나누는 흐름';
+  }
+
+  const lines: string[] = [];
+  if (keptTopics.length > 0) lines.push(`주제: ${keptTopics.join(', ')}`);
+  if (keptPromises.length > 0) lines.push(`약속: ${keptPromises.join(' / ')}`);
+  lines.push(`분위기: ${mood}`);
+  return lines.join('\n').slice(0, 280);
+}
+
+export type AffectionBehavior = 'none' | 'nudge' | 'belly_up' | 'cuddle' | 'gift_bring';
+export type OwnerState = 'playful' | 'calm' | 'away';
+
+export interface CausalEdge {
+  cause: string;
+  effect: string;
+  weight: number;
+  valence: number;
+}
+
+export interface NeuroIntrospection {
+  rpe: number;
+  synaptic_fatigue: number;
+  dominant_drive: string;
+  drift_summary: string;
+  drift_vector: number[];
+}
+
+export type PrimarchId = 0 | 1 | 2 | 3;
+
+export interface PrimarchMeta {
+  readonly id: PrimarchId;
+  readonly code: string;
+  readonly labelKo: string;
+  readonly summaryKo: string;
+  readonly swatchHex: string;
+}
+
+export const PRIMARCH_PRESETS: readonly PrimarchMeta[] = [
+  {
+    id: 0,
+    code: 'PRIMARCH_SOLAR',
+    labelKo: '태양 (Solar)',
+    summaryKo: '고활력·대담·쫑긋 귀·크림골드',
+    swatchHex: '#ecd29e',
+  },
+  {
+    id: 1,
+    code: 'PRIMARCH_LUNA',
+    labelKo: '달빛 (Luna)',
+    summaryKo: '고애착·통통 복슬·라벤더·배까기',
+    swatchHex: '#c6b4e6',
+  },
+  {
+    id: 2,
+    code: 'PRIMARCH_TERRA',
+    labelKo: '대지 (Terra)',
+    summaryKo: '느긋·수면욕·접힌 귀·민트모카',
+    swatchHex: '#a8d8c2',
+  },
+  {
+    id: 3,
+    code: 'PRIMARCH_AETHER',
+    labelKo: '에테르 (Aether)',
+    summaryKo: '극대 호기심·모방·긴 꼬리·스카이',
+    swatchHex: '#9ed2ea',
+  },
+];
+
+export interface NeuralPhenotype {
+  curiosity: number;
+  bond_gain: number;
+  skepticism_sens: number;
+  vigor: number;
+  stride_scale: number;
+  sleep_drive: number;
+  social_mimic: number;
+  boldness: number;
+  replay_gain: number;
+  belly_up_bias: number;
+  g_vis: number;
+  r_target: number;
+  eta_social: number;
+  u_dep: number;
+  tau_rec: number;
+  sigma_cx: number;
+  theta_dfb: number;
+  theta_vocal: number;
+  g_hunt: number;
+}
+
+export interface MorphologyPhenotype {
+  chubbiness: number;
+  ear_scale: number;
+  ear_droop: number;
+  tail_len: number;
+  tail_curl: number;
+  muzzle_ratio: number;
+  coat_hue: number;
+  pattern_amp: number;
+  stride_scale: number;
+  coat_hex: string;
+  secondary_hex: string;
+  blush_hex: string;
+}
+
+export interface PetPhenotype {
+  generation: number;
+  lineage_id: number;
+  parent_lineages: [number, number];
+  primarch_id: number | null;
+  primarch_name: string;
+  inbreeding_coeff: number;
+  inbreeding_warning: boolean;
+  epistasis_mode: 'normal' | 'albino_mask' | 'pastel_dilute' | string;
+  expressed_loci: number[];
+  epigenetic_bias: number[];
+  neural: NeuralPhenotype;
+  morphology: MorphologyPhenotype;
+}
+
+export interface MotorSynapse {
+  context_hash: number;
+  locomotion: number;
+  posture: number;
+  head_vocal: number;
+  weight: number;
+  consolidated: boolean;
+}
+
+export interface ClickerResult {
+  kind: 'reward' | 'correct' | string;
+  affected: number;
+  delta_total: number;
+  pam: number;
+  ppl1: number;
+  skepticism: number;
+  active_combo: [number, number, number];
+  habits: MotorSynapse[];
+}
+
+export const LOCO_CHANNEL_LABELS = [
+  '정지',
+  '폴짝',
+  '우회전',
+  '좌회전',
+  '돌진',
+  '뒷걸음',
+  '옆걸음',
+] as const;
+
+export const POSTURE_CHANNEL_LABELS = [
+  '기본',
+  '앉기',
+  '웅크리기',
+  '배까기',
+  '기지개',
+  '일어서기',
+] as const;
+
+export const HEAD_VOCAL_CHANNEL_LABELS = [
+  '응시',
+  '갸우뚱',
+  '끄덕',
+  '털기',
+  '울기',
+  '코꿍',
+] as const;
+
+/** Format a compact Korean label for a 4-channel emergent motor combination (omitting neutral defaults). */
+export function formatMotorComboKo(loco: number, posture: number, headVocal: number): string {
+  const parts: string[] = [];
+  if (loco > 0 && loco < LOCO_CHANNEL_LABELS.length) parts.push(LOCO_CHANNEL_LABELS[loco]!);
+  if (posture > 0 && posture < POSTURE_CHANNEL_LABELS.length) parts.push(POSTURE_CHANNEL_LABELS[posture]!);
+  if (headVocal > 0 && headVocal < HEAD_VOCAL_CHANNEL_LABELS.length) {
+    parts.push(HEAD_VOCAL_CHANNEL_LABELS[headVocal]!);
+  }
+  return parts.length > 0 ? parts.join('+') : '대기';
+}
+
+export interface BreedResult {
+  childStateJson: string;
+  childPhenotype: PetPhenotype;
+  parentAPhenotype: PetPhenotype;
+  parentBPhenotype: PetPhenotype | null;
+  generation: number;
+  lineageId: number;
+  inbreedingCoeff: number;
+  inbreedingWarning: boolean;
+}
+
+export function readPetPhenotype(pet: FlyPet): PetPhenotype {
+  return JSON.parse(pet.get_phenotype_json()) as PetPhenotype;
+}
 
 export interface FlyPetSnapshot {
   x: number;
@@ -40,8 +363,24 @@ export interface FlyPetSnapshot {
   ppl1: number;
   x_hab: number;
   x_touch: number;
+  x_hab_toy: number;
+  lc10a: number;
+  holding_toy: boolean;
+  toy_x: number;
+  toy_y: number;
+  hunger: number;
+  snpf: number;
+  food_amount: number;
+  sez_active: boolean;
+  sez_osc: number;
+  bladder: number;
+  gaze_alert_target: string;
+  u_wta: [number, number, number, number];
+  wta_winner: number;
+  is_darting: boolean;
   overstim: number;
   is_sleeping: boolean;
+  wake_stretch_remaining?: number;
   sleep_pressure: number;
   exr1: number;
   arousal: number;
@@ -63,6 +402,40 @@ export interface FlyPetSnapshot {
   delta7: number[];
   kc_active_idx: number[];
   kc_active_val: number[];
+  utterance_hint: string;
+  heard_word: string;
+  matched_slot?: number | null;
+  vocab: VocabEntry[];
+  language_stage: number;
+  language_maturity: number;
+  recent_episodes: string[];
+  drive_conflict: string;
+  curiosity: number;
+  style_tokens: string[];
+  bond_depth: number;
+  affection_behavior: string;
+  owner_state: string;
+  anticipated_slot?: number | null;
+  recruitment_active: boolean;
+  semantic_facts: string[];
+  last_dream?: string | null;
+  prediction_error: number;
+  skepticism: number;
+  expectation_broken: boolean;
+  personality_drift: number;
+  peer_bond: number;
+  causal_edges: CausalEdge[];
+  neuro_introspection: NeuroIntrospection;
+  generation?: number;
+  lineage_id?: number;
+  inbreeding_coeff?: number;
+  primarch_id?: number | null;
+  ch_locomotion?: number;
+  ch_posture?: number;
+  ch_head_vocal?: number;
+  ch_style_amp?: number;
+  motor_progress?: number;
+  motor_habits?: MotorSynapse[];
 }
 
 export interface FlyPetConnectomeInfo {
@@ -97,7 +470,14 @@ export const DEMO_USERS: readonly UserProfile[] = [
 
 export const BEHAVIOR_LABEL: Readonly<Record<string, string>> = {
   sleep: '수면 (dFB)',
+  wake_stretch: '기지개 (기상)',
+  dart: '급선회 회피 (Dart)',
+  eating: '섭식 중 (SEZ CPG)',
+  bladder_alert: '배변/산책 알림 (1Hz)',
   vocal_need: '발성 요구 (Vocal CPG)',
+  fetch_return: '장난감 물어오기 (Owner WTA)',
+  chase_toy: '장난감 사냥 (LC10a)',
+  seek_food: '밥그릇 이동 (sNPF)',
   door_wait: '문 앞 대기 (PFNd/v)',
   retreat: '회피 / 휴식 (PPL1)',
   approach_wag: '꼬리 흔들며 접근',
@@ -118,6 +498,7 @@ export interface FlyPetActionPulse {
 export interface IslandPetOptions {
   breed?: string | null;
   preset?: FlyPetPreset;
+  displayName?: string | null;
   initialPos?: readonly [number, number];
 }
 
@@ -136,8 +517,6 @@ export interface IslandPetStepInput {
 const STORAGE_PREFIX = 'mogaesup.flypet.v1.';
 const AUTO_SAVE_DEBOUNCE_MS = 4000;
 const UI_NOTIFY_INTERVAL_MS = 80;
-const CAT_BREED_PATTERN =
-  /cat|feline|kitten|고양이|냥|코숏|페르시안|러시안|샴|스코티시|먼치킨|랙돌|치즈태비|삼색|브리티시|아비시니안|벵갈|노르웨이숲|스핑크스/i;
 
 let wasmInitPromise: Promise<void> | null = null;
 let wasmReady = false;
@@ -188,10 +567,9 @@ export function hashUserId(userId?: string | null): number {
   return hash >>> 0;
 }
 
-/** Automatically maps breed/species label or slug to initial `"dog"` or `"cat"` preset. */
+/** Automatically maps breed/species label or slug to a registered first-wave species preset. */
 export function inferPresetFromBreed(breed?: string | null): FlyPetPreset {
-  if (breed && CAT_BREED_PATTERN.test(breed)) return 'cat';
-  return 'dog';
+  return inferSpeciesFromBreed(breed);
 }
 
 export function storageKeyFor(preset: FlyPetPreset): string {
@@ -245,23 +623,44 @@ export function readConnectomeInfo(): FlyPetConnectomeInfo {
   return cachedInfo;
 }
 
+/**
+ * A new brain for a species, from the knobs its registry entry gives: a species is that entry alone, and needs no
+ * preset of its own in the engine.
+ */
+export function newSpeciesPet(preset: FlyPetPreset, seed: number): FlyPet {
+  return FlyPet.new_custom(speciesParamsJson(preset), seed);
+}
+
 export function createFlyPet(preset: FlyPetPreset): { pet: FlyPet; restoredBytes: number | null } {
-  const pet = FlyPet.new_preset(preset, 42);
+  const pet = newSpeciesPet(preset, 42);
   pet.set_door_pos(3.0, 0.0);
   const restoredBytes = loadPetState(preset, pet);
   return { pet, restoredBytes };
+}
+
+interface ToyWiggleState {
+  centerX: number;
+  centerY: number;
+  untilMs: number;
+  phase: number;
 }
 
 interface ManagedPetRecord {
   key: string;
   islandId: string;
   petId: string;
+  displayName: string;
   preset: FlyPetPreset;
   pet: FlyPet;
   refs: number;
   snapshot: FlyPetSnapshot | null;
+  phenotype: PetPhenotype | null;
   savedBytes: number | null;
   pulse: FlyPetActionPulse | null;
+  toyWiggle: ToyWiggleState | null;
+  speech: FlyPetSpeech | null;
+  dialogueHistory: FlyPetDialogueTurn[];
+  conversationSummary: string;
   dirty: boolean;
   saveTimer: ReturnType<typeof setTimeout> | null;
   lastNotifyMs: number;
@@ -276,6 +675,7 @@ const DEFAULT_PULSE_MS: Readonly<Record<number, number>> = {
   [ACTION.PLAY]: 1400,
   [ACTION.STARTLE]: 950,
   [ACTION.DOOR_REUNION]: 1400,
+  [ACTION.RELIEVE]: 1200,
 };
 
 /**
@@ -287,6 +687,7 @@ export class FlyPetManager {
   private readonly pets = new Map<string, ManagedPetRecord>();
   private readonly pendingPulses = new Map<string, FlyPetActionPulse>();
   private readonly pendingListeners = new Map<string, Set<() => void>>();
+  private readonly lastPeerSyncMs = new Map<string, number>();
   private unloadBound = false;
 
   private bindUnload(): void {
@@ -329,6 +730,9 @@ export class FlyPetManager {
     const existing = this.pets.get(key);
     if (existing) {
       existing.refs += 1;
+      if (options.displayName && options.displayName.trim()) {
+        existing.displayName = options.displayName.trim();
+      }
       return existing.pet;
     }
 
@@ -345,7 +749,11 @@ export class FlyPetManager {
         pet = FlyPet.from_state_json(raw);
         savedBytes = encodeByteLength(raw);
         const restoredName = pet.preset_name();
-        preset = restoredName === 'cat' ? 'cat' : 'dog';
+        preset = isSpeciesId(restoredName) ? restoredName : fallbackPreset;
+        // Preserve evolved epigenetic knobs (`"bp":`) or v4.1 custom genome (`"genome":`); otherwise refresh species defaults.
+        if (isSpeciesId(restoredName) && !raw.includes('"bp":') && !raw.includes('"genome":')) {
+          pet.set_params_json(speciesParamsJson(restoredName));
+        }
       }
     } catch {
       pet = null;
@@ -353,7 +761,7 @@ export class FlyPetManager {
     }
 
     if (!pet) {
-      pet = FlyPet.new_preset(fallbackPreset, seed);
+      pet = newSpeciesPet(fallbackPreset, seed);
       preset = fallbackPreset;
       if (options.initialPos) {
         pet.reset_position(options.initialPos[0], options.initialPos[1], 0.35);
@@ -370,12 +778,18 @@ export class FlyPetManager {
       key,
       islandId,
       petId,
+      displayName: options.displayName?.trim() || petId,
       preset,
       pet,
       refs: 1,
       snapshot: null,
+      phenotype: readPetPhenotype(pet),
       savedBytes,
       pulse: pendingPulse,
+      toyWiggle: null,
+      speech: null,
+      dialogueHistory: [],
+      conversationSummary: '',
       dirty: false,
       saveTimer: null,
       lastNotifyMs: 0,
@@ -458,6 +872,17 @@ export class FlyPetManager {
     }
 
     const prev = record.snapshot;
+    if (record.toyWiggle) {
+      if (nowMs < record.toyWiggle.untilMs) {
+        record.toyWiggle.phase += input.dt * 9.0;
+        const wx = record.toyWiggle.centerX + Math.cos(record.toyWiggle.phase) * 0.42;
+        const wy = record.toyWiggle.centerY + Math.sin(record.toyWiggle.phase * 1.4) * 0.34;
+        record.pet.set_toy(true, wx, wy, 2.2);
+      } else {
+        record.toyWiggle = null;
+      }
+    }
+
     const snap = record.pet.step(
       input.dt,
       targetX,
@@ -471,6 +896,7 @@ export class FlyPetManager {
     if (input.externalLoop) {
       record.lastExternalStepMs = nowMs;
     }
+    this.syncIslandPeers(islandId, nowMs);
 
     record.dirty = true;
     if (pulseExpired) {
@@ -529,14 +955,412 @@ export class FlyPetManager {
     this.notify(record);
   }
 
+  /** Throw a toy to `(x, y)` with initial speed (m/s) to drive LC10a visual hunting. */
+  throwToy(islandId: string, petId: string, x: number, y: number, speed = 2.2): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    record.toyWiggle = null;
+    record.pet.set_toy(true, x, y, speed);
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** Oscillate a toy around `(x, y)` for `durationMs` to sustain LC10a motion excitation. */
+  wiggleToy(islandId: string, petId: string, x: number, y: number, durationMs = 2600, nowMs?: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    record.toyWiggle = { centerX: x, centerY: y, untilMs: now + durationMs, phase: 0 };
+    record.pet.set_toy(true, x, y, 2.2);
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** Fill the island pet's food bowl at `(x, y)` (`amount` in `0..1`) for SEZ/sNPF feeding. */
+  fillFoodBowl(islandId: string, petId: string, x: number, y: number, amount = 1.0): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    record.pet.set_food_bowl(x, y, amount);
+    if (record.snapshot) {
+      record.snapshot = {
+        ...record.snapshot,
+        food_amount: Math.max(0, Math.min(1, amount)),
+        ...(amount <= 0.01 ? { sez_active: false } : {}),
+      };
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** Empty the island pet's food bowl immediately (`amount = 0.0`) and halt any active feeding. */
+  emptyFoodBowl(islandId: string, petId: string, x: number, y: number): void {
+    this.fillFoodBowl(islandId, petId, x, y, 0.0);
+  }
+
+  /** Update the pee-pad / walk landmark position for 1 Hz gaze alternation. */
+  setPadPos(islandId: string, petId: string, x: number, y: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    record.pet.set_pad_pos(x, y);
+  }
+
+  /** Relieve bladder/walk need immediately (`bladder = 0` + PAM reward pulse). */
+  relieveBladder(islandId: string, petId: string, userIdHash?: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (record) {
+      record.pet.relieve_bladder();
+      this.flushRecord(record);
+    }
+    this.triggerAction(islandId, petId, ACTION.RELIEVE, {
+      strength: 1.0,
+      ...(userIdHash !== undefined ? { userIdHash } : {}),
+    });
+  }
+
+  /** v2.5 pure-connectome word input: projects `wordHash` into PN->KC and drives matched WTA slot. */
+  hearWord(islandId: string, petId: string, wordHash: number, rawLabel: string): HearWordResult | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    const res = record.pet.hear_word(wordHash, rawLabel) as HearWordResult;
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+    return res;
+  }
+
+  /** v2.7 multi-keyword KC superposition (up to 3 tokens from a sentence). */
+  hearPhrase(
+    islandId: string,
+    petId: string,
+    tokens: ReadonlyArray<{ hash: number; label: string }>,
+  ): HearWordResult | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    const res = record.pet.hear_phrase(JSON.stringify(tokens.slice(0, 3))) as HearWordResult;
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+    return res;
+  }
+
+  /** v2.7 bind active social speaker label (e.g. `"주인"`, `"이웃 A"`) for Who+What episodic memory. */
+  setActorLabel(islandId: string, petId: string, label: string): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    record.pet.set_actor_label(label);
+  }
+
+  /** Stage 5 explicit unlock toggle for transcendent introspection (`language_stage = 5`). */
+  unlockStage5(islandId: string, petId: string, enabled: boolean): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    record.pet.unlock_stage5(enabled);
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** v4.0 direct peer observation call forwarding `(peerIdHash, pos, slot, word)` into `observe_peer`. */
+  observePeer(
+    islandId: string,
+    petId: string,
+    peerIdHash: number,
+    peerX: number,
+    peerY: number,
+    peerSlot: number,
+    peerWordHash: number,
+    peerWordLabel: string,
+  ): boolean {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return false;
+    const transferred = record.pet.observe_peer(
+      peerIdHash,
+      peerX,
+      peerY,
+      peerSlot,
+      peerWordHash,
+      peerWordLabel,
+    );
+    if (transferred) {
+      record.dirty = true;
+      this.scheduleSave(record);
+    }
+    return transferred;
+  }
+
+  /**
+   * v4.0 multi-pet social contagion sync: when 2+ pets inhabit the same island,
+   * cross-feeds each pair's live position, active WTA slot, and strongest/spoken word via `observe_peer`.
+   */
+  syncIslandPeers(islandId: string, nowMs?: number, force = false): number {
+    const peers: ManagedPetRecord[] = [];
+    for (const record of this.pets.values()) {
+      if (record.islandId === islandId && record.snapshot) {
+        peers.push(record);
+      }
+    }
+    if (peers.length < 2) return 0;
+
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const lastSync = this.lastPeerSyncMs.get(islandId) ?? -Infinity;
+    if (!force && now - lastSync < 450) return 0;
+    this.lastPeerSyncMs.set(islandId, now);
+
+    let transfers = 0;
+    for (let i = 0; i < peers.length; i++) {
+      const observer = peers[i]!;
+      for (let j = 0; j < peers.length; j++) {
+        if (i === j) continue;
+        const source = peers[j]!;
+        const sSnap = source.snapshot;
+        if (!sSnap) continue;
+        const slotEntry =
+          sSnap.vocab?.find((v) => v.slot === sSnap.wta_winner && v.strength >= 0.15) ??
+          sSnap.vocab?.[0];
+        const wordLabel = slotEntry?.label ?? sSnap.heard_word ?? '';
+        const wordHash = slotEntry?.hash ?? (wordLabel ? hashUserId(wordLabel.toLowerCase()) : 0);
+        const peerIdHash = hashUserId(`peer:${source.islandId}:${source.petId}`);
+        if (
+          observer.pet.observe_peer(
+            peerIdHash,
+            sSnap.x,
+            sSnap.y,
+            sSnap.wta_winner,
+            wordHash,
+            wordLabel,
+          )
+        ) {
+          try {
+            observer.pet.set_peer_genetics_json(source.pet.export_state_json());
+          } catch {
+            // Ignore transient serialization error
+          }
+          observer.dirty = true;
+          this.scheduleSave(observer);
+          transfers += 1;
+        }
+      }
+    }
+    return transfers;
+  }
+
+  /** Return the nearest nearby peer's label/ID within 1.5m on the same island, if any. */
+  getNearestPeerName(islandId: string, petId: string): string {
+    const selfRec = this.pets.get(this.keyOf(islandId, petId));
+    const selfSnap = selfRec?.snapshot;
+    if (!selfSnap) return '';
+    let bestName = '';
+    let bestDist = 1.5;
+    for (const rec of this.pets.values()) {
+      if (rec.islandId !== islandId || rec.petId === petId || !rec.snapshot) continue;
+      const d = Math.hypot(rec.snapshot.x - selfSnap.x, rec.snapshot.y - selfSnap.y);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestName = rec.displayName || rec.petId;
+      }
+    }
+    return bestName;
+  }
+
+  /** Append one turn to the pet's rolling 12-turn working dialogue memory (max 24 utterances), compressing overflow into `conversationSummary`. */
+  pushDialogueTurn(islandId: string, petId: string, role: 'user' | 'pet', text: string): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    const trimmed = text.trim();
+    if (!record || !trimmed) return;
+    record.dialogueHistory.push({ role, text: trimmed.slice(0, 120) });
+    if (record.dialogueHistory.length > MAX_DIALOGUE_UTTERANCES) {
+      const evicted = record.dialogueHistory.splice(
+        0,
+        record.dialogueHistory.length - MAX_DIALOGUE_UTTERANCES,
+      );
+      record.conversationSummary = compressDialogueOverflow(record.conversationSummary, evicted);
+    }
+  }
+
+  /** Read the pet's rolling 12-turn working dialogue memory (up to 24 utterances). */
+  getDialogueHistory(islandId: string, petId: string): readonly FlyPetDialogueTurn[] {
+    return this.pets.get(this.keyOf(islandId, petId))?.dialogueHistory ?? [];
+  }
+
+  /** Read the compressed 2-3 line summary of turns evicted beyond the 12-turn working window. */
+  getConversationSummary(islandId: string, petId: string): string {
+    return this.pets.get(this.keyOf(islandId, petId))?.conversationSummary ?? '';
+  }
+
+  /** Publish a live speech bubble line (from pure mode or Broca LLM) for both UI panels and 3D CareGarden. */
+  setSpeech(
+    islandId: string,
+    petId: string,
+    text: string,
+    mode: 'pure' | 'broca',
+    durationMs = 5000,
+    nowMs?: number,
+  ): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const trimmed = text.trim();
+    record.speech = trimmed ? { text: trimmed, mode, untilMs: now + durationMs } : null;
+    this.notify(record);
+  }
+
+  /** Read the active speech bubble line if not yet expired. */
+  getSpeech(islandId: string, petId: string, nowMs?: number): FlyPetSpeech | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record?.speech) return null;
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    if (now >= record.speech.untilMs) {
+      record.speech = null;
+      return null;
+    }
+    return record.speech;
+  }
+
   /** Switch species tuning parameters (`"dog"` | `"cat"`) while keeping learned synaptic weights. */
   setPreset(islandId: string, petId: string, preset: FlyPetPreset): void {
     const record = this.pets.get(this.keyOf(islandId, petId));
     if (!record) return;
-    record.pet.set_params_json(preset);
+    record.pet.set_params_json(speciesParamsJson(preset));
     record.preset = preset;
+    record.phenotype = readPetPhenotype(record.pet);
     this.flushRecord(record);
     this.notify(record);
+  }
+
+  /** v4.1 Read the live neural + 3D morphological phenotype for `(islandId, petId)`. */
+  getPhenotype(islandId: string, petId: string): PetPhenotype | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    if (!record.phenotype) {
+      record.phenotype = readPetPhenotype(record.pet);
+    }
+    return record.phenotype;
+  }
+
+  /** v4.1 Apply one of the 4 founder Primarchs (`0..=3`) to `(islandId, petId)` live. */
+  applyPrimarch(islandId: string, petId: string, presetId: PrimarchId): PetPhenotype | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    record.pet.apply_primarch(presetId);
+    record.phenotype = readPetPhenotype(record.pet);
+    this.flushRecord(record);
+    this.notify(record);
+    return record.phenotype;
+  }
+
+  /** v4.2 Universal clicker positive reinforcement (PAM + 2.5s eligibility trace credit). */
+  clickerReward(islandId: string, petId: string): ClickerResult | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    const res = record.pet.clicker_reward() as ClickerResult;
+    if (record.snapshot) {
+      record.snapshot = {
+        ...record.snapshot,
+        pam: Math.max(record.snapshot.pam, res.pam),
+        skepticism: res.skepticism,
+        motor_habits: res.habits,
+      };
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+    return res;
+  }
+
+  /** v4.2 Universal clicker gentle correction (mild PPL1 + 2.5s trace suppression without skepticism spike). */
+  clickerCorrect(islandId: string, petId: string): ClickerResult | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    const res = record.pet.clicker_correct() as ClickerResult;
+    if (record.snapshot) {
+      record.snapshot = {
+        ...record.snapshot,
+        ppl1: Math.max(record.snapshot.ppl1, res.ppl1),
+        skepticism: res.skepticism,
+        ch_locomotion: res.active_combo[0],
+        ch_posture: res.active_combo[1],
+        ch_head_vocal: res.active_combo[2],
+        motor_habits: res.habits,
+      };
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+    return res;
+  }
+
+  /** v4.1 Return active sibling/peer records sharing the same island (`petId !== self`). */
+  getIslandPeers(islandId: string, petId: string): Array<{ petId: string; preset: FlyPetPreset; phenotype: PetPhenotype | null }> {
+    const out: Array<{ petId: string; preset: FlyPetPreset; phenotype: PetPhenotype | null }> = [];
+    for (const rec of this.pets.values()) {
+      if (rec.islandId === islandId && rec.petId !== petId) {
+        out.push({ petId: rec.petId, preset: rec.preset, phenotype: rec.phenotype });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * v4.1 Breed `(islandId, petId)` with a nearby island peer (or cached partner genetics),
+   * replacing `(islandId, petId)` with the newly born Gen N+1 descendant when `adoptChild = true`.
+   */
+  breedWithPeer(
+    islandId: string,
+    petId: string,
+    options: { peerPetId?: string; seed?: number; adoptChild?: boolean } = {},
+  ): BreedResult | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+
+    let peerRec: ManagedPetRecord | null = null;
+    if (options.peerPetId) {
+      peerRec = this.pets.get(this.keyOf(islandId, options.peerPetId)) ?? null;
+    } else {
+      for (const candidate of this.pets.values()) {
+        if (candidate.islandId === islandId && candidate.petId !== petId) {
+          peerRec = candidate;
+          break;
+        }
+      }
+    }
+
+    const parentAPhenotype = readPetPhenotype(record.pet);
+    let parentBPhenotype: PetPhenotype | null = null;
+    if (peerRec) {
+      parentBPhenotype = readPetPhenotype(peerRec.pet);
+      record.pet.set_peer_genetics_json(peerRec.pet.export_state_json());
+    }
+
+    const seedNum = options.seed ?? ((Date.now() ^ hashUserId(`${islandId}:${petId}:${parentAPhenotype.generation}`)) >>> 0);
+    const childStateJson = record.pet.breed_with_peer(BigInt(seedNum));
+    const childPet = FlyPet.from_state_json(childStateJson);
+    const childPhenotype = readPetPhenotype(childPet);
+
+    if (options.adoptChild !== false) {
+      childPet.set_door_pos(2.4, 0.0);
+      record.pet.free();
+      record.pet = childPet;
+      record.phenotype = childPhenotype;
+      record.snapshot = null;
+      this.flushRecord(record);
+      this.notify(record);
+    } else {
+      childPet.free();
+    }
+
+    return {
+      childStateJson,
+      childPhenotype,
+      parentAPhenotype,
+      parentBPhenotype,
+      generation: childPhenotype.generation,
+      lineageId: childPhenotype.lineage_id,
+      inbreedingCoeff: childPhenotype.inbreeding_coeff,
+      inbreedingWarning: childPhenotype.inbreeding_warning,
+    };
   }
 
   /** Clear persisted memory for `(islandId, petId)` and recreate a fresh connectome brain. */
@@ -552,11 +1376,14 @@ export class FlyPetManager {
     const nextPreset = preset ?? record.preset;
     const seed = hashUserId(`${islandId}:${petId}`);
     record.pet.free();
-    record.pet = FlyPet.new_preset(nextPreset, seed);
+    record.pet = newSpeciesPet(nextPreset, seed);
     record.pet.set_door_pos(2.4, 0.0);
     record.preset = nextPreset;
+    record.phenotype = readPetPhenotype(record.pet);
     record.snapshot = null;
     record.pulse = null;
+    record.dialogueHistory = [];
+    record.conversationSummary = '';
     this.flushRecord(record);
     this.notify(record);
   }
@@ -618,6 +1445,7 @@ export class FlyPetManager {
     this.pets.clear();
     this.pendingPulses.clear();
     this.pendingListeners.clear();
+    this.lastPeerSyncMs.clear();
   }
 
   private scheduleSave(record: ManagedPetRecord): void {
