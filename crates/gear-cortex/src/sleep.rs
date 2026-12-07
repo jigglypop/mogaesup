@@ -8,6 +8,7 @@
 //! domain-specialized [`GearCortex`] without conflicts while preserving Ch24 stability.
 
 use crate::basal_ganglia::BasalGanglia;
+use crate::broca::BrocaArea;
 use crate::cerebellum::{
     CerebellumCompiler, CEREBELLUM_CONF_THRESHOLD_Q8, DOMAIN_LANG, DOMAIN_LOGIC, DOMAIN_MATH,
     DOMAIN_PHYSICS,
@@ -47,6 +48,10 @@ pub struct SleepReport {
     pub cerebellum_macros_compiled: usize,
     /// Whether Basal Ganglia cumulative fatigue (`stamina_fatigue_q8`) was cleared post-sleep (v0.5).
     pub bg_fatigue_reset: bool,
+    /// Number of Broca motor-syntax synapses locked as permanent during Sleep Replay (v0.6).
+    pub broca_consolidated: usize,
+    /// Number of weak unconsolidated Broca babbling synapses pruned during Sleep Replay (v0.6).
+    pub broca_pruned: usize,
     pub all_ch24_stable: bool,
 }
 
@@ -67,6 +72,8 @@ impl Default for SleepReport {
             ca3_ripples_replayed: 0,
             cerebellum_macros_compiled: 0,
             bg_fatigue_reset: false,
+            broca_consolidated: 0,
+            broca_pruned: 0,
             all_ch24_stable: true,
         }
     }
@@ -221,6 +228,8 @@ pub fn sleep_consolidate(
         ca3_ripples_replayed: 0,
         cerebellum_macros_compiled: 0,
         bg_fatigue_reset: false,
+        broca_consolidated: 0,
+        broca_pruned: 0,
         all_ch24_stable,
     }
 }
@@ -237,16 +246,17 @@ fn infer_ripple_domain(summary: &str) -> u8 {
     }
 }
 
-/// v0.5 Integrated Sleep Consolidation:
-/// Preserves all v0.1–v0.3 cortical replay, pruning, vocabulary locking, and lemma promotion,
-/// then replays priority Hippocampus CA3 Sharp-Wave Ripples into permanent cortical synapses
-/// and Cerebellum intuition macros while resetting Basal Ganglia cognitive fatigue.
+/// v0.6 Integrated Sleep Consolidation:
+/// Preserves all v0.1–v0.5 cortical replay, pruning, vocabulary locking, lemma promotion,
+/// CA3 Sharp-Wave Ripple transfer, Cerebellum macro promotion, and Basal Ganglia fatigue reset,
+/// while also consolidating high-fidelity Broca motor-syntax synapses and pruning weak babbles.
 pub fn sleep_consolidate_integrated(
     cortex: &mut PredictiveCortex,
     lang: &mut LanguageChannel,
     hippocampus_ca3: &mut HippocampusCa3,
     cerebellum: &mut CerebellumCompiler,
     basal_ganglia: &mut BasalGanglia,
+    broca: &mut BrocaArea,
     cycles: u32,
 ) -> SleepReport {
     let mut report = sleep_consolidate(cortex, lang, cycles);
@@ -304,16 +314,20 @@ pub fn sleep_consolidate_integrated(
     cortex.synapses.rebuild_index();
     basal_ganglia.reset_fatigue();
     basal_ganglia.clamp_ch24();
+    let broca_rep = broca.sleep_consolidate_synapses();
 
     report.ca3_ripples_replayed = ripples.len();
     report.cerebellum_macros_compiled = cerebellum_macros_compiled;
     report.bg_fatigue_reset = true;
+    report.broca_consolidated = broca_rep.consolidated_count;
+    report.broca_pruned = broca_rep.pruned_count;
     report.synapses_after = cortex.synapses.active_count();
     report.consolidated_after = cortex.synapses.consolidated_count();
     report.all_ch24_stable = report.all_ch24_stable
         && hippocampus_ca3.verify_ch24()
         && cerebellum.verify_ch24()
-        && basal_ganglia.verify_ch24();
+        && basal_ganglia.verify_ch24()
+        && broca.verify_ch24();
     report
 }
 
@@ -497,6 +511,20 @@ pub fn merge_cortex(target: &mut GearCortex, other: &GearCortex) -> MergeReport 
         }
     }
 
+    // Merge consolidated Broca motor-syntax synapses from donor cleanly under Ch24 bounds.
+    for syn in &other.broca.motor_syntax_synapses {
+        if syn.consolidated {
+            target.broca.update_synapse(
+                syn.residual_hash,
+                syn.prev_token_id,
+                syn.next_token_id,
+                (syn.weight_q8 as i32) / 2,
+                true,
+            );
+        }
+    }
+    target.broca.clamp_ch24();
+
     target.cortex.synapses.rebuild_index();
     for layer in &mut target.cortex.layers {
         layer.state.clamp_ch24();
@@ -512,7 +540,8 @@ pub fn merge_cortex(target: &mut GearCortex, other: &GearCortex) -> MergeReport 
         && target.thalamus.verify_ch24()
         && target.hippocampus_ca3.verify_ch24()
         && target.cerebellum.verify_ch24()
-        && target.basal_ganglia.verify_ch24();
+        && target.basal_ganglia.verify_ch24()
+        && target.broca.verify_ch24();
 
     MergeReport {
         donor_consolidated_seen,

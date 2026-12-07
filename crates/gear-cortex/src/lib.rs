@@ -1,21 +1,27 @@
-//! `gear-cortex` v0.5 — Pure-Integer Gear16/Ch24 Unified Cognitive Kernel.
+//! `gear-cortex` v0.6 — Pure-Integer Gear16/Ch24 Unified Cognitive Kernel.
 //!
-//! Losslessly extends v0.1–v0.3 (12-prime 318-bin Multi-EPG torus, lossless Role-Filler
-//! binding & syntax/expression trees, 4-layer backprop-free predictive coding cortex,
-//! 128-step `EligibilityTrace`, L4 32-branch x depth-8 Verified Tree Rollout, `SymbolicMathPort`,
-//! `PhysicsPort`, `CompositionalDecoder`, streaming corpus ingestion, Sleep Lemma consolidation,
-//! and multi-cortex merge) with four integrated subcortical / hippocampal cognitive circuits:
-//! - **Thalamus / TRN (`thalamus`)**: O(N) salience gating & Winner-Take-Top-K lateral inhibition.
-//! - **Hippocampus CA3–CA1 (`hippocampus`)**: 12-prime Dentate Gyrus pattern separation + one-shot
-//!   auto-associative recall + Sharp-Wave Ripple replay (0 catastrophic forgetting).
-//! - **Cerebellum (`cerebellum`)**: 1-tick Forward-Model intuition compiler from verified proofs
-//!   with Climbing Fiber Error (`PPL1`) automatic hallucination pruning.
-//! - **Basal Ganglia (`basal_ganglia`)**: D1 Go / D2 No-Go meta-strategy arbiter with cumulative
-//!   fatigue tracking and autonomous Sleep Replay triggering.
+//! Losslessly extends v0.1–v0.5 (12-prime 318-bin Multi-EPG torus, lossless Role-Filler
+//! binding & syntax/expression trees, 4-layer predictive coding cortex, 128-step
+//! `EligibilityTrace`, L4 32-branch x depth-8 Verified Tree Rollout, `SymbolicMathPort`,
+//! `PhysicsPort`, `CompositionalDecoder`, `ThalamusRouter`, `HippocampusCa3`,
+//! `CerebellumCompiler`, and `BasalGanglia`) with v0.6 modules:
+//! - **Emergent Broca Area (`broca`)**: zero-template motor-syntax serialization, Arcuate
+//!   Fasciculus self-listening (`PAM`/`PPL1`), and 2-cortex referential communication games.
+//! - **PhD Algebraic Topology / LinAlg / Groebner Port (`advanced_math`)**: exact integer SNF,
+//!   chain-complex homology (`d^2 == 0`, Betti numbers, torsion), rational determinant/nullspace/
+//!   characteristic polynomial, and bounded Buchberger Groebner bases over `Q[x, y, z]`.
+//! - **PhD Theoretical Physics Port (`advanced_physics`)**: symbolic Lagrangian Euler-Lagrange
+//!   derivation + Noether cyclic momentum conservation + Einstein tensor index/symmetry guard.
+//! - **Autonomous Conjecture Engine & Lean 4 Bridge (`prover_port`)**: live Lean 4 type-checker
+//!   bridge (with `BuiltinExact` offline fallback) promoting verified discoveries directly into
+//!   permanent lemmas, `CerebellumCompiler`, and verified `HippocampusCa3`.
 
 #![forbid(unsafe_code)]
 
+pub mod advanced_math;
+pub mod advanced_physics;
 pub mod basal_ganglia;
+pub mod broca;
 pub mod cerebellum;
 pub mod cortex;
 pub mod gear;
@@ -24,13 +30,21 @@ pub mod ingest;
 pub mod lang;
 pub mod math_port;
 pub mod physics_port;
+pub mod prover_port;
 pub mod reason;
 pub mod sleep;
 pub mod thalamus;
 pub mod tool;
 
+use crate::advanced_math::{solve_advanced_math_str, AdvancedMathOutcome};
+use crate::advanced_physics::{solve_advanced_physics_str, AdvancedPhysicsOutcome};
 use crate::basal_ganglia::{
     compute_state_bucket, BasalGanglia, CognitiveStrategy, StrategyDecision,
+};
+use crate::broca::{
+    babble_train as run_babble_train, ensure_korean_grounding,
+    run_referential_game as execute_referential_game, wernicke_encode_words, BabbleTrainReport,
+    BrocaArea, ReferentialReport, SelfListenOutcome, BROCA_DEFAULT_MAX_LEN,
 };
 use crate::cerebellum::{
     domain_tag_label, CerebellumCompiler, DOMAIN_BROCA, DOMAIN_LANG, DOMAIN_LOGIC, DOMAIN_MATH,
@@ -50,6 +64,7 @@ use crate::physics_port::{
     eval_dim_expr, parse_physics_problem, solve_physics_verified, PhysicsProblem,
     PhysicsProofResult,
 };
+use crate::prover_port::{sleep_conjecture_step, ConjectureReport, Lean4ProverPort};
 use crate::reason::{
     parse_verify_problem, solve_logic_chain, solve_maze_with_rollout, solve_sequence,
     solve_verified as run_solve_verified, GridMaze, LogicSolution, MazeSolution, SequenceSolution,
@@ -89,6 +104,8 @@ pub struct CognitiveCycleReport {
     pub strategy: StrategyDecision,
     pub answer: String,
     pub explanation: Option<String>,
+    pub broca_utterance: Option<String>,
+    pub broca_fidelity_q8: Option<i32>,
     pub verified: bool,
     pub fast_path_hit: bool,
     pub pam_q8: i32,
@@ -101,14 +118,18 @@ pub struct CognitiveCycleReport {
 enum CycleDispatch {
     Math(MathProblem),
     Physics(PhysicsProblem),
+    AdvancedMath(String),
+    AdvancedPhysics(String),
+    FormalProver(String),
     Verify(VerifiedProblem),
+    BrocaSpeak,
     ExplainLast,
     Language,
 }
 
 /// Top-level unified cognitive kernel owning the 4-layer cortex, language channel,
 /// Thalamus/TRN router, Hippocampus CA3 one-shot memory, Cerebellum intuition compiler,
-/// Basal Ganglia Go/No-Go arbiter, and deterministic integer RNG.
+/// Basal Ganglia Go/No-Go arbiter, emergent Broca Area, and deterministic integer RNG.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GearCortex {
@@ -126,6 +147,8 @@ pub struct GearCortex {
     pub cerebellum: CerebellumCompiler,
     /// v0.5 Basal Ganglia D1 Go / D2 No-Go meta-strategy arbiter.
     pub basal_ganglia: BasalGanglia,
+    /// v0.6 Emergent Broca motor-speech serialization area with Arcuate self-listening.
+    pub broca: BrocaArea,
 }
 
 impl Default for GearCortex {
@@ -146,6 +169,7 @@ impl GearCortex {
             hippocampus_ca3: HippocampusCa3::default(),
             cerebellum: CerebellumCompiler::new(),
             basal_ganglia: BasalGanglia::new(),
+            broca: BrocaArea::new(),
         }
     }
 
@@ -299,6 +323,126 @@ impl GearCortex {
             .saturating_add(self.hippocampus_ca3.approx_memory_bytes())
             .saturating_add(self.cerebellum.approx_memory_bytes())
             .saturating_add(self.basal_ganglia.approx_memory_bytes())
+            .saturating_add(self.broca.approx_memory_bytes())
+    }
+
+    /// Train the emergent Broca area via Arcuate Fasciculus self-listening babbling (`/babble`).
+    pub fn babble_train(&mut self, rounds: u32) -> BabbleTrainReport {
+        run_babble_train(self, rounds)
+    }
+
+    /// Run a 2-cortex referential communication game between `self` (Speaker) and `listener` (`/referential`).
+    pub fn run_referential_game(&mut self, listener: &mut Self, rounds: u32) -> ReferentialReport {
+        execute_referential_game(self, listener, rounds)
+    }
+
+    /// Verbalize the active L4 cortical thought (or latest verified theorem) via emergent Broca
+    /// serialization + Arcuate Fasciculus self-listening, feeding `PAM`/`PPL1` back to
+    /// `Thalamus` (`Broca` channel) and `BasalGanglia` (`BrocaSpeak`).
+    pub fn speak_thought(&mut self) -> SelfListenOutcome {
+        let targets = ensure_korean_grounding(self);
+        let l4_torus = self.cortex.layer(LayerId::L4Goal).state.clone();
+        let target_torus = if let Some(lemma) = self.cortex.lemmas.last() {
+            let words: Vec<&str> = lemma
+                .conclusion
+                .split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | '(' | ')' | '[' | ']'))
+                .filter(|s| !s.is_empty())
+                .take(4)
+                .collect();
+            if !words.is_empty() {
+                wernicke_encode_words(&words)
+            } else if l4_torus.energy_sq() > 0 {
+                l4_torus
+            } else {
+                targets[0].2.clone()
+            }
+        } else if l4_torus.energy_sq() > 0 {
+            l4_torus
+        } else {
+            targets[0].2.clone()
+        };
+
+        let target_coord = target_torus.dominant_coord();
+        self.cortex.tick = self.cortex.tick.saturating_add(1);
+        let tick = self.cortex.tick;
+        let utt = self.broca.emit_sequence_with_torus(
+            &target_coord,
+            &target_torus,
+            &self.lang,
+            Some(&self.cortex.synapses),
+            &mut self.rng,
+            &mut self.cortex.trace,
+            tick,
+            16,
+            BROCA_DEFAULT_MAX_LEN,
+        );
+        let outcome =
+            self.broca
+                .self_listen_step(&target_torus, utt, &self.lang, &mut self.cortex);
+
+        self.thalamus.update_gain_from_feedback(
+            CognitiveChannel::Broca.index(),
+            outcome.pam_q8,
+            outcome.ppl1_q8,
+        );
+        let bucket = compute_state_bucket(32, self.hippocampus_ca3.load_q8(), 0);
+        self.basal_ganglia.reinforce_decision(
+            bucket,
+            CognitiveStrategy::BrocaSpeak,
+            outcome.pam_q8,
+            outcome.ppl1_q8,
+        );
+        outcome
+    }
+
+    /// Evaluate PhD-level algebraic topology (`HOMOLOGY:`/`SNF:`), exact rational linear algebra
+    /// (`LINALG:`), or multivariate Groebner bases (`GROEBNER:`) via `AdvancedMathPort`.
+    pub fn solve_advanced_math(&mut self, input: &str) -> Result<AdvancedMathOutcome, String> {
+        let res = solve_advanced_math_str(input)?;
+        let cue = TorusCoord::from_symbol(input.trim());
+        if res.accepted {
+            self.cerebellum
+                .compile_from_verified(&cue, DOMAIN_MATH, res.answer.clone(), res.pam_q8);
+            self.hippocampus_ca3.encode_oneshot(
+                &cue,
+                format!("[Math] {} => {}", input.trim(), res.answer),
+                res.pam_q8,
+                true,
+                self.cortex.tick,
+            );
+            self.cortex.pam = Gear16::ONE;
+        } else {
+            self.cortex.ppl1 = Gear16::ONE;
+        }
+        Ok(res)
+    }
+
+    /// Evaluate PhD-level symbolic variational mechanics (`LAGRANGIAN:`) or Einstein tensor
+    /// index/symmetry checks (`TENSOR:`) via `AdvancedPhysicsPort`.
+    pub fn solve_advanced_physics(&mut self, input: &str) -> Result<AdvancedPhysicsOutcome, String> {
+        let res = solve_advanced_physics_str(input)?;
+        let cue = TorusCoord::from_symbol(input.trim());
+        if res.accepted {
+            self.cerebellum
+                .compile_from_verified(&cue, DOMAIN_PHYSICS, res.answer.clone(), res.pam_q8);
+            self.hippocampus_ca3.encode_oneshot(
+                &cue,
+                format!("[Physics] {} => {}", input.trim(), res.answer),
+                res.pam_q8,
+                true,
+                self.cortex.tick,
+            );
+            self.cortex.pam = Gear16::ONE;
+        } else {
+            self.cortex.ppl1 = Gear16::ONE;
+        }
+        Ok(res)
+    }
+
+    /// Run autonomous conjecture generation + formal verification (Lean 4 / BuiltinExact),
+    /// promoting proved theorems into permanent `lemmas`, `Cerebellum`, and verified `HippocampusCa3`.
+    pub fn sleep_conjecture(&mut self, rounds: u32) -> ConjectureReport {
+        sleep_conjecture_step(self, rounds)
     }
 
     /// Execute one unified v0.5 cognitive loop integrating all four subcortical/hippocampal circuits:
@@ -348,30 +492,39 @@ impl GearCortex {
         let mut pred_errors_q8 = [0i32; THALAMUS_CHANNELS];
         pred_errors_q8[CognitiveChannel::LangWernicke.index()] = lang_err_q8.clamp(32, 512);
         pred_errors_q8[CognitiveChannel::Math.index()] = match dispatch {
-            CycleDispatch::Math(_) => 448,
-            CycleDispatch::Verify(VerifiedProblem::Equation { .. } | VerifiedProblem::Expression { .. }) => 384,
+            CycleDispatch::Math(_)
+            | CycleDispatch::AdvancedMath(_)
+            | CycleDispatch::FormalProver(_) => 448,
+            CycleDispatch::Verify(
+                VerifiedProblem::Equation { .. } | VerifiedProblem::Expression { .. },
+            ) => 384,
             _ => 32,
         };
         pred_errors_q8[CognitiveChannel::Physics.index()] = match dispatch {
-            CycleDispatch::Physics(_) => 464,
+            CycleDispatch::Physics(_) | CycleDispatch::AdvancedPhysics(_) => 464,
             _ => 32,
         };
         pred_errors_q8[CognitiveChannel::Broca.index()] = match dispatch {
-            CycleDispatch::ExplainLast => 360,
+            CycleDispatch::BrocaSpeak | CycleDispatch::ExplainLast => 420,
             CycleDispatch::Language => 192,
             _ => 128,
         };
         pred_errors_q8[CognitiveChannel::Hippocampus.index()] =
             (novelty_q8 / 2 + top_recall_sim_q8 / 2).clamp(64, 448);
         pred_errors_q8[CognitiveChannel::L4Rollout.index()] = match dispatch {
-            CycleDispatch::Math(_) | CycleDispatch::Physics(_) | CycleDispatch::Verify(_) => {
+            CycleDispatch::Math(_)
+            | CycleDispatch::Physics(_)
+            | CycleDispatch::AdvancedMath(_)
+            | CycleDispatch::AdvancedPhysics(_)
+            | CycleDispatch::FormalProver(_)
+            | CycleDispatch::Verify(_) => {
                 if cerebellum_matched {
                     128
                 } else {
                     448
                 }
             }
-            CycleDispatch::ExplainLast => 96,
+            CycleDispatch::BrocaSpeak | CycleDispatch::ExplainLast => 64,
             CycleDispatch::Language => (lang_err_q8 / 2).clamp(48, 224),
         };
 
@@ -382,14 +535,19 @@ impl GearCortex {
 
         // 2 & 3. Aggregate epistemic error and hippocampal pull for Basal Ganglia arbitration.
         let epistemic_error_q8 = match dispatch {
-            CycleDispatch::Math(_) | CycleDispatch::Physics(_) | CycleDispatch::Verify(_) => {
+            CycleDispatch::Math(_)
+            | CycleDispatch::Physics(_)
+            | CycleDispatch::AdvancedMath(_)
+            | CycleDispatch::AdvancedPhysics(_)
+            | CycleDispatch::FormalProver(_)
+            | CycleDispatch::Verify(_) => {
                 if cerebellum_matched {
                     144
                 } else {
                     416
                 }
             }
-            CycleDispatch::ExplainLast => 64,
+            CycleDispatch::BrocaSpeak | CycleDispatch::ExplainLast => 32,
             CycleDispatch::Language => (lang_err_q8 / 2).clamp(48, 256),
         };
         let hippocampus_load_q8 = match dispatch {
@@ -404,6 +562,7 @@ impl GearCortex {
                     .max(self.hippocampus_ca3.load_q8())
                     .clamp(0, 512)
             }
+            CycleDispatch::BrocaSpeak | CycleDispatch::ExplainLast => 0,
             _ => self.hippocampus_ca3.load_q8(),
         };
 
@@ -420,6 +579,8 @@ impl GearCortex {
         // 5. Execute chosen strategy.
         let answer;
         let mut explanation: Option<String> = None;
+        let mut broca_utterance: Option<String> = None;
+        let mut broca_fidelity_q8: Option<i32> = None;
         let verified;
         let mut fast_path_hit = false;
         let mut cerebellum_compiled = false;
@@ -481,7 +642,12 @@ impl GearCortex {
                     // Auto-compile verified reasoning result into 1-tick Cerebellum macro.
                     if matches!(
                         dispatch,
-                        CycleDispatch::Math(_) | CycleDispatch::Physics(_) | CycleDispatch::Verify(_)
+                        CycleDispatch::Math(_)
+                            | CycleDispatch::Physics(_)
+                            | CycleDispatch::AdvancedMath(_)
+                            | CycleDispatch::AdvancedPhysics(_)
+                            | CycleDispatch::FormalProver(_)
+                            | CycleDispatch::Verify(_)
                     ) {
                         self.cerebellum.compile_from_verified(
                             &input_coord,
@@ -490,6 +656,35 @@ impl GearCortex {
                             pam_q8,
                         );
                         cerebellum_compiled = true;
+                    }
+                    // If Broca already has learned motor-syntax synapses, emit an emergent verbal tag.
+                    if !self.broca.motor_syntax_synapses.is_empty() && self.lang.vocab_size() > 0 {
+                        let target_torus = MultiEpgTorus::encode_coord(input_coord, Gear16::ONE);
+                        let tick = self.cortex.tick;
+                        let utt = self.broca.emit_sequence_with_torus(
+                            &input_coord,
+                            &target_torus,
+                            &self.lang,
+                            Some(&self.cortex.synapses),
+                            &mut self.rng,
+                            &mut self.cortex.trace,
+                            tick,
+                            8,
+                            4,
+                        );
+                        let sl = self.broca.self_listen_step(
+                            &target_torus,
+                            utt,
+                            &self.lang,
+                            &mut self.cortex,
+                        );
+                        broca_utterance = Some(sl.utterance.text);
+                        broca_fidelity_q8 = Some(sl.fidelity_q8);
+                        self.thalamus.update_gain_from_feedback(
+                            CognitiveChannel::Broca.index(),
+                            sl.pam_q8,
+                            sl.ppl1_q8,
+                        );
                     }
                 } else {
                     ppl1_q8 = 256;
@@ -500,27 +695,84 @@ impl GearCortex {
                 }
             }
             CognitiveStrategy::BrocaSpeak => {
+                // Direct connection to emergent BrocaArea::emit_sequence + Arcuate self_listen_step!
+                let targets = ensure_korean_grounding(self);
+                let target_torus = if matches!(dispatch, CycleDispatch::ExplainLast) {
+                    if let Some(tree) = &self.last_reasoning_tree {
+                        tree.bound_torus.clone()
+                    } else {
+                        targets[0].2.clone()
+                    }
+                } else if let Some(lemma) = self.cortex.lemmas.last() {
+                    let words: Vec<&str> = lemma
+                        .conclusion
+                        .split(|c: char| {
+                            c.is_whitespace() || matches!(c, ',' | '.' | '(' | ')' | '[' | ']')
+                        })
+                        .filter(|s| !s.is_empty())
+                        .take(4)
+                        .collect();
+                    if !words.is_empty() {
+                        wernicke_encode_words(&words)
+                    } else {
+                        targets[0].2.clone()
+                    }
+                } else if self.cortex.layer(LayerId::L4Goal).state.energy_sq() > 0 {
+                    self.cortex.layer(LayerId::L4Goal).state.clone()
+                } else {
+                    targets[0].2.clone()
+                };
+                let target_coord = target_torus.dominant_coord();
+                self.cortex.tick = self.cortex.tick.saturating_add(1);
+                let tick = self.cortex.tick;
+                let utt = self.broca.emit_sequence_with_torus(
+                    &target_coord,
+                    &target_torus,
+                    &self.lang,
+                    Some(&self.cortex.synapses),
+                    &mut self.rng,
+                    &mut self.cortex.trace,
+                    tick,
+                    16,
+                    BROCA_DEFAULT_MAX_LEN,
+                );
+                let sl = self.broca.self_listen_step(
+                    &target_torus,
+                    utt,
+                    &self.lang,
+                    &mut self.cortex,
+                );
+                broca_utterance = Some(sl.utterance.text.clone());
+                broca_fidelity_q8 = Some(sl.fidelity_q8);
+                pam_q8 = sl.pam_q8;
+                ppl1_q8 = sl.ppl1_q8;
+                verified = sl.passed;
+                self.thalamus.update_gain_from_feedback(
+                    CognitiveChannel::Broca.index(),
+                    sl.pam_q8,
+                    sl.ppl1_q8,
+                );
+
                 if matches!(dispatch, CycleDispatch::ExplainLast) {
                     if let Some(exp) = self.explain_last() {
-                        answer = exp.paragraph.clone();
-                        explanation = Some(exp.paragraph);
-                        verified = true;
-                        pam_q8 = 192;
-                        summary_for_ca3 = format!("[Broca] {answer}");
+                        explanation = Some(exp.paragraph.clone());
+                        answer = format!(
+                            "[브로카 발화: \"{}\" (복원도={}/256)] {}",
+                            sl.utterance.text, sl.fidelity_q8, exp.paragraph
+                        );
                     } else {
-                        answer = "설명할 직전 추론 트리가 없습니다.".to_string();
-                        verified = false;
-                        ppl1_q8 = 96;
-                        summary_for_ca3 = format!("[Broca] {canonical}");
+                        answer = format!(
+                            "[브로카 발화 | 복원도={}/256] {}",
+                            sl.fidelity_q8, sl.utterance.text
+                        );
                     }
                 } else {
-                    let resp = self.process_text(&canonical);
-                    answer = resp.reply;
-                    verified = !resp.babbled;
-                    pam_q8 = if verified { 176 } else { 96 };
-                    ppl1_q8 = if verified { 0 } else { 64 };
-                    summary_for_ca3 = format!("[Lang] {canonical}");
+                    answer = format!(
+                        "[브로카 발화 | 복원도={}/256] {}",
+                        sl.fidelity_q8, sl.utterance.text
+                    );
                 }
+                summary_for_ca3 = format!("[Broca] {}", sl.utterance.text);
             }
             CognitiveStrategy::TriggerSleep => {
                 let sleep_rep = self.sleep_consolidate(16);
@@ -536,7 +788,12 @@ impl GearCortex {
                 if verified
                     && matches!(
                         dispatch,
-                        CycleDispatch::Math(_) | CycleDispatch::Physics(_) | CycleDispatch::Verify(_)
+                        CycleDispatch::Math(_)
+                            | CycleDispatch::Physics(_)
+                            | CycleDispatch::AdvancedMath(_)
+                            | CycleDispatch::AdvancedPhysics(_)
+                            | CycleDispatch::FormalProver(_)
+                            | CycleDispatch::Verify(_)
                     )
                 {
                     self.cerebellum.compile_from_verified(
@@ -592,7 +849,8 @@ impl GearCortex {
             && self.thalamus.verify_ch24()
             && self.hippocampus_ca3.verify_ch24()
             && self.cerebellum.verify_ch24()
-            && self.basal_ganglia.verify_ch24();
+            && self.basal_ganglia.verify_ch24()
+            && self.broca.verify_ch24();
 
         CognitiveCycleReport {
             input: canonical,
@@ -609,6 +867,8 @@ impl GearCortex {
             strategy,
             answer,
             explanation,
+            broca_utterance,
+            broca_fidelity_q8,
             verified,
             fast_path_hit,
             pam_q8,
@@ -648,6 +908,45 @@ impl GearCortex {
                     verified: res.verified,
                 }
             }
+            CycleDispatch::AdvancedMath(raw) => match solve_advanced_math_str(raw) {
+                Ok(res) => DeepL4Outcome {
+                    summary: format!("[Math] {canonical} => {}", res.answer),
+                    answer: res.answer,
+                    explanation: None,
+                    verified: res.accepted,
+                },
+                Err(e) => DeepL4Outcome {
+                    summary: format!("[Math] {canonical} => 오류: {e}"),
+                    answer: e,
+                    explanation: None,
+                    verified: false,
+                },
+            },
+            CycleDispatch::AdvancedPhysics(raw) => match solve_advanced_physics_str(raw) {
+                Ok(res) => DeepL4Outcome {
+                    summary: format!("[Physics] {canonical} => {}", res.answer),
+                    answer: res.answer,
+                    explanation: None,
+                    verified: res.accepted,
+                },
+                Err(e) => DeepL4Outcome {
+                    summary: format!("[Physics] {canonical} => 오류: {e}"),
+                    answer: e,
+                    explanation: None,
+                    verified: false,
+                },
+            },
+            CycleDispatch::FormalProver(raw) => {
+                let mut prover = Lean4ProverPort::new();
+                let res = prover.verify_statement(raw);
+                let ans = format!("[{}] {}", res.backend, res.feedback);
+                DeepL4Outcome {
+                    summary: format!("[Math] {canonical} => {ans}"),
+                    answer: ans,
+                    explanation: res.lean_source,
+                    verified: res.accepted,
+                }
+            }
             CycleDispatch::Verify(prob) => {
                 let sol = self.solve_verified(prob);
                 let exp = self.explain_last().map(|e| e.paragraph);
@@ -660,6 +959,15 @@ impl GearCortex {
                     answer: ans,
                     explanation: exp,
                     verified: sol.verified,
+                }
+            }
+            CycleDispatch::BrocaSpeak => {
+                let sl = self.speak_thought();
+                DeepL4Outcome {
+                    summary: format!("[Broca] {}", sl.utterance.text),
+                    answer: sl.utterance.text,
+                    explanation: None,
+                    verified: sl.passed,
                 }
             }
             CycleDispatch::ExplainLast => {
@@ -778,7 +1086,8 @@ impl GearCortex {
     }
 
     /// Execute offline Sleep Replay, noise pruning, CA3 Sharp-Wave Ripple transfer,
-    /// Cerebellum macro promotion, Basal Ganglia fatigue reset, and long-term consolidation.
+    /// Cerebellum macro promotion, Basal Ganglia fatigue reset, Broca syntax consolidation,
+    /// and long-term cortical consolidation.
     pub fn sleep_consolidate(&mut self, cycles: u32) -> SleepReport {
         self.sleep_sessions = self.sleep_sessions.saturating_add(1);
         sleep_consolidate_integrated(
@@ -787,6 +1096,7 @@ impl GearCortex {
             &mut self.hippocampus_ca3,
             &mut self.cerebellum,
             &mut self.basal_ganglia,
+            &mut self.broca,
             cycles,
         )
     }
@@ -799,13 +1109,15 @@ impl GearCortex {
             .saturating_add(self.thalamus.approx_memory_bytes())
             .saturating_add(self.hippocampus_ca3.approx_memory_bytes())
             .saturating_add(self.cerebellum.approx_memory_bytes())
-            .saturating_add(self.basal_ganglia.approx_memory_bytes());
+            .saturating_add(self.basal_ganglia.approx_memory_bytes())
+            .saturating_add(self.broca.approx_memory_bytes());
         let mut s = self.cortex.stats(self.lang.vocab_size(), extra_mem);
         s.all_ch24_stable = s.all_ch24_stable
             && self.thalamus.verify_ch24()
             && self.hippocampus_ca3.verify_ch24()
             && self.cerebellum.verify_ch24()
-            && self.basal_ganglia.verify_ch24();
+            && self.basal_ganglia.verify_ch24()
+            && self.broca.verify_ch24();
         s
     }
 
@@ -815,12 +1127,14 @@ impl GearCortex {
     }
 
     /// Deserialize cognitive kernel state from full or partial JSON (`#[serde(default)]`,
-    /// backward-compatible with v0.1–v0.4 snapshots).
+    /// backward-compatible with v0.1–v0.5 snapshots).
     pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
         let mut loaded: Self = serde_json::from_str(raw)?;
         loaded.cortex.synapses.rebuild_index();
         loaded.thalamus.clamp_ch24();
         loaded.basal_ganglia.clamp_ch24();
+        loaded.broca.clamp_ch24();
+        loaded.broca.rebuild_index();
         Ok(loaded)
     }
 }
@@ -837,8 +1151,41 @@ fn classify_cycle_input(canonical: &str) -> CycleDispatch {
     if trimmed.is_empty() {
         return CycleDispatch::Language;
     }
+    if matches!(trimmed, "발화" | "말해봐" | "말해" | "/speak" | "speak") {
+        return CycleDispatch::BrocaSpeak;
+    }
     if matches!(trimmed, "설명" | "설명해" | "설명해줘" | "/explain" | "explain") {
         return CycleDispatch::ExplainLast;
+    }
+
+    // 0a. PhD-level Advanced Math prefixes (`HOMOLOGY:`, `SNF:`, `LINALG:`, `GROEBNER:`).
+    for prefix in [
+        "HOMOLOGY:",
+        "homology:",
+        "SNF:",
+        "snf:",
+        "LINALG:",
+        "linalg:",
+        "GROEBNER:",
+        "groebner:",
+    ] {
+        if trimmed.starts_with(prefix) {
+            return CycleDispatch::AdvancedMath(trimmed.to_string());
+        }
+    }
+
+    // 0b. PhD-level Advanced Physics prefixes (`LAGRANGIAN:`, `TENSOR:`).
+    for prefix in ["LAGRANGIAN:", "lagrangian:", "TENSOR:", "tensor:"] {
+        if trimmed.starts_with(prefix) {
+            return CycleDispatch::AdvancedPhysics(trimmed.to_string());
+        }
+    }
+
+    // 0c. Direct Lean 4 / Formal Prover prefixes (`LEAN:`, `PROVE:`, `MOD:`).
+    for prefix in ["LEAN:", "lean:", "PROVE:", "prove:", "MOD:", "mod:"] {
+        if trimmed.starts_with(prefix) {
+            return CycleDispatch::FormalProver(trimmed.to_string());
+        }
     }
 
     // 1. Explicit Physics prefixes.
@@ -925,13 +1272,15 @@ fn classify_cycle_input(canonical: &str) -> CycleDispatch {
 
 fn dispatch_domain_tag(dispatch: &CycleDispatch) -> u8 {
     match dispatch {
-        CycleDispatch::Math(_) => DOMAIN_MATH,
-        CycleDispatch::Physics(_) => DOMAIN_PHYSICS,
-        CycleDispatch::Verify(VerifiedProblem::Equation { .. } | VerifiedProblem::Expression { .. }) => {
-            DOMAIN_MATH
-        }
+        CycleDispatch::Math(_)
+        | CycleDispatch::AdvancedMath(_)
+        | CycleDispatch::FormalProver(_) => DOMAIN_MATH,
+        CycleDispatch::Physics(_) | CycleDispatch::AdvancedPhysics(_) => DOMAIN_PHYSICS,
+        CycleDispatch::Verify(
+            VerifiedProblem::Equation { .. } | VerifiedProblem::Expression { .. },
+        ) => DOMAIN_MATH,
         CycleDispatch::Verify(_) => DOMAIN_LOGIC,
-        CycleDispatch::ExplainLast => DOMAIN_BROCA,
+        CycleDispatch::BrocaSpeak | CycleDispatch::ExplainLast => DOMAIN_BROCA,
         CycleDispatch::Language => DOMAIN_LANG,
     }
 }

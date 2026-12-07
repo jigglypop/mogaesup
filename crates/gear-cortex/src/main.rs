@@ -1,4 +1,4 @@
-//! Interactive CLI shell for `gear-cortex` v0.5 (`cargo run -p gear-cortex`).
+//! Interactive CLI shell for `gear-cortex` v0.6 (`cargo run -p gear-cortex`).
 
 #![forbid(unsafe_code)]
 
@@ -20,12 +20,12 @@ fn main() {
     let mut stdout = io::stdout();
 
     println!(
-        "=== gear-cortex v0.5 (Gear16 / Ch24 통합 인지 커널: 시상·해마CA3·소뇌·기저핵 | {}소수 {}빈, LCM={}) ===",
+        "=== gear-cortex v0.6 (Gear16 / Ch24 통합 인지 커널: 브로카·박사급 수학/물리·자율추측/Lean4·시상·해마CA3·소뇌·기저핵 | {}소수 {}빈, LCM={}) ===",
         NUM_PRIMES,
         TORUS_DIM,
         torus_lcm()
     );
-    println!("명령: 일반 대화 | /cycle <입력> | /brain | /math <문제> | /physics <공식/시나리오> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
+    println!("명령: 일반 대화 | /cycle <입력> | /brain | /babble [N] | /referential [N] | /speak | /advmath <식> | /advphys <식> | /conjecture [N] | /math <문제> | /physics <공식> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
 
     let mut line = String::new();
     loop {
@@ -66,6 +66,120 @@ fn main() {
             continue;
         }
 
+        if let Some(rest) = trimmed.strip_prefix("/babble") {
+            let rounds = rest
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|&r| r > 0)
+                .unwrap_or(24);
+            let rep = brain.babble_train(rounds);
+            println!("{}", rep.format_summary());
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/referential") {
+            let rounds = rest
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|&r| r > 0)
+                .unwrap_or(40);
+            let mut listener = GearCortex::new(brain.rng.next_u64() ^ 0x5157_E2E2);
+            let rep = brain.run_referential_game(&mut listener, rounds);
+            println!("{}", rep.format_summary());
+            for ex in &rep.sample_exchanges {
+                println!("  └ {ex}");
+            }
+            continue;
+        }
+
+        if trimmed == "/speak" {
+            let rep = brain.cognitive_cycle("발화");
+            println!(
+                "=== [브로카 창발 발화 (/speak -> BasalGanglia::BrocaSpeak)] ==="
+            );
+            println!("  ① [Thalamus 라우팅]    {}", rep.routing.format_summary());
+            println!("  ② [BasalGanglia 전략]  {}", rep.strategy.format_summary());
+            println!(
+                "  ③ [Broca 자가청취]     발화=\"{}\" | 복원도={}/256 | PAM={} | PPL1={} | Ch24={}",
+                rep.broca_utterance.as_deref().unwrap_or(&rep.answer),
+                rep.broca_fidelity_q8.unwrap_or(0),
+                format_q8(rep.pam_q8),
+                format_q8(rep.ppl1_q8),
+                if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+            );
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/advmath") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /advmath <HOMOLOGY: ... | SNF: ... | LINALG: ... | GROEBNER: ...>");
+                println!("  예: /advmath HOMOLOGY: klein");
+                println!("  예: /advmath LINALG: [[2, 1], [1, 2]]");
+                println!("  예: /advmath GROEBNER: ideal(x^2 - y, x*y - 1) member(x^3 - 1)");
+                continue;
+            }
+            match brain.solve_advanced_math(rest) {
+                Ok(res) => {
+                    println!(
+                        "[박사급 수학 검증: {}] 상태={} | PAM={} | PPL1={}",
+                        res.category,
+                        if res.accepted { "VERIFIED(PASS)" } else { "REJECTED(PPL1)" },
+                        format_q8(res.pam_q8),
+                        format_q8(res.ppl1_q8)
+                    );
+                    println!("  └ 결과: {}", res.answer);
+                }
+                Err(err) => println!("[박사급 수학 파싱 오류] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/advphys") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /advphys <LAGRANGIAN: ... | TENSOR: ...>");
+                println!("  예: /advphys LAGRANGIAN: 1/2*m*dq^2 - 1/2*k*q^2");
+                println!("  예: /advphys LAGRANGIAN: 1/2*m*dq^2");
+                println!("  예: /advphys TENSOR: S^{{mu,nu}} * A_{{mu,nu}} == 0");
+                continue;
+            }
+            match brain.solve_advanced_physics(rest) {
+                Ok(res) => {
+                    println!(
+                        "[박사급 물리 검증: {}] 상태={} | PAM={} | PPL1={}",
+                        res.category,
+                        if res.accepted { "VERIFIED(PASS)" } else { "REJECTED(PPL1)" },
+                        format_q8(res.pam_q8),
+                        format_q8(res.ppl1_q8)
+                    );
+                    println!("  └ 결과: {}", res.answer);
+                }
+                Err(err) => println!("[박사급 물리 파싱 오류] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/conjecture") {
+            let rounds = rest
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|&r| r > 0)
+                .unwrap_or(6);
+            let rep = brain.sleep_conjecture(rounds);
+            println!("{}", rep.format_summary());
+            for lem in &rep.new_lemmas {
+                println!(
+                    "  └ [신규 정리 | {}] {} => {}",
+                    lem.backend, lem.statement, lem.conclusion
+                );
+            }
+            continue;
+        }
+
         if let Some(rest) = trimmed.strip_prefix("/cycle") {
             let rest = rest.trim();
             if rest.is_empty() {
@@ -77,7 +191,7 @@ fn main() {
             }
             let rep = brain.cognitive_cycle(rest);
             println!(
-                "=== [통합 인지 사이클 v0.5] 입력=\"{}\" (도메인={}) ===",
+                "=== [통합 인지 사이클 v0.6] 입력=\"{}\" (도메인={}) ===",
                 rep.input,
                 domain_tag_label(rep.domain_tag)
             );
@@ -131,6 +245,13 @@ fn main() {
                 if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
             );
             println!("     답변: {}", rep.answer);
+            if let Some(bu) = &rep.broca_utterance {
+                println!(
+                    "     브로카 발화: \"{}\" (복원도={}/256)",
+                    bu,
+                    rep.broca_fidelity_q8.unwrap_or(0)
+                );
+            }
             if let Some(exp) = &rep.explanation {
                 println!("     설명: {exp}");
             }
@@ -334,7 +455,7 @@ fn main() {
                 .unwrap_or(24);
             let report = brain.sleep_consolidate(cycles);
             println!(
-                "[수면 압축 완료] cycles={} | 재생 에피소드={} | 해마 {} -> {} | CA3 리플={} (소뇌승격 +{}) | 피로초기화={} | 활성 시냅스 {} -> {} (가지치기 -{}) | 영구 고정 시냅스 {} -> {} | 고정 어휘={} | 고정 정리=+{} | Ch24={}",
+                "[수면 압축 완료] cycles={} | 재생 에피소드={} | 해마 {} -> {} | CA3 리플={} (소뇌승격 +{}) | 피로초기화={} | 브로카고정={} (가지치기 -{}) | 활성 시냅스 {} -> {} (가지치기 -{}) | 영구 고정 시냅스 {} -> {} | 고정 어휘={} | 고정 정리=+{} | Ch24={}",
                 report.cycles,
                 report.episodes_replayed,
                 report.hippocampus_before,
@@ -342,6 +463,8 @@ fn main() {
                 report.ca3_ripples_replayed,
                 report.cerebellum_macros_compiled,
                 report.bg_fatigue_reset,
+                report.broca_consolidated,
+                report.broca_pruned,
                 report.synapses_before,
                 report.synapses_after,
                 report.pruned_count,
@@ -457,8 +580,14 @@ fn parse_ingest_args(rest: &str) -> (&str, usize) {
 fn print_help() {
     println!("사용 가능한 명령:");
     println!("  <문장>                    : 실시간 어휘·관계 학습, 토러스 회상 및 Epistemic Hunger 옹알이");
-    println!("  /cycle <입력>             : v0.5 통합 인지 사이클 (Thalamus -> Hippocampus CA3 -> Cerebellum -> BasalGanglia -> 검증/피드백)");
-    println!("  /brain                    : v0.5 4대 회로(시상 이득, 해마 CA3 엔그램, 소뇌 매크로/적중률, 기저핵 Go/No-Go) 요약 출력");
+    println!("  /cycle <입력>             : v0.6 통합 인지 사이클 (Thalamus -> Hippocampus CA3 -> Cerebellum -> BasalGanglia -> Broca/Ports)");
+    println!("  /brain                    : v0.6 5대 회로(시상, 해마 CA3, 소뇌, 기저핵 Go/No-Go, 브로카 영역) 요약 출력");
+    println!("  /babble [rounds]          : 브로카 궁상속 자가 청취(Arcuate Fasciculus) 옹알이 수렴 훈련");
+    println!("  /referential [rounds]     : 2-피질 의사소통 게임 (화자 Broca 1D 발화 -> 청자 Wernicke 목표 식별)");
+    println!("  /speak                    : BasalGanglia::BrocaSpeak 직결로 현재 L4 생각/정리를 브로카 1D 토큰 열로 발화");
+    println!("  /advmath <식>             : 박사급 수학 포트 (HOMOLOGY:/SNF:, LINALG:, GROEBNER:)");
+    println!("  /advphys <식>             : 박사급 물리 포트 (LAGRANGIAN: 오일러-라그랑주·뇌터, TENSOR: 아인슈타인 인덱스·대칭성)");
+    println!("  /conjecture [rounds]      : 자율 추측 생성 + Lean 4 / BuiltinExact 검증 -> 정리·소뇌·해마 CA3 영구 편입");
     println!("  + / -                     : 최근 128스텝 Eligibility Trace에 PAM 보상(+) 또는 PPL1 억제(-) 소급 적용");
     println!("  /math <문제>              : 기호 미분(diff), 다항식 방정식, 유리수 대수 증명(prove), 소수/합동 추론");
     println!("  /physics <공식/시나리오>  : SI 차원 정합 검사(F==m*a, E==m*v^2/2), 탄성충돌(collision), 심플렉틱 진동자(oscillator)");
@@ -467,16 +596,16 @@ fn print_help() {
     println!("  /verify <문제>            : Zero-Hallucination 자기검증 추론 (방정식/수식/seq:/logic:/maze)");
     println!("  /merge <json_경로>        : 다른 도메인 학습 피질 JSON의 영구고정 시냅스 및 정리를 충돌 없이 병합");
     println!("  /puzzle                   : 수열 패턴 · 5x5 미로 Mental Rollout · 논리 연쇄 추론 테스트");
-    println!("  /sleep [cycles]           : 수면 재생·가지치기·CA3 리플·소뇌 승격·피로 초기화 실행 (기본 24사이클)");
+    println!("  /sleep [cycles]           : 수면 재생·가지치기·CA3 리플·소뇌 승격·브로카 고정·피로 초기화 실행");
     println!("  /stats                    : 4계층 예측 오차, 12소수 토러스 엔트로피, 활성/고정 시냅스, L4 트리, 정리, 메모리 출력");
     println!("  /calc <수식>              : SensoryMotorPort 정수 계산기 도구 실행 (예: /calc (17 + 23) * 3)");
     println!("  /save <경로>              : 전체 인지 커널 상태를 JSON으로 저장");
-    println!("  /load <경로>              : JSON에서 인지 커널 상태 복원 (v0.1~v0.4 하위 호환)");
+    println!("  /load <경로>              : JSON에서 인지 커널 상태 복원 (v0.1~v0.5 하위 호환)");
     println!("  /quit                     : CLI 종료");
 }
 
 fn print_brain_circuits(brain: &GearCortex) {
-    println!("=== gear-cortex v0.5 통합 인지 회로 상태 (/brain) ===");
+    println!("=== gear-cortex v0.6 통합 인지 회로 상태 (/brain) ===");
     let th = &brain.thalamus;
     let gains: Vec<String> = CognitiveChannel::ALL
         .iter()
@@ -547,6 +676,21 @@ fn print_brain_circuits(brain: &GearCortex) {
         if bg.verify_ch24() { "STABLE" } else { "UNSTABLE" }
     );
     println!("    └ 전략 평균 Go/No-Go: {}", weights_str.join(" | "));
+
+    let br = &brain.broca;
+    println!(
+        "  [5. Broca Area]     구문시냅스={}/2048 (영구고정={}) | 발화={}회 | 자가청취통과={}/{} | 최근복원도={}/256 | Ch24={}",
+        br.motor_syntax_synapses.len(),
+        br.consolidated_count(),
+        br.total_utterances,
+        br.passed_self_listens,
+        br.total_self_listens,
+        br.last_fidelity_q8,
+        if br.verify_ch24() { "STABLE" } else { "UNSTABLE" }
+    );
+    if !br.last_utterance.is_empty() {
+        println!("    └ 최근 창발 발화: \"{}\"", br.last_utterance);
+    }
 }
 
 fn print_stats(brain: &GearCortex) {

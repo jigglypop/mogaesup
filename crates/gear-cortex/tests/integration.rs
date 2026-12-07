@@ -10,6 +10,11 @@
 //! 7. `CompositionalDecoder` & `/explain` multi-sentence natural-language reasoning tree explainer.
 //! 8. Streaming corpus ingestion, multi-cortex merge, `SensoryMotorPort`, and zero-float/zero-unsafe audit.
 
+use gear_cortex::advanced_math::{
+    analyze_linalg, compute_homology, evaluate_groebner, parse_int_matrix, parse_multipoly,
+    parse_rat_matrix, smith_normal_form, AdvancedMathPort,
+};
+use gear_cortex::advanced_physics::{analyze_lagrangian, verify_tensor_expr, AdvancedPhysicsPort};
 use gear_cortex::basal_ganglia::{
     compute_state_bucket, BasalGanglia, CognitiveStrategy, BG_MAX_FATIGUE_Q8, BG_MAX_WEIGHT_Q8,
 };
@@ -30,6 +35,7 @@ use gear_cortex::math_port::{parse_poly, Rational, SymbolicMathPort};
 use gear_cortex::physics_port::{
     eval_dim_expr, DimVec, PhysicsPort, SymplecticOscillator, SymplecticState,
 };
+use gear_cortex::prover_port::{Lean4ProverPort, ProverBackend};
 use gear_cortex::reason::GridMaze;
 use gear_cortex::thalamus::{
     CognitiveChannel, ThalamusRouter, THALAMUS_GAIN_MAX_Q8, THALAMUS_GAIN_MIN_Q8,
@@ -896,8 +902,8 @@ fn strict_zero_floating_point_and_zero_unsafe_source_audit() {
         }
     }
     assert!(
-        checked_files >= 15,
-        "expected at least 15 src/*.rs files (v0.5 including thalamus, hippocampus, cerebellum, basal_ganglia), checked {checked_files}"
+        checked_files >= 19,
+        "expected at least 19 src/*.rs files (v0.6 including broca, advanced_math, advanced_physics, prover_port), checked {checked_files}"
     );
 }
 
@@ -1179,4 +1185,300 @@ fn basal_ganglia_go_nogo_adaptation_and_serde_compat() {
     assert_eq!(v05_restored.cerebellum.macros.len(), 1);
     assert!(!v05_restored.hippocampus_ca3.engrams.is_empty());
     assert!(v05_restored.thalamus.total_routes >= 2);
+}
+
+#[test]
+fn broca_self_listening_convergence_and_basal_ganglia_hook() {
+    let mut brain = GearCortex::new(606_001);
+
+    // 1. Arcuate Fasciculus self-listening babble training raises fidelity_q8 cleanly!
+    let rep = brain.babble_train(48);
+    assert!(rep.all_ch24_stable);
+    assert!(
+        rep.late_avg_fidelity_q8 > rep.early_avg_fidelity_q8,
+        "expected late fidelity > early fidelity: {rep:?}"
+    );
+    assert!(rep.pass_count > 0);
+    assert!(!brain.broca.motor_syntax_synapses.is_empty());
+
+    // 2. BasalGanglia organically routes "발화" to CognitiveStrategy::BrocaSpeak, executing BrocaArea!
+    let cycle = brain.cognitive_cycle("발화");
+    assert!(cycle.all_ch24_stable);
+    assert_eq!(cycle.strategy.selected, CognitiveStrategy::BrocaSpeak);
+    assert!(cycle.broca_utterance.as_deref().is_some_and(|s| !s.is_empty()));
+    assert!(
+        brain.basal_ganglia.strategy_counts[CognitiveStrategy::BrocaSpeak.index()] > 0,
+        "BasalGanglia BrocaSpeak counter must increment"
+    );
+    assert_ne!(
+        brain.thalamus.channel_gains_q8[CognitiveChannel::Broca.index()],
+        256,
+        "Thalamus Broca channel gain must receive PAM/PPL1 feedback"
+    );
+
+    // 3. Sleep Replay consolidates high-fidelity Broca syntax synapses & survives JSON roundtrip!
+    let sleep = brain.sleep_consolidate(16);
+    assert!(sleep.all_ch24_stable);
+    assert!(sleep.broca_consolidated > 0);
+    assert!(brain.broca.consolidated_count() > 0);
+
+    let json = brain.to_json().expect("serialize v0.6 brain");
+    let restored = GearCortex::from_json(&json).expect("deserialize v0.6 brain");
+    assert_eq!(brain, restored);
+    assert_eq!(
+        restored.broca.consolidated_count(),
+        brain.broca.consolidated_count()
+    );
+
+    // Backward compatibility: v0.5 JSON lacking `broca` restores cleanly with Ch24 defaults.
+    let v05_only_json = r#"{"cortex":{"tick":555},"sleep_sessions":2}"#;
+    let legacy = GearCortex::from_json(v05_only_json).expect("v0.5 JSON backward compat");
+    assert_eq!(legacy.cortex.tick, 555);
+    assert!(legacy.broca.verify_ch24());
+    assert!(legacy.stats().all_ch24_stable);
+}
+
+#[test]
+fn broca_referential_game_two_cortex_convergence() {
+    let mut speaker = GearCortex::new(606_002);
+    let mut listener = GearCortex::new(606_003);
+
+    // Ground speaker with a verified math theorem & physics law before playing the referential game.
+    assert!(speaker.solve_math_str("diff 3*x^2 + 2*x").unwrap().verified);
+    assert!(speaker.solve_physics_str("E == m*c^2").unwrap().verified);
+    speaker.sleep_consolidate(12);
+
+    let rep = speaker.run_referential_game(&mut listener, 48);
+    assert!(rep.all_ch24_stable);
+    assert!(rep.num_targets >= 4);
+    assert!(
+        rep.late_success_pct > rep.early_success_pct || rep.late_success_pct >= 80,
+        "2-cortex referential game must converge to high late communication accuracy: {rep:?}"
+    );
+    assert!(
+        rep.late_success_pct >= 75,
+        "late success rate must reach >= 75%: {rep:?}"
+    );
+    assert!(rep.total_successes > 0);
+    assert!(!rep.sample_exchanges.is_empty());
+}
+
+#[test]
+fn advanced_math_snf_homology_linalg_groebner_exact() {
+    // 1. Exact integer Smith Normal Form (`diag(2, 6, 12)` classic benchmark).
+    let m_snf = parse_int_matrix("[[2, 4, 4], [-6, 6, 12], [10, -4, -16]]").unwrap();
+    let snf = smith_normal_form(&m_snf).unwrap();
+    assert_eq!(snf.invariant_factors, vec![2, 6, 12]);
+    assert_eq!(snf.rank, 3);
+    assert_eq!(snf.nullity, 0);
+
+    // 2. Chain complex Homology: Torus T^2 (beta_1=2), Sphere S^2 (beta_1=0), Klein bottle (beta_1=1, Z/2Z)!
+    let d1_torus = parse_int_matrix("[[0, 0]]").unwrap();
+    let d2_torus = parse_int_matrix("[[0], [0]]").unwrap();
+    let h_torus = compute_homology(&d1_torus, &d2_torus).unwrap();
+    assert_eq!(h_torus.betti_number, 2);
+    assert!(h_torus.torsion_factors.is_empty());
+
+    let d1_sphere = parse_int_matrix("[[1, -1], [-1, 1]]").unwrap();
+    let d2_sphere = parse_int_matrix("[[1], [1]]").unwrap();
+    let h_sphere = compute_homology(&d1_sphere, &d2_sphere).unwrap();
+    assert_eq!(h_sphere.betti_number, 0);
+    assert!(h_sphere.torsion_factors.is_empty());
+
+    let d1_klein = parse_int_matrix("[[0, 0]]").unwrap();
+    let d2_klein = parse_int_matrix("[[0], [2]]").unwrap();
+    let h_klein = compute_homology(&d1_klein, &d2_klein).unwrap();
+    assert_eq!(h_klein.betti_number, 1);
+    assert_eq!(h_klein.torsion_factors, vec![2]);
+
+    // Chain complex violation (`d1 * d2 != 0`) MUST be rejected via PPL1 (0% hallucination)!
+    let mut math_port = AdvancedMathPort::new();
+    let bad_chain = math_port.act(&MotorCommand {
+        kind: MotorKind::MathVerify,
+        text: Some("HOMOLOGY: d1=[[1, 0]] d2=[[1], [0]]".to_string()),
+        action_id: 0,
+        target_coord: None,
+        confidence: Gear16::ONE,
+    });
+    assert!(!bad_chain.accepted);
+    assert!(bad_chain.penalty_ppl1.raw() > 0);
+
+    // 3. Exact Rational Linear Algebra: Determinant, Rank, Nullspace, Characteristic Polynomial!
+    let upper3 = parse_rat_matrix("[[2, 1, 0], [0, 3, 1], [0, 0, 5]]").unwrap();
+    let la3 = analyze_linalg(&upper3).unwrap();
+    assert_eq!(la3.rank, 3);
+    assert_eq!(la3.determinant, Some(Rational::from_int(30)));
+    assert!(la3.nullspace.is_empty());
+    assert_eq!(la3.char_poly.as_deref(), Some("x^3 - 10*x^2 + 31*x - 30"));
+
+    let singular = parse_rat_matrix("[[1, 2, 3], [2, 4, 6], [0, 0, 0]]").unwrap();
+    let la_sing = analyze_linalg(&singular).unwrap();
+    assert_eq!(la_sing.rank, 1);
+    assert_eq!(la_sing.determinant, Some(Rational::ZERO));
+    assert_eq!(la_sing.nullspace.len(), 2);
+    // Verify A * v == 0 exactly for every nullspace basis vector!
+    for v in &la_sing.nullspace {
+        for row in &singular.data {
+            let mut dot = Rational::ZERO;
+            for (&a, &x) in row.iter().zip(v.iter()) {
+                dot = dot.checked_add(a.checked_mul(x).unwrap()).unwrap();
+            }
+            assert!(dot.is_zero());
+        }
+    }
+
+    // 4. Multivariate Groebner Basis over Q[x, y, z] & exact ideal membership!
+    let gens = vec![
+        parse_multipoly("x^2 - y").unwrap(),
+        parse_multipoly("x*y - 1").unwrap(),
+    ];
+    let in_q = parse_multipoly("x^3 - 1").unwrap();
+    let g_in = evaluate_groebner(&gens, Some(&in_q)).unwrap();
+    assert_eq!(g_in.in_ideal, Some(true));
+    assert_eq!(g_in.remainder.as_deref(), Some("0"));
+
+    let out_q = parse_multipoly("x + y").unwrap();
+    let g_out = evaluate_groebner(&gens, Some(&out_q)).unwrap();
+    assert_eq!(g_out.in_ideal, Some(false));
+    assert_ne!(g_out.remainder.as_deref(), Some("0"));
+
+    // 5. Integrated into cognitive_cycle -> Run 1 DeepL4Rollout compiles to Cerebellum -> Run 2 FastCerebellum!
+    let mut brain = GearCortex::new(606_004);
+    let c1 = brain.cognitive_cycle("HOMOLOGY: klein");
+    assert!(c1.verified);
+    assert_eq!(c1.strategy.selected, CognitiveStrategy::DeepL4Rollout);
+    assert!(c1.cerebellum_compiled);
+    assert!(c1.answer.contains("Z/2Z"));
+
+    let c2 = brain.cognitive_cycle("HOMOLOGY: klein");
+    assert!(c2.verified);
+    assert_eq!(c2.strategy.selected, CognitiveStrategy::FastCerebellum);
+    assert!(c2.fast_path_hit);
+}
+
+#[test]
+fn advanced_physics_lagrangian_noether_and_tensor_guard() {
+    // 1. Harmonic oscillator Lagrangian: `1/2*m*dq^2 - 1/2*k*q^2` => `m*ddq + k*q == 0`.
+    let sho = analyze_lagrangian("1/2*m*dq^2 - 1/2*k*q^2", Some("m*ddq + k*q == 0")).unwrap();
+    assert!(sho.verified);
+    assert!(!sho.cyclic_coordinate);
+    assert!(sho.noether_conserved_momentum.is_none());
+    assert!(sho.euler_lagrange_eq.contains("ddq"));
+    assert!(sho.euler_lagrange_eq.contains("k*q"));
+
+    // 2. Free particle Lagrangian: `1/2*m*dq^2` => cyclic coordinate q -> Noether momentum `p = m*dq = const`!
+    let free = analyze_lagrangian("1/2*m*dq^2", None).unwrap();
+    assert!(free.verified);
+    assert!(free.cyclic_coordinate);
+    assert_eq!(free.conjugate_momentum, "dq*m");
+    assert!(
+        free.noether_conserved_momentum
+            .as_deref()
+            .is_some_and(|s| s.contains("뇌터")),
+        "expected Noether momentum conservation: {free:?}"
+    );
+
+    // 3. Wrong claimed E-L equation MUST be rejected via PPL1!
+    let bad_sho = analyze_lagrangian("1/2*m*dq^2 - 1/2*k*q^2", Some("m*ddq - k*q == 0")).unwrap();
+    assert!(!bad_sho.verified);
+
+    // 4. Tensor algebra: Symmetric x Antisymmetric contraction vanishes identically (`== 0`)!
+    let t_zero = verify_tensor_expr("S^{mu,nu} * A_{mu,nu} == 0");
+    assert!(t_zero.valid);
+    assert!(t_zero.vanishes_by_symmetry);
+
+    let t_em = verify_tensor_expr("g_{a,b} * F^{a,b} == 0");
+    assert!(t_em.valid);
+    assert!(t_em.vanishes_by_symmetry);
+
+    let t_cov = verify_tensor_expr("T^{a}_{b} * V^{b} == W^{a}");
+    assert!(t_cov.valid);
+
+    // Illegal tensor expressions MUST be 100% rejected via PPL1!
+    let mut phys_port = AdvancedPhysicsPort::new();
+    for illegal in [
+        "TENSOR: S^{mu,nu} * A_{mu,nu} == 1",
+        "TENSOR: T^{a,a} * V_{a}",
+        "TENSOR: T^{a,b} * V^{b}",
+        "TENSOR: T^{a} == W^{b}",
+    ] {
+        let out = phys_port.act(&MotorCommand {
+            kind: MotorKind::PhysicsVerify,
+            text: Some(illegal.to_string()),
+            action_id: 0,
+            target_coord: None,
+            confidence: Gear16::ONE,
+        });
+        assert!(!out.accepted, "illegal tensor expression must be rejected: {illegal}");
+        assert!(out.penalty_ppl1.raw() > 0);
+    }
+
+    // 5. Integrated into cognitive_cycle -> 1st pass DeepL4Rollout, 2nd pass FastCerebellum!
+    let mut brain = GearCortex::new(606_005);
+    let p1 = brain.cognitive_cycle("TENSOR: S^{mu,nu} * A_{mu,nu} == 0");
+    assert!(p1.verified);
+    assert_eq!(p1.strategy.selected, CognitiveStrategy::DeepL4Rollout);
+    assert!(p1.cerebellum_compiled);
+
+    let p2 = brain.cognitive_cycle("TENSOR: S^{mu,nu} * A_{mu,nu} == 0");
+    assert!(p2.verified);
+    assert_eq!(p2.strategy.selected, CognitiveStrategy::FastCerebellum);
+    assert!(p2.fast_path_hit);
+}
+
+#[test]
+fn autonomous_conjecture_prover_to_cerebellum_and_broca() {
+    // 1. Verify BuiltinExact fallback backend directly (valid pass vs false PPL1 reject).
+    let mut offline_prover = Lean4ProverPort::builtin_only();
+    assert_eq!(offline_prover.backend, ProverBackend::BuiltinExact);
+    let ok_id = offline_prover.verify_statement("PROVE: (x + 4)^2 == x^2 + 8*x + 16");
+    assert!(ok_id.accepted);
+    assert_eq!(ok_id.backend, ProverBackend::BuiltinExact);
+    let bad_id = offline_prover.verify_statement("PROVE: (x + 4)^2 == x^2 + 16");
+    assert!(!bad_id.accepted);
+    assert!(bad_id.ppl1_q8 > 0);
+
+    // 2. Verify live auto-detected Lean4ProverPort (uses real Lean 4 when installed, else BuiltinExact).
+    let mut live_prover = Lean4ProverPort::new();
+    let live_ok = live_prover.verify_statement("MOD: 2^10 mod 17 == 4");
+    assert!(live_ok.accepted);
+    let live_bad = live_prover.verify_statement("MOD: 2^10 mod 17 == 5");
+    assert!(!live_bad.accepted);
+
+    // 3. Autonomous Sleep Conjecture discovery -> permanent lemmas + Cerebellum compile + CA3 verified + Broca speak!
+    let mut brain = GearCortex::new(606_006);
+    let conj = brain.sleep_conjecture(8);
+    assert!(conj.all_ch24_stable);
+    assert_eq!(conj.attempted, 8);
+    assert!(
+        conj.proved_count >= 5,
+        "autonomous conjecture engine must verify novel theorems: {conj:?}"
+    );
+    assert!(
+        conj.rejected_count >= 1,
+        "false adversarial conjecture probe must be rejected via PPL1: {conj:?}"
+    );
+    assert!(!conj.new_lemmas.is_empty());
+    assert!(brain.cortex.lemmas.len() >= conj.new_lemmas.len());
+    assert_eq!(conj.cerebellum_compiled, conj.proved_count);
+    assert_eq!(conj.ca3_verified_recorded, conj.proved_count);
+
+    // A newly discovered & compiled conjecture hits FastCerebellum immediately in cognitive_cycle!
+    let discovered_stmt = conj.new_lemmas[0].statement.clone();
+    let fast_check = brain.cognitive_cycle(&discovered_stmt);
+    assert!(fast_check.verified);
+    assert_eq!(
+        fast_check.strategy.selected,
+        CognitiveStrategy::FastCerebellum,
+        "conjecture compiled into Cerebellum must hit FastCerebellum: {fast_check:?}"
+    );
+    assert!(fast_check.fast_path_hit);
+
+    // Train Broca briefly & speak the newly discovered lemma via BasalGanglia::BrocaSpeak!
+    let btrain = brain.babble_train(16);
+    assert!(btrain.all_ch24_stable);
+    let spoken = brain.cognitive_cycle("발화");
+    assert!(spoken.all_ch24_stable);
+    assert_eq!(spoken.strategy.selected, CognitiveStrategy::BrocaSpeak);
+    assert!(spoken.broca_utterance.as_deref().is_some_and(|s| !s.is_empty()));
 }
