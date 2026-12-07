@@ -35,6 +35,15 @@ export class FlyPet {
      */
     static connectome_info_json(): string;
     /**
+     * v5.0 Conversational closed loop (`GearCortex::talk`) emitting emergent Broca Korean
+     * speech with Dual-Reward self-listening and automatic 1x Self-Repair.
+     */
+    cortex_talk(user_input: string): any;
+    /**
+     * v5.0 Export embedded `gear-cortex` v0.7 pet brain JSON separately from ~1.5 KB connectome JSON.
+     */
+    export_cortex_json(): string;
+    /**
      * Export compact ~1.5 KB JSON state (personalized KC->MBON weights + kinematics + params).
      */
     export_state_json(): string;
@@ -42,6 +51,10 @@ export class FlyPet {
      * Restore a pet brain directly from a previously exported ~1.5 KB JSON state string.
      */
     static from_state_json(state_json: string): FlyPet;
+    /**
+     * v5.0 Read compact live cognitive summary (active action, drives, peer bonding, Broca/CA3).
+     */
+    get_pet_cortex_summary(): any;
     /**
      * v4.1 Return JSON string describing neural knobs, 3D morphology, epistasis, generation & lineage.
      */
@@ -57,9 +70,18 @@ export class FlyPet {
      */
     hear_word(word_hash: number, raw_label: string): any;
     /**
+     * v5.0 Restore embedded `gear-cortex` v0.7 pet brain JSON with strict Ch24 clamping.
+     */
+    import_cortex_json(json: string): void;
+    /**
      * Restore personalized state from JSON previously exported via `export_state_json()`.
      */
     import_state_json(json: string): void;
+    /**
+     * v5.0 Initialize & lightly ground the embedded `gear-cortex` v0.7 pet brain (Thalamus,
+     * Basal Ganglia, Hippocampus CA3, Cerebellum, and 2-tier BrocaArea).
+     */
+    init_pet_cortex(): void;
     /**
      * Construct a new pet brain from `"dog"`, `"cat"`, or a `PetParams` JSON string.
      */
@@ -170,6 +192,11 @@ export class FlyPet {
      */
     step(dt: number, target_x: number, target_y: number, stim_strength: number, user_id_hash: number, action_code: number): any;
     /**
+     * v5.0 Step the embedded `gear-cortex` v0.7 pet cognitive kernel with live 3D island
+     * affordance sensors (ball, props, shallow water, grass/bush, curiosity novelty, peer dog).
+     */
+    step_pet_env(env_json: string): any;
+    /**
      * Extended v2 step accepting live toy `(toy_x, toy_y, toy_speed)` and food `(food_x, food_y, food_amount)` inputs.
      */
     step_v2(dt: number, owner_x: number, owner_y: number, stim_strength: number, user_id_hash: number, action_code: number, toy_x: number, toy_y: number, toy_speed: number, food_x: number, food_y: number, food_amount: number): any;
@@ -194,12 +221,17 @@ export interface InitOutput {
     readonly flypet_clicker_correct: (a: number) => [number, number, number];
     readonly flypet_clicker_reward: (a: number) => [number, number, number];
     readonly flypet_connectome_info_json: () => [number, number];
+    readonly flypet_cortex_talk: (a: number, b: number, c: number) => [number, number, number];
+    readonly flypet_export_cortex_json: (a: number) => [number, number];
     readonly flypet_export_state_json: (a: number) => [number, number];
     readonly flypet_from_state_json: (a: number, b: number) => [number, number, number];
+    readonly flypet_get_pet_cortex_summary: (a: number) => [number, number, number];
     readonly flypet_get_phenotype_json: (a: number) => [number, number];
     readonly flypet_hear_phrase: (a: number, b: number, c: number) => [number, number, number];
     readonly flypet_hear_word: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly flypet_import_cortex_json: (a: number, b: number, c: number) => [number, number];
     readonly flypet_import_state_json: (a: number, b: number, c: number) => [number, number];
+    readonly flypet_init_pet_cortex: (a: number) => void;
     readonly flypet_new: (a: number, b: number) => [number, number, number];
     readonly flypet_new_custom: (a: number, b: number, c: number) => [number, number, number];
     readonly flypet_new_preset: (a: number, b: number, c: number) => [number, number, number];
@@ -224,6 +256,7 @@ export interface InitOutput {
     readonly flypet_spawn_primarch: (a: number) => number;
     readonly flypet_spawn_primarch_species: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly flypet_step: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly flypet_step_pet_env: (a: number, b: number, c: number) => [number, number, number];
     readonly flypet_step_v2: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
     readonly flypet_unlock_stage5: (a: number, b: number) => void;
     readonly flypet_vocab_json: (a: number) => [number, number];

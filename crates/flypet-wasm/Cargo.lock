@@ -18,6 +18,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "flypet-wasm"
 version = "0.1.0"
 dependencies = [
+ "gear-cortex",
  "serde",
  "serde-wasm-bindgen",
  "serde_json",
@@ -46,6 +47,14 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gear-cortex"
+version = "0.7.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

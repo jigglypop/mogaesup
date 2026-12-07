@@ -331,6 +331,47 @@ impl FlyPet {
         let res = self.core.clicker_correct();
         serde_wasm_bindgen::to_value(&res).map_err(|e| JsValue::from_str(&e.to_string()))
     }
+
+    /// v5.0 Initialize & lightly ground the embedded `gear-cortex` v0.7 pet brain (Thalamus,
+    /// Basal Ganglia, Hippocampus CA3, Cerebellum, and 2-tier BrocaArea).
+    pub fn init_pet_cortex(&mut self) {
+        let _ = self.core.ensure_pet_cortex();
+    }
+
+    /// v5.0 Step the embedded `gear-cortex` v0.7 pet cognitive kernel with live 3D island
+    /// affordance sensors (ball, props, shallow water, grass/bush, curiosity novelty, peer dog).
+    pub fn step_pet_env(&mut self, env_json: &str) -> Result<JsValue, JsValue> {
+        let decision = self
+            .core
+            .step_pet_env_json(env_json)
+            .map_err(|e| JsValue::from_str(&e))?;
+        serde_wasm_bindgen::to_value(&decision).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// v5.0 Conversational closed loop (`GearCortex::talk`) emitting emergent Broca Korean
+    /// speech with Dual-Reward self-listening and automatic 1x Self-Repair.
+    pub fn cortex_talk(&mut self, user_input: &str) -> Result<JsValue, JsValue> {
+        let res = self.core.cortex_talk(user_input);
+        serde_wasm_bindgen::to_value(&res).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// v5.0 Read compact live cognitive summary (active action, drives, peer bonding, Broca/CA3).
+    pub fn get_pet_cortex_summary(&mut self) -> Result<JsValue, JsValue> {
+        let summary = self.core.pet_cortex_summary();
+        serde_wasm_bindgen::to_value(&summary).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
+    /// v5.0 Export embedded `gear-cortex` v0.7 pet brain JSON separately from ~1.5 KB connectome JSON.
+    pub fn export_cortex_json(&self) -> String {
+        self.core.export_cortex_json()
+    }
+
+    /// v5.0 Restore embedded `gear-cortex` v0.7 pet brain JSON with strict Ch24 clamping.
+    pub fn import_cortex_json(&mut self, json: &str) -> Result<(), JsValue> {
+        self.core
+            .import_cortex_json(json)
+            .map_err(|e| JsValue::from_str(&e))
+    }
 }
 
 #[cfg(test)]

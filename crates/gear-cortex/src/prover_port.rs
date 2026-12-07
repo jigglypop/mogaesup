@@ -103,6 +103,13 @@ impl ConjectureReport {
 }
 
 /// Detect whether `lean` (default or an `elan`-installed `leanprover/lean4:*` toolchain) is executable.
+#[cfg(target_arch = "wasm32")]
+fn detect_lean4_toolchain() -> Option<Option<String>> {
+    None
+}
+
+/// Detect whether `lean` (default or an `elan`-installed `leanprover/lean4:*` toolchain) is executable.
+#[cfg(not(target_arch = "wasm32"))]
 fn detect_lean4_toolchain() -> Option<Option<String>> {
     if let Ok(out) = Command::new("lean").arg("--version").output() {
         if out.status.success() {

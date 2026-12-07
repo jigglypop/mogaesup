@@ -29,6 +29,7 @@ pub mod hippocampus;
 pub mod ingest;
 pub mod lang;
 pub mod math_port;
+pub mod pet_brain;
 pub mod physics_port;
 pub mod prover_port;
 pub mod reason;

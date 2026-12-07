@@ -105,6 +105,37 @@ export class FlyPet {
         }
     }
     /**
+     * v5.0 Conversational closed loop (`GearCortex::talk`) emitting emergent Broca Korean
+     * speech with Dual-Reward self-listening and automatic 1x Self-Repair.
+     * @param {string} user_input
+     * @returns {any}
+     */
+    cortex_talk(user_input) {
+        const ptr0 = passStringToWasm0(user_input, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_cortex_talk(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * v5.0 Export embedded `gear-cortex` v0.7 pet brain JSON separately from ~1.5 KB connectome JSON.
+     * @returns {string}
+     */
+    export_cortex_json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.flypet_export_cortex_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Export compact ~1.5 KB JSON state (personalized KC->MBON weights + kinematics + params).
      * @returns {string}
      */
@@ -133,6 +164,17 @@ export class FlyPet {
             throw takeFromExternrefTable0(ret[1]);
         }
         return FlyPet.__wrap(ret[0]);
+    }
+    /**
+     * v5.0 Read compact live cognitive summary (active action, drives, peer bonding, Broca/CA3).
+     * @returns {any}
+     */
+    get_pet_cortex_summary() {
+        const ret = wasm.flypet_get_pet_cortex_summary(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * v4.1 Return JSON string describing neural knobs, 3D morphology, epistasis, generation & lineage.
@@ -183,6 +225,18 @@ export class FlyPet {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * v5.0 Restore embedded `gear-cortex` v0.7 pet brain JSON with strict Ch24 clamping.
+     * @param {string} json
+     */
+    import_cortex_json(json) {
+        const ptr0 = passStringToWasm0(json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_import_cortex_json(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Restore personalized state from JSON previously exported via `export_state_json()`.
      * @param {string} json
      */
@@ -193,6 +247,13 @@ export class FlyPet {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * v5.0 Initialize & lightly ground the embedded `gear-cortex` v0.7 pet brain (Thalamus,
+     * Basal Ganglia, Hippocampus CA3, Cerebellum, and 2-tier BrocaArea).
+     */
+    init_pet_cortex() {
+        wasm.flypet_init_pet_cortex(this.__wbg_ptr);
     }
     /**
      * Construct a new pet brain from `"dog"`, `"cat"`, or a `PetParams` JSON string.
@@ -464,6 +525,21 @@ export class FlyPet {
      */
     step(dt, target_x, target_y, stim_strength, user_id_hash, action_code) {
         const ret = wasm.flypet_step(this.__wbg_ptr, dt, target_x, target_y, stim_strength, user_id_hash, action_code);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * v5.0 Step the embedded `gear-cortex` v0.7 pet cognitive kernel with live 3D island
+     * affordance sensors (ball, props, shallow water, grass/bush, curiosity novelty, peer dog).
+     * @param {string} env_json
+     * @returns {any}
+     */
+    step_pet_env(env_json) {
+        const ptr0 = passStringToWasm0(env_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_step_pet_env(this.__wbg_ptr, ptr0, len0);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }

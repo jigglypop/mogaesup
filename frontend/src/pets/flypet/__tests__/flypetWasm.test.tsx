@@ -24,6 +24,7 @@ import { FlyPetConnectomeControls } from '../FlyPetConnectomeControls';
 import {
   ACTION,
   FlyPetManager,
+  PET_ACTION,
   flyPetManager,
   formatMotorComboKo,
   hashUserId,
@@ -38,6 +39,19 @@ import {
   type ClickerResult,
   type FlyPetSnapshot,
 } from '../flypetClient';
+import {
+  GRASS_ZONES,
+  ISLAND_BALL_RADIUS,
+  ISLAND_PROPS,
+  IslandCuriosityGrid,
+  WATER_ZONE,
+  createInitialBallState,
+  inspectGrassProximity,
+  inspectNearestProp,
+  inspectWaterProximity,
+  kickIslandBallState,
+  stepIslandBallPhysics,
+} from '../../../saju/scene/petIslandEnv';
 import {
   Bone,
   BoxGeometry,
@@ -2240,5 +2254,148 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
 
     await fullView.unmount();
     flyPetManager.release('cortex-island', 'pet-1');
+  });
+
+  it('embeds real gear-cortex v0.7 Broca + affordances + social bonding + 3D island physics in WASM & UI', async () => {
+    // 1. Verify 3D island affordance physics: rolling/bouncing ball, water cove, grass zones, curiosity grid
+    const ball = createInitialBallState();
+    const limits = {
+      shoreRadiusAt: () => 22,
+      shoreMargin: 2.5,
+      rects: [{ minX: -3.7, maxX: 3.7, minZ: -6.2, maxZ: 1.0 }],
+      circles: [],
+    };
+    kickIslandBallState(ball, 1, 0.5, 4.0, 2.8, 'user', 0);
+    const startX = ball.x;
+    let peakY = ball.y;
+    for (let i = 0; i < 40; i++) {
+      stepIslandBallPhysics(ball, 0.03, limits, limits.rects);
+      if (ball.y > peakY) peakY = ball.y;
+    }
+    expect(ball.x).toBeGreaterThan(startX + 0.5);
+    expect(peakY).toBeGreaterThan(ISLAND_BALL_RADIUS + 0.15);
+
+    expect(inspectWaterProximity(WATER_ZONE.x, WATER_ZONE.z).inWater).toBe(true);
+    expect(inspectGrassProximity(GRASS_ZONES[0]!.x, GRASS_ZONES[0]!.z).inGrass).toBe(true);
+    expect(inspectNearestProp(ISLAND_PROPS[0]!.x, ISLAND_PROPS[0]!.z).prop.kind).toBe(1);
+
+    const grid = new IslandCuriosityGrid();
+    const initialNovelty = grid.observe(0, 4, 0.5);
+    let visitedNovelty = initialNovelty;
+    for (let i = 0; i < 12; i++) visitedNovelty = grid.observe(0, 4, 0.5);
+    expect(visitedNovelty).toBeLessThan(initialNovelty);
+    const [cx, cz] = grid.pickCuriousGoal(0, 4, limits, () => 0.42);
+    expect(Math.hypot(cx, cz - 4)).toBeGreaterThan(1.5);
+
+    // 2. Verify real gear-cortex v0.7 embedded inside WASM FlyPet: autonomous affordances, bonding, Broca talk & persistence
+    flyPetManager.acquire('v07-island', 'dog-1', { preset: 'dog', displayName: '보리' });
+    flyPetManager.step('v07-island', 'dog-1', { dt: 0.05, ownerX: 0, ownerY: 0, userIdHash: 11 });
+
+    // Trigger ball play affordance
+    const ballDec = flyPetManager.stepPetEnv(
+      'v07-island',
+      'dog-1',
+      { ball_dist: 0.35, ball_speed: 3.1, ball_interaction: true, allow_speak: true },
+      { force: true },
+    );
+    expect(ballDec).not.toBeNull();
+    expect(ballDec!.all_ch24_stable).toBe(true);
+    expect(ballDec!.ca3_engrams).toBeGreaterThan(0);
+    expect(ballDec!.broca_synapses).toBeGreaterThan(0);
+
+    // Trigger shallow water wading & grass sniffing affordances
+    const waterDec = flyPetManager.stepPetEnv(
+      'v07-island',
+      'dog-1',
+      { in_water: true, water_dist: 0, novelty: 0.85, allow_speak: true },
+      { force: true },
+    );
+    expect(waterDec?.all_ch24_stable).toBe(true);
+    const grassDec = flyPetManager.stepPetEnv(
+      'v07-island',
+      'dog-1',
+      { in_grass: true, grass_dist: 0, novelty: 0.9, allow_speak: true },
+      { force: true },
+    );
+    expect(grassDec?.all_ch24_stable).toBe(true);
+
+    // Accumulate peer dog social bonding across multiple encounters
+    let bondStart = 0;
+    let bondEnd = 0;
+    for (let i = 0; i < 6; i++) {
+      const socialDec = flyPetManager.stepPetEnv(
+        'v07-island',
+        'dog-1',
+        {
+          peer_id_hash: 777123,
+          peer_dist: 0.85,
+          peer_activity: PET_ACTION.BALL_PLAY,
+          peer_interaction: true,
+          allow_speak: true,
+        },
+        { force: true },
+      );
+      if (i === 0) bondStart = socialDec?.peer_bond_q8 ?? 0;
+      bondEnd = socialDec?.peer_bond_q8 ?? 0;
+      expect(socialDec?.all_ch24_stable).toBe(true);
+    }
+    expect(bondEnd).toBeGreaterThan(bondStart);
+    expect(bondEnd).toBeGreaterThan(20);
+
+    // Real Broca v0.7 /talk closed loop updates synapses & emits emergent Korean speech
+    const talkRes = flyPetManager.talkWithCortex('v07-island', 'dog-1', '공 굴리면서 물놀이 같이 하자');
+    expect(talkRes).not.toBeNull();
+    expect(talkRes!.utterance.trim().length).toBeGreaterThan(0);
+    expect(talkRes!.all_ch24_stable).toBe(true);
+    expect(talkRes!.broca_synapses).toBeGreaterThan(0);
+
+    // Freeform conversation uses embedded Broca v0.7 & kicks ball on play intent
+    const kickBefore = flyPetManager.getBallKickSeq('v07-island', 'dog-1');
+    const chatPlay = await converseWithIslandPet({
+      islandId: 'v07-island',
+      petId: 'dog-1',
+      species: 'dog',
+      petName: '보리',
+      utterance: '공 굴리고 같이 놀자!',
+      langMode: 'pure',
+      isOwner: true,
+      userId: 'u-1',
+    });
+    expect(chatPlay?.reply.text.trim().length).toBeGreaterThan(0);
+    expect(flyPetManager.getBallKickSeq('v07-island', 'dog-1')).toBeGreaterThan(kickBefore);
+
+    // Left pet panel renders live cognitive pills + kick-ball + peer invite controls cleanly
+    let peerToggled = false;
+    const view = await mount(
+      <FlyPetConnectomeControls
+        islandId="v07-island"
+        petId="dog-1"
+        breed="시바견"
+        species="dog"
+        petName="보리"
+        userId="u-1"
+        defaultLangMode="pure"
+        fullPanel
+        peerActive={false}
+        onTogglePeer={() => {
+          peerToggled = true;
+        }}
+      />,
+    );
+    expect(view.container.querySelector('[data-cortex-action]')).not.toBeNull();
+    expect(view.container.querySelector('[data-cortex-broca]')).not.toBeNull();
+    expect(view.container.querySelector('[data-flypet-v2="kick-ball"]')).not.toBeNull();
+    expect(view.container.querySelector('[data-interact-peer-toggle]')).not.toBeNull();
+
+    const seqBeforeClick = flyPetManager.getBallKickSeq('v07-island', 'dog-1');
+    await act(async () => {
+      view.container.querySelector<HTMLButtonElement>('[data-flypet-v2="kick-ball"]')!.click();
+      view.container.querySelector<HTMLButtonElement>('[data-interact-peer-toggle]')!.click();
+    });
+    expect(flyPetManager.getBallKickSeq('v07-island', 'dog-1')).toBeGreaterThan(seqBeforeClick);
+    expect(peerToggled).toBe(true);
+
+    await view.unmount();
+    flyPetManager.release('v07-island', 'dog-1');
   });
 });

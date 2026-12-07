@@ -8,6 +8,9 @@ use std::collections::VecDeque;
 use std::f64::consts::PI;
 use std::sync::OnceLock;
 
+use gear_cortex::pet_brain::{
+    PetCognitionDecision, PetCognitiveKernel, PetCortexSummary, PetEnvSensors, PetTalkOutcome,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::connectome_data::{
@@ -1115,6 +1118,12 @@ pub struct FlyPetCore {
     word_motor_trigger: bool,
     clicker_pam_pulse: f64,
     clicker_ppl1_pulse: f64,
+
+    // v5.0: Embedded `gear-cortex` v0.7 pure-integer cognitive kernel (Thalamus, Basal Ganglia,
+    // Hippocampus CA3, Cerebellum & 2-tier BrocaArea), lazily grounded and persisted separately
+    // so `export_state_json()` stays strictly compact (~1.5 KB).
+    pub pet_cortex: Option<PetCognitiveKernel>,
+    pet_cortex_seed: u64,
 }
 
 impl FlyPetCore {
@@ -1279,6 +1288,8 @@ impl FlyPetCore {
             word_motor_trigger: false,
             clicker_pam_pulse: 0.0,
             clicker_ppl1_pulse: 0.0,
+            pet_cortex: None,
+            pet_cortex_seed: seed ^ 0x4745_4152_0007,
         }
     }
 
@@ -5078,6 +5089,151 @@ impl FlyPetCore {
             "ch24": ch24,
         })
         .to_string()
+    }
+
+    /// Ensure the embedded `gear-cortex` v0.7 pet cognitive kernel is initialized and lightly
+    /// grounded on pet-life Korean syntax (budgeted 16-round Broca warm-up).
+    pub fn ensure_pet_cortex(&mut self) -> &mut PetCognitiveKernel {
+        let seed = self.pet_cortex_seed;
+        self.pet_cortex
+            .get_or_insert_with(|| PetCognitiveKernel::new_grounded(seed))
+    }
+
+    /// Step the embedded `gear-cortex` v0.7 cognitive kernel using live 3D island affordance
+    /// sensors JSON, converting floats cleanly to Q8.8 pure-integer coordinates at the FFI boundary.
+    pub fn step_pet_env_json(&mut self, env_json: &str) -> Result<PetCognitionDecision, String> {
+        #[derive(Debug, Default, Deserialize)]
+        #[serde(default)]
+        struct EnvInput {
+            ball_dist: f64,
+            ball_speed: f64,
+            ball_interaction: bool,
+            prop_dist: f64,
+            prop_kind: u8,
+            prop_interaction: bool,
+            in_water: bool,
+            water_dist: f64,
+            in_grass: bool,
+            grass_dist: f64,
+            novelty: f64,
+            peer_id_hash: u32,
+            peer_dist: f64,
+            peer_activity: u8,
+            peer_interaction: bool,
+            owner_dist: f64,
+            user_talk_salience: f64,
+            allow_speak: bool,
+        }
+
+        let input: EnvInput = serde_json::from_str(env_json)
+            .map_err(|e| format!("invalid pet env json: {e}"))?;
+        let to_q8 = |v: f64, max_q8: i32| -> i32 {
+            if !v.is_finite() {
+                return max_q8;
+            }
+            ((v * 256.0).round() as i32).clamp(0, max_q8)
+        };
+        let sensors = PetEnvSensors {
+            hunger_q8: to_q8(self.hunger, 256),
+            fatigue_q8: to_q8(self.sleep_pressure, 256),
+            ball_dist_q8: if input.ball_dist <= 0.0 && !input.ball_interaction {
+                4096
+            } else {
+                to_q8(input.ball_dist, 4096)
+            },
+            ball_speed_q8: to_q8(input.ball_speed, 1024),
+            ball_interaction: input.ball_interaction,
+            prop_dist_q8: if input.prop_kind == 0 {
+                4096
+            } else {
+                to_q8(input.prop_dist, 4096)
+            },
+            prop_kind: input.prop_kind,
+            prop_interaction: input.prop_interaction,
+            in_water: input.in_water,
+            water_dist_q8: if input.in_water {
+                0
+            } else if input.water_dist <= 0.0 {
+                4096
+            } else {
+                to_q8(input.water_dist, 4096)
+            },
+            in_grass: input.in_grass,
+            grass_dist_q8: if input.in_grass {
+                0
+            } else if input.grass_dist <= 0.0 {
+                4096
+            } else {
+                to_q8(input.grass_dist, 4096)
+            },
+            novelty_q8: to_q8(input.novelty, 256),
+            peer_id_hash: input.peer_id_hash,
+            peer_dist_q8: if input.peer_id_hash == 0 {
+                4096
+            } else {
+                to_q8(input.peer_dist, 4096)
+            },
+            peer_activity: input.peer_activity,
+            peer_interaction: input.peer_interaction,
+            owner_dist_q8: if input.owner_dist <= 0.0 {
+                4096
+            } else {
+                to_q8(input.owner_dist, 4096)
+            },
+            user_talk_salience_q8: to_q8(input.user_talk_salience, 256),
+        };
+
+        let decision = self
+            .ensure_pet_cortex()
+            .step_pet_cognition(&sensors, input.allow_speak);
+
+        // Synchronize emergent peer bond & positive PAM gently back into the connectome runtime.
+        if decision.peer_bond_q8 > 0 {
+            let bond_f = (decision.peer_bond_q8 as f64) / 256.0;
+            self.peer_bond = self.peer_bond.max(bond_f).clamp(0.0, 1.0);
+        }
+        if decision.pam_q8 > 0 {
+            let boost = ((decision.pam_q8 as f64) / 256.0) * 0.25;
+            self.clicker_pam_pulse = self.clicker_pam_pulse.max(boost);
+        }
+
+        Ok(decision)
+    }
+
+    /// Run the real `gear-cortex` v0.7 `/talk` closed loop (`cognitive_cycle` -> 2-tier Broca ->
+    /// Dual-Reward self-listening -> Self-Repair -> Hippocampus CA3 update).
+    pub fn cortex_talk(&mut self, user_input: &str) -> PetTalkOutcome {
+        let outcome = self.ensure_pet_cortex().talk_to_pet(user_input, None);
+        if outcome.passed {
+            self.clicker_pam_pulse = self.clicker_pam_pulse.max(0.22);
+        }
+        outcome
+    }
+
+    /// Compact read-only telemetry summary of the embedded `gear-cortex` v0.7 pet kernel.
+    pub fn pet_cortex_summary(&mut self) -> PetCortexSummary {
+        self.ensure_pet_cortex().summary()
+    }
+
+    /// Export the embedded `gear-cortex` v0.7 pet brain as standalone JSON (persisted separately
+    /// from the ~1.5 KB connectome snapshot).
+    pub fn export_cortex_json(&self) -> String {
+        match &self.pet_cortex {
+            Some(c) => serde_json::to_string(c).unwrap_or_else(|_| "{}".to_string()),
+            None => String::new(),
+        }
+    }
+
+    /// Restore the embedded `gear-cortex` v0.7 pet brain from JSON (with Ch24 clamping).
+    pub fn import_cortex_json(&mut self, json: &str) -> Result<(), String> {
+        if json.trim().is_empty() || json.trim() == "{}" {
+            return Ok(());
+        }
+        let mut parsed: PetCognitiveKernel = serde_json::from_str(json)
+            .map_err(|e| format!("invalid pet cortex json: {e}"))?;
+        parsed.clamp_ch24();
+        self.pet_cortex = Some(parsed);
+        Ok(())
     }
 }
 

@@ -20,6 +20,8 @@ import {
   type FlyPetConnectomeInfo,
   type FlyPetPreset,
   type FlyPetSnapshot,
+  type PetCognitionDecision,
+  type PetCortexSummary,
   type PrimarchId,
 } from './flypetClient';
 import {
@@ -76,7 +78,7 @@ const ACTIONS: readonly { code: ActionCode; label: string; guestAllowed?: boolea
   { code: ACTION.STARTLE, label: '놀래키기' },
 ];
 
-const QUICK_PHRASES: readonly string[] = ['맘마', '이리와', '놀자', '산책', '기분 어때?'];
+const QUICK_PHRASES: readonly string[] = ['맘마', '이리와', '놀자', '물놀이', '산책', '기분 어때?'];
 
 export function FlyPetConnectomeControls({
   islandId,
@@ -194,7 +196,17 @@ export function FlyPetConnectomeControls({
     (): FlyPetSnapshot | null => flyPetManager.getSnapshot(islandId, petId),
     [islandId, petId],
   );
+  const getCortexSummary = useCallback(
+    (): PetCortexSummary | null => flyPetManager.getCortexSummary(islandId, petId),
+    [islandId, petId],
+  );
+  const getCortexDecision = useCallback(
+    (): PetCognitionDecision | null => flyPetManager.getCortexDecision(islandId, petId),
+    [islandId, petId],
+  );
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const cortexSummary = useSyncExternalStore(subscribe, getCortexSummary, getCortexSummary);
+  const cortexDecision = useSyncExternalStore(subscribe, getCortexDecision, getCortexDecision);
 
   const ensureReadyAndRun = (fn: () => void) => {
     const userHash = hashUserId(userId);
@@ -260,6 +272,23 @@ export function FlyPetConnectomeControls({
   const handleToyWiggle = () => {
     ensureReadyAndRun(() => {
       flyPetManager.wiggleToy(islandId, petId, 0.9, 0.4, 2600);
+    });
+  };
+
+  const handleKickBall = () => {
+    ensureReadyAndRun(() => {
+      flyPetManager.kickIslandBall(islandId, petId);
+      flyPetManager.stepPetEnv(
+        islandId,
+        petId,
+        {
+          ball_dist: 1.1,
+          ball_speed: 3.4,
+          ball_interaction: true,
+          allow_speak: true,
+        },
+        { force: true },
+      );
     });
   };
 
@@ -635,6 +664,20 @@ export function FlyPetConnectomeControls({
   // FULL ISLAND PANEL MODE: Complete FlyPet feature set in clean sub-tabs
   // -------------------------------------------------------------------------
   if (fullPanel) {
+    const activeCortexAction = cortexDecision?.action_label ?? cortexSummary?.action_label ?? null;
+    const livePeerBondPct = Math.round(
+      Math.max((cortexSummary?.max_peer_bond_q8 ?? 0) / 256, snap?.peer_bond ?? 0) * 100,
+    );
+    const liveBrocaUtterance =
+      replyText ?? (cortexSummary?.last_utterance?.trim() ? cortexSummary.last_utterance.trim() : null);
+    const liveBrocaTag = replyText
+      ? replySource === 'broca-llm'
+        ? '원격 LLM'
+        : replySource === 'broca-local'
+          ? '로컬 자연어'
+          : '브로카 v0.7'
+      : '자율 발화';
+
     return (
       <div className="flypet-embed is-full" data-flypet-key={`${islandId}.${petId}`} data-flypet-full>
         {/* Live status metrics strip */}
@@ -642,7 +685,7 @@ export function FlyPetConnectomeControls({
           <div className="flypet-full-metrics" data-flypet-metrics>
             <div className="flypet-full-status-row">
               <span className="flypet-embed-status">{moodLabel}</span>
-              <span className="flypet-genetics-meta">{stateLabel}</span>
+              <span className="flypet-genetics-meta">{activeCortexAction ?? stateLabel}</span>
               <span className="flypet-stage-badge" data-full-lang-stage>
                 {stageBadge}
               </span>
@@ -655,6 +698,13 @@ export function FlyPetConnectomeControls({
                 배변 {Math.round(bladderVal * 100)}%
               </span>
               <span>WTA {WTA_SLOT_LABELS[snap.wta_winner] ?? 'Owner'}</span>
+              {activeCortexAction && <span data-cortex-action>자율 {activeCortexAction}</span>}
+              {(peerActive || livePeerBondPct > 0) && <span data-cortex-bond>유대 {livePeerBondPct}%</span>}
+              {cortexSummary && (
+                <span data-cortex-broca>
+                  해마 {cortexSummary.ca3_engrams} · 브로카 {cortexSummary.broca_synapses}
+                </span>
+              )}
             </div>
           </div>
         )}
@@ -737,6 +787,15 @@ export function FlyPetConnectomeControls({
                   type="button"
                   className="mg-btn is-small"
                   disabled={disabled || ownerAbsent}
+                  data-flypet-v2="kick-ball"
+                  onClick={handleKickBall}
+                >
+                  공 굴리기
+                </button>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled || ownerAbsent}
                   data-flypet-v2="toy-throw"
                   onClick={handleToyThrow}
                 >
@@ -751,6 +810,18 @@ export function FlyPetConnectomeControls({
                 >
                   장난감 흔들기
                 </button>
+                {onTogglePeer && (
+                  <button
+                    type="button"
+                    className={peerActive ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                    aria-pressed={peerActive}
+                    disabled={disabled}
+                    data-interact-peer-toggle
+                    onClick={onTogglePeer}
+                  >
+                    {peerActive ? '친구 함께 중' : '친구 초대'}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={ownerAbsent ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
@@ -914,16 +985,10 @@ export function FlyPetConnectomeControls({
               </button>
             </form>
 
-            {replyText && (
+            {liveBrocaUtterance && (
               <div className="flypet-speech-bubble" role="status" data-flypet-speech>
-                <span>{replyText}</span>
-                <span className="flypet-speech-tag">
-                  {replySource === 'broca-llm'
-                    ? '원격 LLM'
-                    : replySource === 'broca-local'
-                      ? '로컬 자연어'
-                      : '순수 뇌'}
-                </span>
+                <span>{liveBrocaUtterance}</span>
+                <span className="flypet-speech-tag">{liveBrocaTag}</span>
               </div>
             )}
 

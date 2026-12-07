@@ -32,6 +32,7 @@ use gear_cortex::gear::{
 use gear_cortex::hippocampus::HippocampusCa3;
 use gear_cortex::lang::{attach_korean_particle, CausalLink, CompositionalDecoder, LanguageChannel};
 use gear_cortex::math_port::{parse_poly, Rational, SymbolicMathPort};
+use gear_cortex::pet_brain::{PetBehaviorAction, PetCognitiveKernel, PetEnvSensors};
 use gear_cortex::physics_port::{
     eval_dim_expr, DimVec, PhysicsPort, SymplecticOscillator, SymplecticState,
 };
@@ -1701,4 +1702,134 @@ fn v07_serde_backward_compat() {
     assert_eq!(restored.lang.word_trigrams.len(), brain.lang.word_trigrams.len());
     assert!(restored.broca.verify_ch24());
     assert!(restored.lang.verify_ch24());
+}
+
+#[test]
+fn pet_brain_affordances_social_bonding_and_broca_emergence() {
+    let mut pet = PetCognitiveKernel::new_grounded(808_001);
+    assert!(pet.grounded);
+    assert!(pet.verify_ch24());
+    let base_engrams = pet.cortex.hippocampus_ca3.engrams.len();
+    assert!(base_engrams >= 32, "pet syntax grounding must populate CA3 engrams");
+    assert!(!pet.cortex.broca.motor_syntax_synapses.is_empty());
+
+    // 1. Ball play affordance -> Basal Ganglia selects BallPlay, encodes CA3 memory & speaks via Broca!
+    let ball_sensors = PetEnvSensors {
+        ball_dist_q8: 128,   // 0.5m
+        ball_speed_q8: 384,  // rolling briskly
+        ball_interaction: true,
+        prop_dist_q8: 2048,
+        water_dist_q8: 2560,
+        grass_dist_q8: 2560,
+        peer_dist_q8: 4096,
+        owner_dist_q8: 1280,
+        novelty_q8: 96,
+        ..PetEnvSensors::default()
+    };
+    let d_ball = pet.step_pet_cognition(&ball_sensors, true);
+    assert!(d_ball.all_ch24_stable);
+    assert_eq!(d_ball.action, PetBehaviorAction::BallPlay);
+    assert!(d_ball.pam_q8 > 0);
+    assert!(
+        d_ball.broca_utterance.as_deref().is_some_and(|s| !s.is_empty()),
+        "ball play must emit emergent Broca speech: {d_ball:?}"
+    );
+    assert!(d_ball.broca_fluency_q8 >= 100);
+
+    // 2. Water & Grass exploration -> sensory attraction triggers WaterPlay / GrassSniff & CA3 encoding!
+    pet.speak_cooldown_ticks = 0;
+    let water_sensors = PetEnvSensors {
+        ball_dist_q8: 4096,
+        prop_dist_q8: 4096,
+        in_water: true,
+        water_dist_q8: 0,
+        grass_dist_q8: 3000,
+        peer_dist_q8: 4096,
+        owner_dist_q8: 2000,
+        novelty_q8: 160,
+        ..PetEnvSensors::default()
+    };
+    let d_water = pet.step_pet_cognition(&water_sensors, true);
+    assert!(d_water.all_ch24_stable);
+    assert_eq!(d_water.action, PetBehaviorAction::WaterPlay);
+    assert!(d_water.broca_utterance.as_deref().is_some_and(|s| !s.is_empty()));
+
+    pet.speak_cooldown_ticks = 0;
+    let grass_sensors = PetEnvSensors {
+        ball_dist_q8: 4096,
+        prop_dist_q8: 4096,
+        water_dist_q8: 3000,
+        in_grass: true,
+        grass_dist_q8: 0,
+        peer_dist_q8: 4096,
+        owner_dist_q8: 2000,
+        novelty_q8: 210,
+        ..PetEnvSensors::default()
+    };
+    let d_grass = pet.step_pet_cognition(&grass_sensors, true);
+    assert!(d_grass.all_ch24_stable);
+    assert_eq!(d_grass.action, PetBehaviorAction::GrassSniff);
+    assert!(d_grass.broca_utterance.as_deref().is_some_and(|s| !s.is_empty()));
+
+    // 3. Peer dog social bonding accumulates per-peer bond_q8 & transitions sniff -> follow!
+    let peer_id = 0xCAFE_1234u32;
+    let mut last_bond = 0;
+    let mut saw_follow = false;
+    for step in 0..10 {
+        if step == 8 {
+            pet.speak_cooldown_ticks = 0;
+        }
+        let social_sensors = PetEnvSensors {
+            ball_dist_q8: 3600,
+            prop_dist_q8: 3600,
+            water_dist_q8: 3600,
+            grass_dist_q8: 3600,
+            peer_id_hash: peer_id,
+            peer_dist_q8: 256, // 1.0m apart
+            peer_activity: PetBehaviorAction::RoamExplore.code(),
+            peer_interaction: true,
+            owner_dist_q8: 2000,
+            novelty_q8: 80,
+            ..PetEnvSensors::default()
+        };
+        let d_soc = pet.step_pet_cognition(&social_sensors, step == 8);
+        assert!(d_soc.all_ch24_stable);
+        last_bond = d_soc.peer_bond_q8;
+        if d_soc.social_sub_mode == "follow" {
+            saw_follow = true;
+        }
+    }
+    assert!(last_bond >= 96, "repeated peer interaction must grow bond_q8 >= 96: {last_bond}");
+    assert!(saw_follow, "bonded dog must transition into emergent follow behavior");
+
+    // 4. Rest consolidates CA3 experiences into Cerebellum habits; /talk closed loop updates Broca & CA3!
+    for _ in 0..4 {
+        let rest_sensors = PetEnvSensors {
+            fatigue_q8: 230,
+            ball_dist_q8: 4096,
+            prop_dist_q8: 4096,
+            water_dist_q8: 4096,
+            grass_dist_q8: 4096,
+            peer_dist_q8: 4096,
+            owner_dist_q8: 1600,
+            ..PetEnvSensors::default()
+        };
+        let d_rest = pet.step_pet_cognition(&rest_sensors, false);
+        assert!(d_rest.all_ch24_stable);
+    }
+    assert!(!pet.cortex.cerebellum.macros.is_empty());
+
+    let talk_res = pet.talk_to_pet("공놀이랑 물놀이 재밌었어?", None);
+    assert!(talk_res.all_ch24_stable);
+    assert!(!talk_res.utterance.is_empty());
+    assert!(talk_res.fidelity_q8 >= 100);
+    assert!(talk_res.fluency_q8 >= 100);
+
+    // 5. Full JSON round-trip preserves peer bonds, drives, CA3 engrams, and Broca synapses.
+    let json = serde_json::to_string(&pet).expect("serialize PetCognitiveKernel");
+    let restored: PetCognitiveKernel =
+        serde_json::from_str(&json).expect("deserialize PetCognitiveKernel");
+    assert_eq!(pet, restored);
+    assert!(restored.verify_ch24());
+    assert_eq!(restored.peer_bond_of(peer_id), last_bond);
 }

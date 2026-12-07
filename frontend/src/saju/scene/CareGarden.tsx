@@ -4,9 +4,11 @@ import { useFrame } from '@react-three/fiber';
 import {
   BoxGeometry,
   CanvasTexture,
+  DoubleSide,
   Group,
   Mesh,
   MeshBasicMaterial,
+  RingGeometry,
   SRGBColorSpace,
   SphereGeometry,
   Sprite,
@@ -16,12 +18,31 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
 import {
   ACTION,
+  PET_ACTION,
   flyPetManager,
   hashUserId,
   inferPresetFromBreed,
+  type PetCognitionDecision,
   type PetPhenotype,
   type PrimarchId,
 } from '../../pets/flypet/flypetClient';
+import {
+  createInitialBallState,
+  findNearestPeer,
+  GRASS_ZONES,
+  inspectGrassProximity,
+  inspectNearestProp,
+  inspectWaterProximity,
+  ISLAND_BALL_RADIUS,
+  ISLAND_BALL_START,
+  ISLAND_PROPS,
+  IslandCuriosityGrid,
+  kickIslandBallState,
+  stepIslandBallPhysics,
+  WATER_ZONE,
+  type IslandBallState,
+  type PeerWorldEntry,
+} from './petIslandEnv';
 import {
   clampPetToIsland,
   computeStandoffTarget,
@@ -471,6 +492,336 @@ function PeePad({ onRelieve }: { onRelieve?: () => void }) {
   );
 }
 
+const SPLASH_DROP_GEO = new SphereGeometry(0.032, 8, 6);
+const SPLASH_DROP_MAT = new MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.88, depthWrite: false });
+const SCENT_MOTE_GEO = new SphereGeometry(0.028, 8, 6);
+const SCENT_MOTE_MAT = new MeshBasicMaterial({ color: '#86efac', transparent: true, opacity: 0.86, depthWrite: false });
+const RIPPLE_GEO = new RingGeometry(0.18, 0.23, 24);
+const RIPPLE_MAT = new MeshBasicMaterial({
+  color: '#e0f2fe',
+  transparent: true,
+  opacity: 0.62,
+  depthWrite: false,
+  side: DoubleSide,
+});
+
+/** Physically rolling & bouncing play ball on the island meadow; clickable by user and kicked by dogs. */
+function IslandBall({
+  ballRef,
+  islandId,
+  activePetId,
+}: {
+  ballRef: RefObject<IslandBallState>;
+  islandId: string;
+  activePetId: string;
+}) {
+  const still = useStill();
+  const posGroup = useRef<Group>(null);
+  const spinGroup = useRef<Group>(null);
+
+  const build = useMemo(() => {
+    const b = new Builder(3701);
+    b.ball(ISLAND_BALL_RADIUS, [0, 0, 0], '#f97316', { rough: 0.42, detail: 16 });
+    b.cyl(ISLAND_BALL_RADIUS * 1.015, 0.044, [0, 0, 0], '#fff7ed', { rough: 0.45, sides: 18 });
+    b.ball(ISLAND_BALL_RADIUS * 0.46, [0, ISLAND_BALL_RADIUS * 0.72, 0], '#fde047', { rough: 0.45, detail: 12 });
+    return b.finish();
+  }, []);
+
+  useFrame(({ clock }, elapsed) => {
+    const g = posGroup.current;
+    const s = spinGroup.current;
+    const ball = ballRef.current;
+    if (!g || !s || !ball) return;
+    if (still) {
+      g.position.set(ISLAND_BALL_START[0], ISLAND_BALL_RADIUS, ISLAND_BALL_START[1]);
+      s.rotation.set(0, 0, 0);
+      return;
+    }
+    const uiSeq = flyPetManager.getBallKickSeq(islandId, activePetId);
+    if (uiSeq !== ball.lastUiKickSeq) {
+      ball.lastUiKickSeq = uiSeq;
+      const ang = (uiSeq * 1.9 + clock.elapsedTime * 0.7) % (Math.PI * 2);
+      kickIslandBallState(ball, Math.cos(ang), Math.sin(ang), 3.6, 2.8, 'user', clock.elapsedTime);
+    }
+    stepIslandBallPhysics(ball, elapsed, ISLAND_ROAM_LIMITS, HOUSE_RECTS);
+    g.position.set(ball.x, ball.y, ball.z);
+    s.rotation.set(ball.spinX, 0, ball.spinZ);
+  });
+
+  return (
+    <group
+      ref={posGroup}
+      position={[ISLAND_BALL_START[0], ISLAND_BALL_RADIUS, ISLAND_BALL_START[1]]}
+      userData={MOVING}
+      onClick={(event) => {
+        event.stopPropagation();
+        const ball = ballRef.current;
+        if (!ball) return;
+        const ang = Math.atan2(ball.z - CARE_YARD[1], ball.x - CARE_YARD[0]) + 0.85;
+        kickIslandBallState(ball, Math.cos(ang), Math.sin(ang), 3.7, 2.9, 'user', performance.now() / 1000);
+        flyPetManager.kickIslandBall(islandId, activePetId);
+      }}
+    >
+      <group ref={spinGroup}>
+        <Built build={build} origin={[ISLAND_BALL_START[0], ISLAND_BALL_RADIUS, ISLAND_BALL_START[1]]} />
+      </group>
+    </group>
+  );
+}
+
+/** Interactive yard affordance props: wooden stick, cozy cushion, and mossy meadow log. */
+function IslandProps({ propPulseRef }: { propPulseRef: RefObject<number[]> }) {
+  const still = useStill();
+  const refs = useRef<Array<Group | null>>([null, null, null]);
+
+  const stickBuild = useMemo(() => {
+    const b = new Builder(3705);
+    b.cyl(0.028, 0.54, [0, 0.032, 0], '#8b5a34', { top: 0.022, sides: 10, rough: 0.86 }, [0, 0.35, Math.PI / 2 - 0.06]);
+    b.cyl(0.017, 0.2, [0.1, 0.06, 0.06], '#7c4d2b', { top: 0.011, sides: 8, rough: 0.86 }, [0.55, 0.4, 0.95]);
+    b.ball(0.042, [0.16, 0.095, 0.11], '#65a30d', { scale: [1.4, 0.35, 0.85], detail: 8 });
+    return b.finish();
+  }, []);
+
+  const cushionBuild = useMemo(() => {
+    const b = new Builder(3706);
+    b.cyl(0.46, 0.09, [0, 0.045, 0], '#f1c6a8', { top: 0.43, sides: 20, rough: 0.92 });
+    b.ball(0.42, [0, 0.088, 0], '#f8dfd0', { scale: [1.0, 0.24, 1.0], detail: 16, rough: 0.94 });
+    b.ball(0.055, [0, 0.145, 0], '#d97757', { scale: [1, 0.45, 1], detail: 10, rough: 0.85 });
+    return b.finish();
+  }, []);
+
+  const logBuild = useMemo(() => {
+    const b = new Builder(3707);
+    b.cyl(0.14, 0.72, [0, 0.13, 0], '#6f4b32', { top: 0.125, sides: 14, rough: 0.92 }, [0, 0.22, Math.PI / 2]);
+    b.cyl(0.11, 0.74, [0, 0.13, 0], '#b88e65', { top: 0.105, sides: 12, rough: 0.85 }, [0, 0.22, Math.PI / 2]);
+    b.ball(0.085, [-0.12, 0.24, 0.05], '#5c9444', { scale: [1.6, 0.42, 1.1], detail: 10 });
+    b.ball(0.055, [0.16, 0.23, -0.04], '#70a84c', { scale: [1.3, 0.4, 1.0], detail: 10 });
+    return b.finish();
+  }, []);
+
+  const builds = [stickBuild, cushionBuild, logBuild];
+
+  useFrame(({ clock }, elapsed) => {
+    if (still) return;
+    const dt = Math.min(0.1, elapsed);
+    const pulses = propPulseRef.current;
+    const t = clock.elapsedTime;
+    for (let i = 0; i < ISLAND_PROPS.length; i++) {
+      const g = refs.current[i];
+      if (!g || !pulses) continue;
+      const p = pulses[i] ?? 0;
+      if (p > 0) {
+        pulses[i] = Math.max(0, p - dt * 1.45);
+        const wave = Math.sin(t * 22) * p;
+        if (i === 0) {
+          g.rotation.set(0, wave * 0.22, wave * 0.12);
+          g.position.y = Math.abs(wave) * 0.045;
+        } else if (i === 1) {
+          g.scale.set(1 + p * 0.06, 1 - p * 0.12, 1 + p * 0.06);
+        } else {
+          g.rotation.set(0, 0, wave * 0.08);
+        }
+      } else {
+        g.rotation.set(0, 0, 0);
+        g.position.y = 0;
+        g.scale.setScalar(1);
+      }
+    }
+  });
+
+  return (
+    <>
+      {ISLAND_PROPS.map((prop, idx) => (
+        <group
+          key={prop.id}
+          position={[prop.x, 0, prop.z]}
+          userData={MOVING}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (propPulseRef.current) propPulseRef.current[idx] = 1.0;
+          }}
+        >
+          <group
+            ref={(node) => {
+              refs.current[idx] = node;
+            }}
+          >
+            <Built build={builds[idx]!} origin={[prop.x, 0, prop.z]} />
+          </group>
+        </group>
+      ))}
+    </>
+  );
+}
+
+/** Shallow turquoise wading cove with river pebbles & live splash ripples when dogs paddle inside. */
+function ShallowWaterCove({
+  waterActivityRef,
+}: {
+  waterActivityRef: RefObject<{ level: number; x: number; z: number }>;
+}) {
+  const still = useStill();
+  const rippleRefs = useRef<Array<Mesh | null>>([null, null, null]);
+
+  const build = useMemo(() => {
+    const b = new Builder(3710);
+    const r = WATER_ZONE.radius;
+    // Sandy outer basin & shimmering translucent shallow pool
+    b.cyl(r + 0.24, 0.014, [0, 0.007, 0], '#d6c4a4', { top: r + 0.18, sides: 28, rough: 0.95, shadowless: true });
+    b.cyl(r, 0.022, [0, 0.014, 0], '#38bdf8', {
+      top: r * 0.98,
+      sides: 28,
+      rough: 0.14,
+      opacity: 0.62,
+      shadowless: true,
+    });
+    b.cyl(r * 0.62, 0.018, [0.15, 0.017, -0.1], '#7dd3fc', {
+      top: r * 0.58,
+      sides: 22,
+      rough: 0.12,
+      opacity: 0.45,
+      shadowless: true,
+    });
+    // River pebbles ringing the cove edge
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2 + (i % 3) * 0.09;
+      const pr = r + 0.05 + (i % 2) * 0.12;
+      const size = 0.09 + (i % 3) * 0.032;
+      b.ball(
+        size,
+        [Math.cos(ang) * pr, size * 0.32, Math.sin(ang) * pr],
+        i % 3 === 0 ? '#9ca3af' : i % 3 === 1 ? '#b5a897' : '#cbd5e1',
+        { scale: [1.35, 0.46, 0.95], detail: 10, rough: 0.85 },
+        [0, ang, 0],
+      );
+    }
+    return b.finish();
+  }, []);
+
+  useFrame(({ clock }, elapsed) => {
+    if (still) return;
+    const dt = Math.min(0.1, elapsed);
+    const act = waterActivityRef.current;
+    if (act && act.level > 0) {
+      act.level = Math.max(0, act.level - dt * 0.85);
+    }
+    const level = act?.level ?? 0;
+    const lx = act ? Math.max(-WATER_ZONE.radius * 0.6, Math.min(WATER_ZONE.radius * 0.6, act.x - WATER_ZONE.x)) : 0;
+    const lz = act ? Math.max(-WATER_ZONE.radius * 0.6, Math.min(WATER_ZONE.radius * 0.6, act.z - WATER_ZONE.z)) : 0;
+    const t = clock.elapsedTime;
+    const speed = 0.45 + level * 1.15;
+    rippleRefs.current.forEach((mesh, idx) => {
+      if (!mesh) return;
+      const phase = (t * speed + idx / 3) % 1;
+      const scale = 0.65 + phase * (1.8 + level * 2.8);
+      mesh.position.set(level > 0.05 ? lx : 0, 0.034, level > 0.05 ? lz : 0);
+      mesh.scale.set(scale, scale, 1);
+      mesh.visible = level > 0.04 || idx === 0;
+    });
+  });
+
+  return (
+    <group position={[WATER_ZONE.x, 0, WATER_ZONE.z]} userData={MOVING}>
+      <Built build={build} origin={[WATER_ZONE.x, 0, WATER_ZONE.z]} />
+      {[0, 1, 2].map((idx) => (
+        <mesh
+          key={idx}
+          ref={(node) => {
+            rippleRefs.current[idx] = node;
+          }}
+          geometry={RIPPLE_GEO}
+          material={RIPPLE_MAT}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, 0.034, 0]}
+          visible={false}
+        />
+      ))}
+    </group>
+  );
+}
+
+/** Swaying botanical grass & wildflower bush zones that rustle visibly when dogs sniff or roll inside. */
+function GrassBushZones({ grassRustleRef }: { grassRustleRef: RefObject<number[]> }) {
+  const still = useStill();
+  const groupRefs = useRef<Array<Group | null>>([]);
+
+  const builds = useMemo(
+    () =>
+      GRASS_ZONES.map((zone, zIdx) => {
+        const b = new Builder(3720 + zIdx * 11);
+        const r = zone.radius;
+        // Soft botanical grass ground patch
+        b.cyl(r, 0.012, [0, 0.006, 0], '#6ea84f', { top: r * 0.96, sides: 20, rough: 0.96, shadowless: true });
+        // Layered bush mounds & tall grass blades
+        for (let i = 0; i < 14; i++) {
+          const ang = (i / 14) * Math.PI * 2 + zIdx * 0.5;
+          const rad = 0.25 + ((i * 37) % 10) * 0.115;
+          const x = Math.cos(ang) * rad;
+          const z = Math.sin(ang) * rad;
+          const h = 0.22 + (i % 4) * 0.07;
+          b.cone(0.085 + (i % 3) * 0.02, h, [x, h * 0.5, z], i % 2 === 0 ? '#5c9444' : '#74b054', {
+            sides: 7,
+            rough: 0.92,
+          });
+        }
+        // Soft bush clusters & seasonal wildflower buds
+        const flowerColors = ['#fef08a', '#f9a8d4', '#e0e7ff'];
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + 0.35;
+          const rad = 0.42 + (i % 2) * 0.58;
+          const x = Math.cos(ang) * rad;
+          const z = Math.sin(ang) * rad;
+          b.ball(0.22 + (i % 2) * 0.06, [x, 0.16, z], i % 2 === 0 ? '#4f863b' : '#5f9a46', {
+            scale: [1.15, 0.78, 1.1],
+            detail: 10,
+            rough: 0.94,
+          });
+          b.ball(0.045, [x + 0.06, 0.31, z - 0.04], flowerColors[(i + zIdx) % flowerColors.length]!, {
+            detail: 8,
+            rough: 0.8,
+          });
+        }
+        return b.finish();
+      }),
+    [],
+  );
+
+  useFrame(({ clock }, elapsed) => {
+    if (still) return;
+    const dt = Math.min(0.1, elapsed);
+    const rustles = grassRustleRef.current;
+    const t = clock.elapsedTime;
+    GRASS_ZONES.forEach((_, idx) => {
+      const g = groupRefs.current[idx];
+      if (!g) return;
+      const cur = rustles?.[idx] ?? 0;
+      if (rustles && cur > 0) {
+        rustles[idx] = Math.max(0, cur - dt * 1.15);
+      }
+      const breeze = Math.sin(t * 1.6 + idx * 1.4) * 0.018;
+      const shake = cur > 0.02 ? Math.sin(t * 15 + idx) * 0.085 * cur : 0;
+      g.rotation.set(shake * 0.5, 0, breeze + shake);
+      g.scale.set(1 + cur * 0.04, 1 - cur * 0.03, 1 + cur * 0.04);
+    });
+  });
+
+  return (
+    <>
+      {GRASS_ZONES.map((zone, idx) => (
+        <group key={zone.id} position={[zone.x, 0, zone.z]} userData={MOVING}>
+          <group
+            ref={(node) => {
+              groupRefs.current[idx] = node;
+            }}
+          >
+            <Built build={builds[idx]!} origin={[zone.x, 0, zone.z]} />
+          </group>
+        </group>
+      ))}
+    </>
+  );
+}
+
 /** How a pet stands when nothing moves it: what a still scene shows. */
 const REST_POSE = createPose();
 /** What the motion layer is given while the engine has not loaded: a pet that only stands or walks. */
@@ -507,6 +858,11 @@ function RoamingPet({
   spawnSpot = PET_SPOT,
   petPosRef,
   worldPositionsRef,
+  worldPeersRef,
+  islandBallRef,
+  propPulseRef,
+  waterActivityRef,
+  grassRustleRef,
   isActive = true,
   onSelect,
 }: {
@@ -519,6 +875,11 @@ function RoamingPet({
   spawnSpot?: V3;
   petPosRef?: RefObject<readonly [number, number] | null>;
   worldPositionsRef: RefObject<Map<string, readonly [number, number]>>;
+  worldPeersRef: RefObject<Map<string, PeerWorldEntry>>;
+  islandBallRef: RefObject<IslandBallState>;
+  propPulseRef: RefObject<number[]>;
+  waterActivityRef: RefObject<{ level: number; x: number; z: number }>;
+  grassRustleRef: RefObject<number[]>;
   isActive?: boolean;
   onSelect?: () => void;
 }) {
@@ -707,8 +1068,12 @@ function RoamingPet({
   const body = useRef<Group>(null);
   const bubble = useRef<Sprite>(null);
   const hearts = useRef<Group>(null);
+  const splashDrops = useRef<Group>(null);
+  const scentMotes = useRef<Group>(null);
   const yard = useRef<Group>(null);
   const poseRef = useRef<SpeciesPose | null>(null);
+  const curiosityGrid = useMemo(() => new IslandCuriosityGrid(), [pet.id]);
+  const selfIdHash = useMemo(() => hashUserId(pet.id), [pet.id]);
   // The toy lies in the yard, or hangs from the mouth socket of whatever rig holds it.
   useEffect(() => {
     yard.current?.add(toy);
@@ -741,6 +1106,15 @@ function RoamingPet({
     bellyBlend: 0,
     cuddleBlend: 0,
     nudgeBlend: 0,
+    waterBlend: 0,
+    sniffBlend: 0,
+    lastBallKickSec: -10,
+    lastPropTouchSec: -10,
+    lastPeerTouchSec: -10,
+    propTargetIdx: selfIdHash % ISLAND_PROPS.length,
+    lastWalkerX: Number.NaN,
+    lastWalkerZ: Number.NaN,
+    walkerActiveTimer: 0,
     seed: (hashUserId(pet.id) % 997) + 17,
     prevFed: pet.fedToday,
     prevPat: pet.pattedToday,
@@ -749,11 +1123,20 @@ function RoamingPet({
 
   useEffect(() => {
     const map = worldPositionsRef.current;
+    const peers = worldPeersRef.current;
     map.set(pet.id, [spawnSpot[0], spawnSpot[2]]);
+    peers.set(pet.id, {
+      id: pet.id,
+      idHash: selfIdHash,
+      x: spawnSpot[0],
+      z: spawnSpot[2],
+      activity: PET_ACTION.ROAM,
+    });
     return () => {
       map.delete(pet.id);
+      peers.delete(pet.id);
     };
-  }, [pet.id, spawnSpot, worldPositionsRef]);
+  }, [pet.id, selfIdHash, spawnSpot, worldPositionsRef, worldPeersRef]);
 
   // React cheerfully when fed, patted, or when the garden plant is watered, forwarding pulses to FlyPet.
   useEffect(() => {
@@ -823,6 +1206,8 @@ function RoamingPet({
       inner.scale.setScalar(1);
       if (bubble.current) bubble.current.visible = false;
       if (hearts.current) hearts.current.visible = false;
+      if (splashDrops.current) splashDrops.current.visible = false;
+      if (scentMotes.current) scentMotes.current.visible = false;
       toy.visible = false;
       rig?.pose(REST_POSE, 0);
       return;
@@ -885,6 +1270,18 @@ function RoamingPet({
     const arrivalDist = standoffDist + 0.28;
     const distToOwner = walkerAt ? Math.hypot(walkerAt[0] - state.x, walkerAt[2] - state.z) : Infinity;
 
+    // Detect whether the player avatar is actively walking so the pet trots along when walking,
+    // yet freely explores/plays/splashes/bonds autonomously when the player watches!
+    if (walkerAt) {
+      if (Number.isFinite(state.lastWalkerX)) {
+        const wMove = Math.hypot(walkerAt[0] - state.lastWalkerX, walkerAt[2] - state.lastWalkerZ);
+        if (wMove > 0.015) state.walkerActiveTimer = 2.6;
+      }
+      state.lastWalkerX = walkerAt[0];
+      state.lastWalkerZ = walkerAt[2];
+    }
+    if (state.walkerActiveTimer > 0) state.walkerActiveTimer = Math.max(0, state.walkerActiveTimer - delta);
+
     // Clear active recall gracefully once the pet runs up beside the owner (never inside the owner!) and celebrate!
     if (state.recall > 0 && walkerAt && distToOwner <= arrivalDist) {
       state.recall = 0;
@@ -894,6 +1291,92 @@ function RoamingPet({
         flyPetManager.setSpeech(islandId, pet.id, species.vocalText, 'pure', 2200);
       }
     }
+
+    // -----------------------------------------------------------------------
+    // 3D Island Environmental Affordance Sensing & Embedded `gear-cortex` v0.7
+    // -----------------------------------------------------------------------
+    const novelty = curiosityGrid.observe(state.x, state.z, delta);
+    const ball = islandBallRef.current;
+    const ballDist = ball ? Math.hypot(ball.x - state.x, ball.z - state.z) : 12;
+    const ballSpeed = ball ? Math.hypot(ball.vx, ball.vz) : 0;
+    const nearestProp = inspectNearestProp(state.x, state.z);
+    const waterInfo = inspectWaterProximity(state.x, state.z);
+    const grassInfo = inspectGrassProximity(state.x, state.z);
+    const nearestPeer = findNearestPeer(pet.id, state.x, state.z, worldPeersRef.current);
+
+    let ballInteraction = false;
+    let propInteraction = false;
+    let peerInteraction = false;
+    const prevDecision = canUseWasm ? flyPetManager.getCortexDecision(islandId, pet.id) : null;
+
+    // Physical ball nudge/kick when the dog reaches the ball during play or curiosity contact
+    if (ball && !prevSnap?.is_sleeping && ballDist < 0.58 && t - state.lastBallKickSec > 0.85) {
+      const wantsBallContact =
+        prevDecision?.action_code === PET_ACTION.BALL_PLAY ||
+        (prevDecision?.action_code === PET_ACTION.SOCIAL_BOND && prevDecision.social_sub_mode === 'co_play') ||
+        ballSpeed > 0.25 ||
+        ballDist < 0.42;
+      if (wantsBallContact) {
+        state.lastBallKickSec = t;
+        const aimPeer = nearestPeer && nearestPeer.dist < 8 ? nearestPeer.peer : null;
+        const dirX = aimPeer ? aimPeer.x - ball.x : Math.sin(state.yaw) + (nextRandom() - 0.5) * 0.7;
+        const dirZ = aimPeer ? aimPeer.z - ball.z : Math.cos(state.yaw) + (nextRandom() - 0.5) * 0.7;
+        kickIslandBallState(ball, dirX, dirZ, 2.8 + nextRandom() * 1.1, 2.1 + nextRandom() * 0.8, pet.id, t);
+        ballInteraction = true;
+        state.celebrate = Math.max(state.celebrate, 0.55);
+      }
+    }
+
+    // Physical prop interaction pulse (stick wobble, cushion squish, mossy log nudge)
+    if (!prevSnap?.is_sleeping && nearestProp.dist < nearestProp.prop.radius + 0.48 && t - state.lastPropTouchSec > 1.35) {
+      state.lastPropTouchSec = t;
+      if (propPulseRef.current) {
+        propPulseRef.current[nearestProp.prop.kind - 1] = 1.0;
+      }
+      propInteraction = true;
+      if (nextRandom() < 0.35) {
+        state.propTargetIdx = (state.propTargetIdx + 1) % ISLAND_PROPS.length;
+      }
+    }
+
+    // Live water cove ripple & grass bush rustle feedback when dog is inside the zone
+    if (waterInfo.inWater && waterActivityRef.current) {
+      waterActivityRef.current.level = Math.max(waterActivityRef.current.level, 0.92);
+      waterActivityRef.current.x = state.x;
+      waterActivityRef.current.z = state.z;
+    }
+    if (grassInfo.inGrass && grassRustleRef.current) {
+      grassRustleRef.current[grassInfo.zoneIndex] = Math.max(grassRustleRef.current[grassInfo.zoneIndex] ?? 0, 0.9);
+    }
+
+    // Social contact interaction with a nearby peer dog
+    if (nearestPeer && nearestPeer.dist < 1.65 && t - state.lastPeerTouchSec > 1.45) {
+      state.lastPeerTouchSec = t;
+      peerInteraction = true;
+    }
+
+    const cortexDecision: PetCognitionDecision | null = canUseWasm
+      ? flyPetManager.stepPetEnv(islandId, pet.id, {
+          ball_dist: ballDist,
+          ball_speed: ballSpeed,
+          ball_interaction: ballInteraction,
+          prop_dist: nearestProp.dist,
+          prop_kind: nearestProp.prop.kind,
+          prop_interaction: propInteraction,
+          in_water: waterInfo.inWater,
+          water_dist: waterInfo.dist,
+          in_grass: grassInfo.inGrass,
+          grass_dist: grassInfo.dist,
+          novelty,
+          peer_id_hash: nearestPeer ? nearestPeer.peer.idHash : 0,
+          peer_dist: nearestPeer ? nearestPeer.dist : 16,
+          peer_activity: nearestPeer ? nearestPeer.peer.activity : 0,
+          peer_interaction: peerInteraction,
+          owner_dist: Number.isFinite(distToOwner) ? distToOwner : 12,
+          user_talk_salience: 0,
+          allow_speak: true,
+        })
+      : null;
 
     const recalling = !ownerAbsent && state.recall > 0 && !!walkerAt;
     const wantsFood =
@@ -908,17 +1391,29 @@ function RoamingPet({
     const distToBowl = Math.hypot(BOWL_EAT_SPOT[0] - state.x, BOWL_EAT_SPOT[2] - state.z);
     const atBowl = hungryForBowl && distToBowl <= 0.18;
     const atEmptyBowl = expectingEmptyBowl && distToBowl <= 0.34;
+    const activeAutonomous =
+      cortexDecision !== null &&
+      (cortexDecision.action_code === PET_ACTION.BALL_PLAY ||
+        cortexDecision.action_code === PET_ACTION.PROP_PLAY ||
+        cortexDecision.action_code === PET_ACTION.WATER_PLAY ||
+        cortexDecision.action_code === PET_ACTION.GRASS_SNIFF ||
+        (cortexDecision.action_code === PET_ACTION.SOCIAL_BOND && nearestPeer !== null) ||
+        cortexDecision.action_code === PET_ACTION.REST ||
+        cortexDecision.action_code === PET_ACTION.ROAM);
     const followingOwner =
       !ownerAbsent &&
       !recalling &&
       !hungryForBowl &&
       !expectingEmptyBowl &&
       !!walkerAt &&
+      (state.walkerActiveTimer > 0 || !activeAutonomous) &&
       distToOwner <= FOLLOW_NOTICE_RANGE &&
       distToOwner > standoffDist + 0.32;
 
     let rawGoalX: number;
     let rawGoalZ: number;
+    let autonomousTrot = false;
+    let autonomousPace = 1.45;
     if (ownerAbsent) {
       rawGoalX = DOOR_SPOT[0];
       rawGoalZ = DOOR_SPOT[2];
@@ -938,6 +1433,90 @@ function RoamingPet({
       rawGoalX = sx;
       rawGoalZ = sz;
       state.wait = 0.8;
+    } else if (cortexDecision) {
+      const act = cortexDecision.action_code;
+      if (act === PET_ACTION.BALL_PLAY && ball) {
+        rawGoalX = ball.x;
+        rawGoalZ = ball.z;
+        autonomousTrot = ballDist > 0.35;
+        autonomousPace = 2.05;
+      } else if (act === PET_ACTION.PROP_PLAY) {
+        const chosenProp = ISLAND_PROPS[state.propTargetIdx % ISLAND_PROPS.length] ?? nearestProp.prop;
+        const ang = Math.atan2(state.z - chosenProp.z, state.x - chosenProp.x);
+        const holdR = chosenProp.radius + 0.22;
+        rawGoalX = chosenProp.x + Math.cos(ang) * holdR;
+        rawGoalZ = chosenProp.z + Math.sin(ang) * holdR;
+        autonomousTrot = Math.hypot(rawGoalX - state.x, rawGoalZ - state.z) > 0.42;
+        autonomousPace = 1.45;
+      } else if (act === PET_ACTION.WATER_PLAY) {
+        const orbitAng = t * 0.75 + (selfIdHash % 7);
+        rawGoalX = WATER_ZONE.x + Math.cos(orbitAng) * 0.72;
+        rawGoalZ = WATER_ZONE.z + Math.sin(orbitAng) * 0.72;
+        autonomousTrot = Math.hypot(rawGoalX - state.x, rawGoalZ - state.z) > 0.35;
+        autonomousPace = waterInfo.inWater ? 1.15 : 1.75;
+      } else if (act === PET_ACTION.GRASS_SNIFF) {
+        const z = grassInfo.zone;
+        const sniffAng = t * 0.55 + (selfIdHash % 11);
+        rawGoalX = z.x + Math.cos(sniffAng) * 0.65;
+        rawGoalZ = z.z + Math.sin(sniffAng) * 0.65;
+        autonomousTrot = Math.hypot(rawGoalX - state.x, rawGoalZ - state.z) > 0.32;
+        autonomousPace = grassInfo.inGrass ? 0.85 : 1.55;
+      } else if (act === PET_ACTION.SOCIAL_BOND && nearestPeer) {
+        const peer = nearestPeer.peer;
+        const mode = cortexDecision.social_sub_mode;
+        if (mode === 'co_play' && ball && Math.hypot(ball.x - peer.x, ball.z - peer.z) < 7.5) {
+          rawGoalX = ball.x;
+          rawGoalZ = ball.z;
+          autonomousTrot = ballDist > 0.38;
+          autonomousPace = 1.95;
+        } else if (mode === 'co_rest') {
+          const [px, pz] = computeStandoffTarget(state.x, state.z, peer.x, peer.z, 0.98, fallbackAngle);
+          rawGoalX = px;
+          rawGoalZ = pz;
+          autonomousTrot = Math.hypot(px - state.x, pz - state.z) > 0.45;
+          autonomousPace = 1.05;
+        } else if (mode === 'follow') {
+          const [px, pz] = computeStandoffTarget(state.x, state.z, peer.x, peer.z, 1.15, fallbackAngle);
+          rawGoalX = px;
+          rawGoalZ = pz;
+          autonomousTrot = Math.hypot(px - state.x, pz - state.z) > 0.45;
+          autonomousPace = 1.65;
+        } else {
+          // 'sniff' or playful circle hello
+          const [px, pz] = computeStandoffTarget(state.x, state.z, peer.x, peer.z, 0.92, fallbackAngle);
+          rawGoalX = px;
+          rawGoalZ = pz;
+          autonomousTrot = Math.hypot(px - state.x, pz - state.z) > 0.38;
+          autonomousPace = 1.5;
+        }
+      } else if (act === PET_ACTION.REST) {
+        const cushion = ISLAND_PROPS[1];
+        if (cushion && Math.hypot(cushion.x - state.x, cushion.z - state.z) < 3.6) {
+          rawGoalX = cushion.x + 0.22;
+          rawGoalZ = cushion.z + 0.18;
+          autonomousTrot = Math.hypot(rawGoalX - state.x, rawGoalZ - state.z) > 0.45;
+          autonomousPace = 1.05;
+        } else {
+          rawGoalX = state.x;
+          rawGoalZ = state.z;
+        }
+      } else {
+        // Curiosity-driven free exploration toward unexplored island sectors
+        state.wait -= delta;
+        if (state.wait <= 0 || Math.hypot(state.goalX - state.x, state.goalZ - state.z) < 0.75) {
+          [state.goalX, state.goalZ] = curiosityGrid.pickCuriousGoal(
+            state.x,
+            state.z,
+            ISLAND_ROAM_LIMITS,
+            nextRandom,
+          );
+          state.wait = (moodBoost > 0 ? 3.2 : 4.4) + nextRandom() * 3.4;
+        }
+        rawGoalX = state.goalX;
+        rawGoalZ = state.goalZ;
+        autonomousTrot = Math.hypot(rawGoalX - state.x, rawGoalZ - state.z) > 0.55;
+        autonomousPace = 1.38;
+      }
     } else if (!ownerAbsent && walkerAt && distToOwner <= standoffDist + 0.32) {
       // Already standing right beside the owner: hold position cleanly outside personal space rather than overlapping!
       rawGoalX = state.x;
@@ -1005,8 +1584,13 @@ function RoamingPet({
       let effectiveSpeed = snap.speed;
       let desiredHeading = snap.heading;
 
-      // Guarantee lively, unmistakable cross-island sprint when recalled, trotting to a filled/called food bowl, or waiting at the door.
-      const sprintToGoal = recalling || (hungryForBowl && !atBowl) || (expectingEmptyBowl && !atEmptyBowl) || (ownerAbsent && Math.hypot(DOOR_SPOT[0] - state.x, DOOR_SPOT[2] - state.z) > 0.35);
+      // Guarantee lively, unmistakable cross-island trot/sprint for recall, bowl, door, or emergent affordance goals.
+      const sprintToGoal =
+        recalling ||
+        (hungryForBowl && !atBowl) ||
+        (expectingEmptyBowl && !atEmptyBowl) ||
+        (ownerAbsent && Math.hypot(DOOR_SPOT[0] - state.x, DOOR_SPOT[2] - state.z) > 0.35) ||
+        autonomousTrot;
       if (sprintToGoal && !snap.is_sleeping && (snap.wake_stretch_remaining ?? 0) <= 0) {
         const sdx = steerX - state.x;
         const sdz = steerZ - state.z;
@@ -1021,12 +1605,14 @@ function RoamingPet({
                 : 2.65
             : ownerAbsent
               ? 1.5
-              : preset === 'cat'
-                ? 1.65
-                : 2.25;
-          const minWorldSpeed = basePace * liveStride * Math.min(1, sDist / (recalling ? 1.4 : 0.7));
+              : hungryForBowl || expectingEmptyBowl
+                ? preset === 'cat'
+                  ? 1.65
+                  : 2.25
+                : autonomousPace;
+          const minWorldSpeed = basePace * liveStride * Math.min(1, sDist / (recalling ? 1.4 : 0.75));
           const wasmStep = Math.hypot(nextX - state.x, nextZ - state.z);
-          const minStep = Math.min(sDist, Math.max(0.45 * delta, minWorldSpeed * delta));
+          const minStep = Math.min(sDist, Math.max(0.35 * delta, minWorldSpeed * delta));
           if (wasmStep < minStep) {
             nextX = state.x + (sdx / sDist) * minStep;
             nextZ = state.z + (sdz / sDist) * minStep;
@@ -1052,7 +1638,12 @@ function RoamingPet({
         desiredHeading = lookAtOwner
           ? Math.atan2(walkerAt[2] - nextZ, walkerAt[0] - nextX)
           : Math.atan2(BOWL_SPOT[2] - nextZ, BOWL_SPOT[0] - nextX);
-      } else if (!ownerAbsent && !hungryForBowl && !recalling && walkerAt && distToOwner <= standoffDist + 0.4) {
+      } else if (cortexDecision?.action_code === PET_ACTION.SOCIAL_BOND && nearestPeer && nearestPeer.dist < 1.35) {
+        desiredHeading = Math.atan2(nearestPeer.peer.z - nextZ, nearestPeer.peer.x - nextX);
+        if (cortexDecision.social_sub_mode === 'co_rest') {
+          effectiveSpeed *= 0.25;
+        }
+      } else if (!ownerAbsent && !hungryForBowl && !recalling && !autonomousTrot && walkerAt && distToOwner <= standoffDist + 0.4) {
         // Standing politely beside the owner: turn to face the owner without stepping into them!
         desiredHeading = Math.atan2(walkerAt[2] - nextZ, walkerAt[0] - nextX);
       }
@@ -1216,20 +1807,32 @@ function RoamingPet({
       toy.visible = false;
     }
 
-    // Publish live world `(x, z)` to shared peer map AND (if active) camera focus / owner call facing
+    // Publish live world `(x, z)` and current cognitive activity to shared peer map AND camera focus
     worldPositionsRef.current.set(pet.id, [state.x, state.z]);
+    worldPeersRef.current.set(pet.id, {
+      id: pet.id,
+      idHash: selfIdHash,
+      x: state.x,
+      z: state.z,
+      activity: cortexDecision?.action_code ?? PET_ACTION.ROAM,
+    });
     if (petPosRef && isActive) {
       petPosRef.current = [state.x, state.z];
     }
 
-    // v4.0.1 smooth 3D affection blends (belly_up lifted >= 0.88H to clear Y=0, smooth nudgeBlend,
-    // head-preserving leg-fold cuddle crouch without floor-clipping tilt, and walk damping during belly_up)
+    // v4.0.1 smooth 3D affection & embodied terrain blends (water wading/paddling & grass sniffing/rolling)
     const affection = snap?.affection_behavior ?? 'none';
     const affBlendRate = 1 - Math.exp(-delta * 8.0);
     state.bellyBlend += ((affection === 'belly_up' ? 1 : 0) - state.bellyBlend) * affBlendRate;
     state.cuddleBlend += ((affection === 'cuddle' ? 1 : 0) - state.cuddleBlend) * affBlendRate;
     state.nudgeBlend += ((affection === 'nudge' ? 1 : 0) - state.nudgeBlend) * affBlendRate;
+    state.waterBlend += ((waterInfo.inWater && !snap?.is_sleeping ? 1 : 0) - state.waterBlend) * affBlendRate;
+    state.sniffBlend += ((grassInfo.inGrass && !snap?.is_sleeping ? 1 : 0) - state.sniffBlend) * affBlendRate;
     const nudgePoke = state.nudgeBlend * (0.5 + 0.5 * Math.sin(t * 6.8));
+    const paddleBob = state.waterBlend * Math.abs(Math.sin(t * 9.5)) * 0.055;
+    const paddleRoll = state.waterBlend * Math.sin(t * 7.2) * 0.09;
+    const sniffPitch = state.sniffBlend * (0.14 + Math.sin(t * 5.6) * 0.05);
+    const sniffRoll = state.sniffBlend * Math.sin(t * 3.4) * 0.12;
 
     // The six motions and the connectome layers, on whatever the pet is modelled as.
     const liveGen = phenotypeRef.current ?? livePhenotype;
@@ -1269,17 +1872,22 @@ function RoamingPet({
       group.position.set(state.x, 0, state.z);
       group.rotation.y = state.yaw;
       // A belly rub is asked for lying down (the motion layer's doing): the pet is never turned over.
-      inner.position.set(0, 0, nudgePoke * 0.10);
-      inner.rotation.set(nudgePoke * 0.16, 0, 0);
+      inner.position.set(0, paddleBob, nudgePoke * 0.10);
+      inner.rotation.set(nudgePoke * 0.16 + sniffPitch, 0, paddleRoll + sniffRoll);
       inner.scale.setScalar(1);
     }
 
     if (hearts.current) {
+      const socialWarmth =
+        cortexDecision?.action_code === PET_ACTION.SOCIAL_BOND &&
+        nearestPeer !== null &&
+        nearestPeer.dist < 2.4;
       const showHearts =
         affection === 'nudge' ||
         affection === 'belly_up' ||
         affection === 'cuddle' ||
-        affection === 'gift_bring';
+        affection === 'gift_bring' ||
+        socialWarmth;
       hearts.current.visible = showHearts;
       if (showHearts) {
         const baseY = targetHeight * 0.72;
@@ -1290,6 +1898,37 @@ function RoamingPet({
           child.position.set(Math.cos(angle) * radius, baseY + phase * 0.55, Math.sin(angle) * radius);
           const pulse = Math.sin(phase * Math.PI);
           child.scale.set(0.95 * pulse, 1.1 * pulse, 0.75 * pulse);
+        });
+      }
+    }
+
+    if (splashDrops.current) {
+      const splashing = state.waterBlend > 0.18;
+      splashDrops.current.visible = splashing;
+      if (splashing) {
+        splashDrops.current.children.forEach((child, idx) => {
+          const phase = (t * 2.1 + idx * 0.17) % 1;
+          const angle = idx * 1.05 + t * 2.6;
+          const spread = 0.14 + phase * 0.34;
+          const arcY = 0.05 + Math.sin(phase * Math.PI) * 0.36;
+          child.position.set(Math.cos(angle) * spread, arcY, Math.sin(angle) * spread);
+          const s = Math.sin(phase * Math.PI) * state.waterBlend;
+          child.scale.setScalar(Math.max(0.01, s));
+        });
+      }
+    }
+
+    if (scentMotes.current) {
+      const sniffing = state.sniffBlend > 0.18;
+      scentMotes.current.visible = sniffing;
+      if (sniffing) {
+        scentMotes.current.children.forEach((child, idx) => {
+          const phase = (t * 1.15 + idx * 0.2) % 1;
+          const angle = idx * 1.26 - t * 1.3;
+          const spread = 0.18 + (idx % 3) * 0.09;
+          child.position.set(Math.cos(angle) * spread, 0.14 + phase * 0.52, Math.sin(angle) * spread);
+          const s = Math.sin(phase * Math.PI) * state.sniffBlend;
+          child.scale.setScalar(Math.max(0.01, s));
         });
       }
     }
@@ -1377,6 +2016,16 @@ function RoamingPet({
             <mesh key={idx} geometry={HEART_GEO} material={idx % 2 === 0 ? HEART_MAT : HEART_ACCENT_MAT} />
           ))}
         </group>
+        <group ref={splashDrops} visible={false}>
+          {Array.from({ length: 6 }, (_, idx) => (
+            <mesh key={idx} geometry={SPLASH_DROP_GEO} material={SPLASH_DROP_MAT} />
+          ))}
+        </group>
+        <group ref={scentMotes} visible={false}>
+          {Array.from({ length: 5 }, (_, idx) => (
+            <mesh key={idx} geometry={SCENT_MOTE_GEO} material={SCENT_MOTE_MAT} />
+          ))}
+        </group>
         <sprite ref={bubble} visible={false} position={[0, targetHeight + 0.3, 0]} scale={[0.72, 0.29, 1]} />
         <mesh
           geometry={HIT_BOX}
@@ -1428,6 +2077,15 @@ export function CareGarden({
   const wateredSignal = care.plant ? care.plant.wateredDays * 2 + (care.plant.wateredToday ? 1 : 0) : 0;
   const userIdHash = hashUserId(viewerId);
   const worldPositionsRef = useRef<Map<string, readonly [number, number]>>(new Map());
+  const worldPeersRef = useRef<Map<string, PeerWorldEntry>>(new Map());
+  const islandBallRef = useRef<IslandBallState>(createInitialBallState());
+  const propPulseRef = useRef<number[]>([0, 0, 0]);
+  const waterActivityRef = useRef<{ level: number; x: number; z: number }>({
+    level: 0,
+    x: WATER_ZONE.x,
+    z: WATER_ZONE.z,
+  });
+  const grassRustleRef = useRef<number[]>(GRASS_ZONES.map(() => 0));
 
   const allPets = useMemo<readonly PeerGardenPet[]>(() => {
     const base: PeerGardenPet[] = [];
@@ -1465,6 +2123,11 @@ export function CareGarden({
               targetRef={targetRef}
               petPosRef={petPosRef}
               worldPositionsRef={worldPositionsRef}
+              worldPeersRef={worldPeersRef}
+              islandBallRef={islandBallRef}
+              propPulseRef={propPulseRef}
+              waterActivityRef={waterActivityRef}
+              grassRustleRef={grassRustleRef}
               isActive={entry.id === activePet.id}
               wateredSignal={wateredSignal}
               primarchId={entry.primarchId}
@@ -1472,6 +2135,10 @@ export function CareGarden({
               onSelect={onSelectPet ? () => onSelectPet(entry.id) : undefined}
             />
           ))}
+          <IslandBall ballRef={islandBallRef} islandId={islandId} activePetId={activePet.id} />
+          <IslandProps propPulseRef={propPulseRef} />
+          <ShallowWaterCove waterActivityRef={waterActivityRef} />
+          <GrassBushZones grassRustleRef={grassRustleRef} />
           <FoodBowl
             islandId={islandId}
             petId={activePet.id}

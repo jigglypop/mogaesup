@@ -32,6 +32,107 @@ export type ActionCode = (typeof ACTION)[keyof typeof ACTION];
 
 export const WTA_SLOT_LABELS = ['Owner', 'Toy', 'Food', 'Door'] as const;
 
+export const PET_ACTION = {
+  ROAM: 0,
+  BALL_PLAY: 1,
+  PROP_PLAY: 2,
+  WATER_PLAY: 3,
+  GRASS_SNIFF: 4,
+  SOCIAL_BOND: 5,
+  REST: 6,
+  BROCA_SPEAK: 7,
+} as const;
+
+export type PetBehaviorActionCode = (typeof PET_ACTION)[keyof typeof PET_ACTION];
+
+export const PET_ACTION_LABEL: Readonly<Record<number, string>> = {
+  [PET_ACTION.ROAM]: '자유산책',
+  [PET_ACTION.BALL_PLAY]: '공놀이',
+  [PET_ACTION.PROP_PLAY]: '기물놀이',
+  [PET_ACTION.WATER_PLAY]: '물놀이',
+  [PET_ACTION.GRASS_SNIFF]: '풀숲탐색',
+  [PET_ACTION.SOCIAL_BOND]: '친구와놀기',
+  [PET_ACTION.REST]: '휴식',
+  [PET_ACTION.BROCA_SPEAK]: '브로카발화',
+};
+
+export interface PetEnvInput {
+  ball_dist?: number;
+  ball_speed?: number;
+  ball_interaction?: boolean;
+  prop_dist?: number;
+  prop_kind?: number;
+  prop_interaction?: boolean;
+  in_water?: boolean;
+  water_dist?: number;
+  in_grass?: boolean;
+  grass_dist?: number;
+  novelty?: number;
+  peer_id_hash?: number;
+  peer_dist?: number;
+  peer_activity?: number;
+  peer_interaction?: boolean;
+  owner_dist?: number;
+  user_talk_salience?: number;
+  allow_speak?: boolean;
+}
+
+export interface PetCognitionDecision {
+  action: string;
+  action_code: PetBehaviorActionCode;
+  action_label: string;
+  thalamus_primary: string;
+  salience_q8: number;
+  drives_q8: [number, number, number, number];
+  peer_bond_q8: number;
+  social_sub_mode: 'none' | 'sniff' | 'follow' | 'co_play' | 'co_rest' | string;
+  pam_q8: number;
+  ppl1_q8: number;
+  broca_utterance: string | null;
+  broca_fidelity_q8: number;
+  broca_fluency_q8: number;
+  broca_repaired: boolean;
+  ca3_engrams: number;
+  cerebellum_macros: number;
+  broca_synapses: number;
+  all_ch24_stable: boolean;
+}
+
+export interface PetTalkOutcome {
+  utterance: string;
+  initial_utterance: string;
+  fidelity_q8: number;
+  fluency_q8: number;
+  net_reward_q8: number;
+  self_repaired: boolean;
+  passed: boolean;
+  clauses_planned: number;
+  active_action: string;
+  action_label: string;
+  peer_bond_q8: number;
+  ca3_engrams: number;
+  broca_synapses: number;
+  all_ch24_stable: boolean;
+}
+
+export interface PetCortexSummary {
+  active_action: number;
+  action_label: string;
+  drives_q8: [number, number, number, number];
+  max_peer_bond_q8: number;
+  peer_count: number;
+  ca3_engrams: number;
+  cerebellum_macros: number;
+  broca_synapses: number;
+  broca_consolidated: number;
+  last_utterance: string;
+  last_fidelity_q8: number;
+  last_fluency_q8: number;
+  total_experiences: number;
+  total_broca_emissions: number;
+  all_ch24_stable: boolean;
+}
+
 export interface VocabEntry {
   hash: number;
   label: string;
@@ -515,8 +616,10 @@ export interface IslandPetStepInput {
 }
 
 const STORAGE_PREFIX = 'mogaesup.flypet.v1.';
+const CORTEX2_STORAGE_PREFIX = 'mogaesup.flypet.cortex2.v1.';
 const AUTO_SAVE_DEBOUNCE_MS = 4000;
 const UI_NOTIFY_INTERVAL_MS = 80;
+const CORTEX_STEP_INTERVAL_MS = 250;
 
 let wasmInitPromise: Promise<void> | null = null;
 let wasmReady = false;
@@ -578,6 +681,10 @@ export function storageKeyFor(preset: FlyPetPreset): string {
 
 export function islandStorageKey(islandId: string, petId: string): string {
   return `${STORAGE_PREFIX}${islandId}.${petId}`;
+}
+
+export function islandCortexStorageKey(islandId: string, petId: string): string {
+  return `${CORTEX2_STORAGE_PREFIX}${islandId}.${petId}`;
 }
 
 function encodeByteLength(text: string): number {
@@ -668,6 +775,11 @@ interface ManagedPetRecord {
   speech: FlyPetSpeech | null;
   dialogueHistory: FlyPetDialogueTurn[];
   conversationSummary: string;
+  cortexInitialized: boolean;
+  cortexDecision: PetCognitionDecision | null;
+  cortexSummary: PetCortexSummary | null;
+  lastCortexStepMs: number;
+  ballKickSeq: number;
   dirty: boolean;
   saveTimer: ReturnType<typeof setTimeout> | null;
   lastNotifyMs: number;
@@ -804,6 +916,11 @@ export class FlyPetManager {
       speech: null,
       dialogueHistory: [],
       conversationSummary: '',
+      cortexInitialized: false,
+      cortexDecision: null,
+      cortexSummary: null,
+      lastCortexStepMs: -Infinity,
+      ballKickSeq: 0,
       dirty: false,
       saveTimer: null,
       lastNotifyMs: 0,
@@ -1582,6 +1699,7 @@ export class FlyPetManager {
     const key = this.keyOf(islandId, petId);
     try {
       window.localStorage.removeItem(key);
+      window.localStorage.removeItem(islandCortexStorageKey(islandId, petId));
     } catch {
       // Ignore storage access errors
     }
@@ -1601,8 +1719,125 @@ export class FlyPetManager {
     record.pulse = null;
     record.dialogueHistory = [];
     record.conversationSummary = '';
+    record.cortexInitialized = false;
+    record.cortexDecision = null;
+    record.cortexSummary = null;
+    record.lastCortexStepMs = -Infinity;
     this.flushRecord(record);
     this.notify(record);
+  }
+
+  private ensureCortexReady(record: ManagedPetRecord): void {
+    if (record.cortexInitialized) return;
+    try {
+      if (typeof window !== 'undefined') {
+        const raw = window.localStorage.getItem(islandCortexStorageKey(record.islandId, record.petId));
+        if (raw) {
+          record.pet.import_cortex_json(raw);
+        }
+      }
+    } catch {
+      // Fall back cleanly to fresh grounded pet cortex if legacy storage is corrupted.
+    }
+    record.pet.init_pet_cortex();
+    record.cortexInitialized = true;
+    try {
+      record.cortexSummary = record.pet.get_pet_cortex_summary() as PetCortexSummary;
+    } catch {
+      record.cortexSummary = null;
+    }
+  }
+
+  /**
+   * Step the embedded `gear-cortex` v0.7 pet brain (Thalamus, Basal Ganglia, Hippocampus CA3,
+   * Cerebellum & 2-tier BrocaArea) with live 3D island affordance sensors.
+   * Throttled to ~4 Hz unless `force` or a direct contact interaction occurred.
+   */
+  stepPetEnv(
+    islandId: string,
+    petId: string,
+    env: PetEnvInput,
+    options: { force?: boolean; nowMs?: number } = {},
+  ): PetCognitionDecision | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    const now = options.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const salientEvent = Boolean(
+      options.force || env.ball_interaction || env.prop_interaction || env.peer_interaction,
+    );
+    if (!salientEvent && now - record.lastCortexStepMs < CORTEX_STEP_INTERVAL_MS) {
+      return record.cortexDecision;
+    }
+    this.ensureCortexReady(record);
+    record.lastCortexStepMs = now;
+    try {
+      const decision = record.pet.step_pet_env(JSON.stringify(env)) as PetCognitionDecision;
+      record.cortexDecision = decision;
+      record.cortexSummary = record.pet.get_pet_cortex_summary() as PetCortexSummary;
+      if (decision.broca_utterance && decision.broca_utterance.trim()) {
+        const activeSpeech = this.getSpeech(islandId, petId, now);
+        // Never overwrite an active fresh user-chat response, but show spontaneous Broca thoughts!
+        if (!activeSpeech) {
+          record.speech = {
+            text: decision.broca_utterance.trim(),
+            mode: 'broca',
+            untilMs: now + 4600,
+          };
+        }
+      }
+      if (record.snapshot && decision.peer_bond_q8 > 0) {
+        const bondFloat = decision.peer_bond_q8 / 256;
+        if (bondFloat > record.snapshot.peer_bond) {
+          record.snapshot = { ...record.snapshot, peer_bond: bondFloat };
+        }
+      }
+      record.dirty = true;
+      this.scheduleSave(record);
+      if (now - record.lastNotifyMs >= UI_NOTIFY_INTERVAL_MS || decision.broca_utterance) {
+        record.lastNotifyMs = now;
+        this.notify(record);
+      }
+      return decision;
+    } catch {
+      return record.cortexDecision;
+    }
+  }
+
+  /** Run the real `gear-cortex` v0.7 `/talk` closed loop with Dual-Reward self-listening & Self-Repair. */
+  talkWithCortex(islandId: string, petId: string, userInput: string): PetTalkOutcome | null {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return null;
+    this.ensureCortexReady(record);
+    try {
+      const res = record.pet.cortex_talk(userInput) as PetTalkOutcome;
+      record.cortexSummary = record.pet.get_pet_cortex_summary() as PetCortexSummary;
+      record.dirty = true;
+      this.scheduleSave(record);
+      this.notify(record);
+      return res;
+    } catch {
+      return null;
+    }
+  }
+
+  getCortexDecision(islandId: string, petId: string): PetCognitionDecision | null {
+    return this.pets.get(this.keyOf(islandId, petId))?.cortexDecision ?? null;
+  }
+
+  getCortexSummary(islandId: string, petId: string): PetCortexSummary | null {
+    return this.pets.get(this.keyOf(islandId, petId))?.cortexSummary ?? null;
+  }
+
+  /** Signal CareGarden to kick/roll the physical 3D island ball playfully. */
+  kickIslandBall(islandId: string, petId: string): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    record.ballKickSeq += 1;
+    this.notify(record);
+  }
+
+  getBallKickSeq(islandId: string, petId: string): number {
+    return this.pets.get(this.keyOf(islandId, petId))?.ballKickSeq ?? 0;
   }
 
   getSnapshot(islandId: string, petId: string): FlyPetSnapshot | null {
@@ -1684,6 +1919,15 @@ export class FlyPetManager {
     try {
       if (typeof window !== 'undefined') {
         window.localStorage.setItem(record.key, json);
+        if (record.cortexInitialized) {
+          const cortexJson = record.pet.export_cortex_json();
+          if (cortexJson && cortexJson.length > 2) {
+            window.localStorage.setItem(
+              islandCortexStorageKey(record.islandId, record.petId),
+              cortexJson,
+            );
+          }
+        }
       }
     } catch {
       // Ignore quota/private-mode errors cleanly

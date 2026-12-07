@@ -26,6 +26,7 @@ import {
   hashUserId,
   type FlyPetPreset,
   type FlyPetSnapshot,
+  type PetTalkOutcome,
 } from './flypetClient';
 import { attachJosa, resolveRegister, type SpeechRegister } from './koreanPragmatics';
 
@@ -1145,6 +1146,8 @@ export interface ConverseWithPetResult {
   readonly intent: ClassifiedUtterance;
   readonly memory: PetCortexMemory;
   readonly snapshot: FlyPetSnapshot | null;
+  /** Real `gear-cortex` v0.7 `talk()` closed-loop telemetry (2-tier Broca + Dual-Reward self-listening + Self-Repair). */
+  readonly cortexTalk?: PetTalkOutcome | null;
 }
 
 /**
@@ -1260,6 +1263,7 @@ export async function converseWithIslandPet(
   } else if (intent.kind === 'play') {
     const ang = ((mem.turnCount * 1.37) % (Math.PI * 1.4)) - Math.PI * 0.7;
     flyPetManager.throwToy(opts.islandId, opts.petId, Math.cos(ang) * 1.45, Math.sin(ang) * 1.1, 2.2);
+    flyPetManager.kickIslandBall(opts.islandId, opts.petId);
     flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.PLAY, { userIdHash: userHash });
     stepAction = ACTION.PLAY;
     stepStim = 0.9;
@@ -1334,20 +1338,29 @@ export async function converseWithIslandPet(
   const seed = hashWord(`${utterance}:${mem.turnCount}:${opts.petId}`);
   let reply: BrocaTranslation;
 
+  // Run the real Rust `gear-cortex` v0.7 `/talk` closed loop every turn so Hippocampus CA3 & Broca synapses learn live.
+  const cortexTalk = flyPetManager.talkWithCortex(opts.islandId, opts.petId, utterance);
+  const useEmergentBrocaReply =
+    Boolean(cortexTalk?.utterance && cortexTalk.utterance.trim().length >= 4 && cortexTalk.fluency_q8 >= 96) &&
+    learnedClauses.length === 0 &&
+    !matchesStructuredIntent(intent.kind);
+
   if (opts.langMode === 'pure') {
-    const pureText = composePureBrainReply({
-      utterance,
-      intent,
-      learnedClauses,
-      snap: nextSnap,
-      mem,
-      species: opts.species,
-      petName: displayPetName,
-      heardWord,
-      peerName,
-      reg,
-      seed,
-    });
+    const pureText = useEmergentBrocaReply && cortexTalk
+      ? cortexTalk.utterance
+      : composePureBrainReply({
+          utterance,
+          intent,
+          learnedClauses,
+          snap: nextSnap,
+          mem,
+          species: opts.species,
+          petName: displayPetName,
+          heardWord,
+          peerName,
+          reg,
+          seed,
+        });
     const pureStage: LanguageStage =
       nextSnap.language_stage >= 5
         ? 5
@@ -1360,29 +1373,31 @@ export async function converseWithIslandPet(
     };
   } else {
     const intentReply =
-      learnedClauses.length >= 2
-        ? composePureBrainReply({
-            utterance,
-            intent,
-            learnedClauses,
-            snap: nextSnap,
-            mem,
-            species: opts.species,
-            petName: displayPetName,
-            heardWord,
-            peerName,
-            reg,
-            seed,
-          })
-        : composeIntentReply(
-            intent,
-            nextSnap,
-            mem,
-            opts.species,
-            displayPetName,
-            reg,
-            seed,
-          );
+      useEmergentBrocaReply && cortexTalk
+        ? cortexTalk.utterance
+        : learnedClauses.length >= 2
+          ? composePureBrainReply({
+              utterance,
+              intent,
+              learnedClauses,
+              snap: nextSnap,
+              mem,
+              species: opts.species,
+              petName: displayPetName,
+              heardWord,
+              peerName,
+              reg,
+              seed,
+            })
+          : composeIntentReply(
+              intent,
+              nextSnap,
+              mem,
+              opts.species,
+              displayPetName,
+              reg,
+              seed,
+            );
     if (intentReply) {
       const upgradedStage: LanguageStage =
         nextSnap.language_stage >= 5
@@ -1418,5 +1433,19 @@ export async function converseWithIslandPet(
     intent,
     memory: mem,
     snapshot: nextSnap,
+    cortexTalk,
   };
+}
+
+function matchesStructuredIntent(kind: UtteranceIntentKind): boolean {
+  return (
+    kind === 'food' ||
+    kind === 'treat' ||
+    kind === 'owner_name_teach' ||
+    kind === 'fact_teach' ||
+    kind === 'fact_query' ||
+    kind === 'pet_name_query' ||
+    kind === 'why_action_query' ||
+    kind === 'dream_memory_query'
+  );
 }
