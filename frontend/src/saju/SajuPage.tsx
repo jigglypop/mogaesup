@@ -882,6 +882,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                   viewerId={viewer?.id ?? null}
                   targetRef={control}
                   petPosRef={petPosRef}
+                  layer={talkLayer}
                   mountedPets={mountedPets}
                   activePetId={activePet?.id ?? null}
                   peerPets={peerPets}

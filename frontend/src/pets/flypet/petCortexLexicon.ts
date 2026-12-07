@@ -1,21 +1,19 @@
 /**
- * Pure-integer Gear/Prime-Torus associative language cortex & grounded Korean intent engine
+ * Pure-integer Gear/Prime-Torus associative memory & grounded Korean intent bridge
  * for mogaesup island pets.
  *
- * Bridges natural Korean utterances directly to the FlyWire WASM connectome:
+ * Bridges natural Korean utterances directly to the FlyWire + `gear-cortex` v0.8.1 WASM engine:
  * 1. Normalizes Korean particles/endings ("맘마를", "맘마줘", "산책가자" -> "맘마", "산책").
  * 2. Encodes learned facts `(subject, relation, object)` onto a 6-prime torus `[7, 11, 13, 17, 19, 23]`
- *    using exact integer role-filler phase binding (inspired by `gear-cortex`), persisted per pet.
+ *    using exact integer role-filler phase binding, persisted per pet.
  * 3. Grounds actionable Korean intents ("맘마", "이리와", "놀자", "산책", "자자", "잘했어", "안돼", tricks)
- *    directly into live WASM motor/feeding/reward drives so talking actually moves and trains the pet.
- * 4. Produces fluent, state-aware, species-flavored Korean replies immediately from turn 1
- *    while preserving `pure` connectome mode and Stage 0..5 growth metrics.
+ *    directly into live WASM motor/feeding/reward drives so talking physically moves and conditions the pet.
+ * 4. Produces EVERY pet reply strictly from `gear-cortex` WASM `BrocaArea` emergent speech —
+ *    zero hardcoded dialogue arrays, zero template composition, zero fake fallback strings.
  */
 import {
-  buildBrocaInput,
   extractWordTokens,
   hashWord,
-  translateSpeech,
   type BrocaTranslation,
   type LanguageMode,
   type LanguageStage,
@@ -28,7 +26,6 @@ import {
   type FlyPetSnapshot,
   type PetTalkOutcome,
 } from './flypetClient';
-import { attachJosa, resolveRegister, type SpeechRegister } from './koreanPragmatics';
 
 /** Six prime torus periods (`LCM = 111,546,435`) for integer role-filler binding without floating-point drift. */
 export const CORTEX_PRIMES = [7, 11, 13, 17, 19, 23] as const;
@@ -453,495 +450,6 @@ export function classifyUtteranceIntent(
   return { kind: 'freeform', stems };
 }
 
-function pickVariant(variants: readonly string[], seed: number): string {
-  if (variants.length === 0) return '';
-  return variants[Math.abs(seed) % variants.length]!;
-}
-
-function regLine(reg: SpeechRegister, casual: string, polite: string, grumpy: string): string {
-  if (reg === 'polite') return polite;
-  if (reg === 'grumpy') return grumpy;
-  return casual;
-}
-
-function speciesVoiceTag(species: FlyPetPreset): { happy: string; eager: string; soft: string } {
-  if (species === 'cat') {
-    return { happy: '야옹~', eager: '냐앙!', soft: '골골~' };
-  }
-  if (species === 'bird') {
-    return { happy: '짹짹!', eager: '삐약!', soft: '째액~' };
-  }
-  return { happy: '멍멍!', eager: '왕!', soft: '헤헤,' };
-}
-
-function composeIntentReply(
-  intent: ClassifiedUtterance,
-  snap: FlyPetSnapshot,
-  mem: PetCortexMemory,
-  species: FlyPetPreset,
-  petName: string,
-  reg: SpeechRegister,
-  seed: number,
-): string | null {
-  const voice = speciesVoiceTag(species);
-  const ownerCall = mem.ownerName ? `${mem.ownerName}` : reg === 'polite' ? '주인님' : '너';
-  const bowlHasFood = snap.food_amount > 0.01;
-  const bladderHigh = snap.bladder > 0.65;
-
-  switch (intent.kind) {
-    case 'food': {
-      if (bowlHasFood) {
-        if (bladderHigh) {
-          return regLine(
-            reg,
-            `${voice.eager} 맘마! 밥그릇에 맛있는 거 있네~ 근데 지금 화장실도 살짝 급해! 그래도 얼른 가서 한 입 먹을게!`,
-            `${voice.eager} 맘마예요! 밥그릇이 채워져 있네요~ 배변도 조금 급하지만 얼른 가서 맛있게 먹을게요!`,
-            `맘마는 좋은데 화장실도 급하거든. 일단 밥그릇부터 확인하고 올게.`,
-          );
-        }
-        return pickVariant(
-          [
-            regLine(
-              reg,
-              `${voice.happy} 맘마! 밥그릇에 맛있는 밥 있네! 지금 바로 달려가서 냠냠 먹을게!`,
-              `${voice.happy} 맘마 시간이군요! 밥그릇에 사료가 가득하네요, 지금 바로 가서 맛있게 먹을게요!`,
-              `맘마라고 했지? 마침 배도 좀 고팠어. 지금 밥그릇으로 갈게.`,
-            ),
-            regLine(
-              reg,
-              `와, 맘마다! 꼬리가 저절로 흔들려~ 지금 바로 밥그릇 앞으로 총총 달려갈게!`,
-              `와, 맘마예요! 꼬리가 저절로 흔들려요~ 지금 바로 밥그릇 앞으로 달려갈게요!`,
-              `맘마 냄새 나네. 흥, 지금 바로 가서 먹어줄게.`,
-            ),
-            regLine(
-              reg,
-              `${voice.eager} 맘마 소리 제일 좋아! 지금 바로 밥그릇 가서 맛있게 먹을게, 고마워 ${ownerCall}!`,
-              `${voice.eager} 맘마 소리가 제일 좋아요! 지금 바로 밥그릇에 가서 맛있게 먹을게요, 감사해요!`,
-              `알았어, 맘마 먹으러 갈게. 옆에서 구경해.`,
-            ),
-          ],
-          seed,
-        );
-      }
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.eager} 맘마! 나도 먹고 싶어서 밥그릇 앞에 왔는데 그릇이 비어 있어~ 밥 채우기 눌러줄래?`,
-            `${voice.eager} 맘마예요! 얼른 밥그릇을 봤는데 아직 비어 있어요~ 밥 채우기 눌러주실래요?`,
-            `맘마라면서 밥그릇이 텅 비었잖아! 얼른 채워줘.`,
-          ),
-          regLine(
-            reg,
-            `${voice.happy} 맘마 얘기 들으니까 벌써 배에서 꼬르륵 소리 나! 빈 밥그릇 채워주면 바로 달려가서 먹을게!`,
-            `${voice.happy} 맘마 얘기 들으니까 벌써 기대돼요! 밥그릇 채워주시면 바로 가서 맛있게 먹을게요!`,
-            `맘마 줄 거면 빈말 말고 밥그릇부터 채워줘. 기다리고 있을게.`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    case 'treat': {
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.happy} 간식이다! 제일 좋아하는 시간이야~ 냠냠, 너무 맛있어!`,
-            `${voice.happy} 간식이에요! 제일 좋아하는 시간이에요~ 너무 맛있어요!`,
-            `흥, 간식이면 좀 봐줄게. 맛있긴 하네.`,
-          ),
-          regLine(
-            reg,
-            `오, 간식 냄새! 눈이 반짝반짝해졌어~ ${ownerCall} 최고야!`,
-            `오, 간식 냄새가 나요! 눈이 반짝반짝해졌어요~ 정말 최고예요!`,
-            `간식은 언제든 환영이야. 하나만 더 주면 안 돼?`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    case 'call': {
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.happy} 나 불렀어? 지금 바로 ${ownerCall} 옆으로 달려가고 있어!`,
-            `${voice.happy} 저 부르셨어요? 지금 바로 옆으로 달려가고 있어요!`,
-            `알았어, 지금 가고 있으니까 잠깐만 기다려.`,
-          ),
-          regLine(
-            reg,
-            `응, ${petName} 여기 있어! 신나서 바로 뛰어가는 중이야~`,
-            `네, ${petName} 여기 있어요! 바로 곁으로 달려갈게요~`,
-            `불렀으니까 가긴 가는데, 무슨 일인데?`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    case 'play': {
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.happy} 놀자 놀자! 장난감 굴려줬네, 지금 바로 잡으러 출동할게!`,
-            `${voice.happy} 같이 놀아요! 장난감 쫓아가서 멋지게 물어올게요!`,
-            `뭐, 한 번쯤 같이 놀아줄 수는 있지. 어디로 던졌어?`,
-          ),
-          regLine(
-            reg,
-            `야호, 놀이 시간이다! 내가 얼마나 빠른지 보여줄게~`,
-            `야호, 놀이 시간이에요! 제가 얼마나 빠른지 보여드릴게요~`,
-            `장난감 흔들어 봐. 기분 내키면 잡아줄게.`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    case 'walk_potty': {
-      if (bladderHigh) {
-        return regLine(
-          reg,
-          `${voice.happy} 산책이랑 배변 해결 도와줘서 고마워! 이제 속이 엄청 시원해졌어~`,
-          `${voice.happy} 산책이랑 배변 해결 도와주셔서 감사해요! 이제 속이 아주 시원해요~`,
-          `휴, 안 그래도 급했는데 딱 맞춰서 해결해 줬네. 고마워.`,
-        );
-      }
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.happy} 산책 너무 좋아! 섬 한 바퀴 같이 바람 쐬면서 걸을까?`,
-            `${voice.happy} 산책 정말 좋아요! 섬을 같이 천천히 둘러볼까요?`,
-            `산책? 나쁘지 않네. 네가 먼저 걸어가면 따라갈게.`,
-          ),
-          regLine(
-            reg,
-            `지금 배변은 괜찮은데 산책 나가면 기분 최고일 것 같아! 같이 가자~`,
-            `지금 배변은 괜찮지만 산책하면 기분이 정말 좋을 것 같아요! 같이 가요~`,
-            `화장실은 아직 괜찮아. 그래도 바깥 바람 쐬는 건 좋아.`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    case 'sleep': {
-      return regLine(
-        reg,
-        `${voice.soft} 알겠어, 나도 슬슬 눈이 감기네… 포근하게 한숨 잘게. Zzz`,
-        `${voice.soft} 네, 슬슬 졸렸는데 포근하게 쉬어볼게요. 좋은 꿈 꿀게요… Zzz`,
-        `그래, 딱 쉬고 싶었어. 당분간 조용히 좀 해줘… Zzz`,
-      );
-    }
-
-    case 'wake': {
-      return regLine(
-        reg,
-        `으으~ 기지개 쭉! 잘 잤어, 이제 눈 번쩍 떴어! 뭐 하고 놀까?`,
-        `으으~ 기지개 쭉! 잘 잤어요, 이제 완전히 깼어요! 무엇을 할까요?`,
-        `음… 깼어, 깼다고. 눈 좀 비비고 일어날게.`,
-      );
-    }
-
-    case 'praise': {
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.happy} 헤헤, 칭찬받으니까 기분이 하늘까지 날아갈 것 같아! 나도 ${ownerCall} 정말 좋아해!`,
-            `${voice.happy} 칭찬해 주시니까 정말 행복해요! 저도 정말 좋아해요!`,
-            `뭐, 내가 좀 잘하긴 하지. 칭찬은 기분 나쁘지 않네.`,
-          ),
-          regLine(
-            reg,
-            `${voice.soft} 방금 말 들으니까 마음이 사르르 녹아~ 앞으로도 더 예쁘게 굴게!`,
-            `${voice.soft} 따뜻한 말씀 들으니까 마음이 포근해져요~ 더 잘해볼게요!`,
-            `흥, 그렇게 말하면 나도 모르게 꼬리가 흔들리잖아.`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    case 'scold': {
-      return regLine(
-        reg,
-        `으응… 알았어, 방금 건 안 할게. 미안해, 다음엔 조심할게!`,
-        `앗… 알겠어요, 방금 행동은 안 할게요. 다음엔 조심할게요!`,
-        `알았어, 안 하면 되잖아. 너무 혼내진 마.`,
-      );
-    }
-
-    case 'trick': {
-      const tr = intent.trick ?? '동작';
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.eager} "${tr}"! 척척 해냈지? 잘했으면 딸깍 칭찬 눌러줘~`,
-            `${voice.eager} "${tr}"! 멋지게 해냈어요! 잘했으면 칭찬해 주세요~`,
-            `"${tr}" 정도야 식은 죽 먹기지. 간식이나 칭찬 기대해도 돼?`,
-          ),
-          regLine(
-            reg,
-            `${voice.happy} "${tr}" 자세 완벽하지? 방금 동작 기억해 둘게!`,
-            `${voice.happy} "${tr}" 자세 완벽하죠? 방금 동작 꼭 기억해 둘게요!`,
-            `자, "${tr}" 했어. 이제 만족해?`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    case 'owner_name_teach': {
-      const name = intent.object!;
-      return regLine(
-        reg,
-        `${voice.happy} "${name}"! 머릿속에 꼭꼭 저장해 뒀어~ 이제부터 ${name}이라고 부를게!`,
-        `${voice.happy} "${name}"님이시군요! 머릿속에 꼭 기억해 둘게요~`,
-        `"${name}"? 알았어, 기억해 둘게. 안 까먹으니까 걱정 마.`,
-      );
-    }
-
-    case 'fact_teach': {
-      const subj = intent.subject!;
-      const obj = intent.object!;
-      if (subj === '좋아하는것') {
-        return regLine(
-          reg,
-          `오! ${ownerCall}는 ${attachJosa(obj, '을/를')} 좋아하는구나~ 꼭 기억해 둘게!`,
-          `오! ${attachJosa(obj, '을/를')} 좋아하시는군요~ 꼭 기억해 둘게요!`,
-          `${obj} 좋아한다고? 알았어, 머릿속에 적어둘게.`,
-        );
-      }
-      return regLine(
-        reg,
-        `아하! ${attachJosa(subj, '은/는')} ${obj}이구나~ 새로 배웠어, 절대 안 까먹을게!`,
-        `아하! ${attachJosa(subj, '은/는')} ${obj}이군요~ 새로 배워서 꼭 기억해 둘게요!`,
-        `${attachJosa(subj, '은/는')} ${obj}라고? 오케이, 기억해 뒀어.`,
-      );
-    }
-
-    case 'pet_name_query': {
-      return regLine(
-        reg,
-        `${voice.happy} 내 이름은 ${petName}이야! ${mem.ownerName ? `${mem.ownerName}의 단짝 ` : ''}섬 지킴이지~`,
-        `${voice.happy} 제 이름은 ${petName}이에요! 이 섬에서 함께 지내고 있어요~`,
-        `내 이름? ${petName}이잖아. 잊어버린 건 아니지?`,
-      );
-    }
-
-    case 'fact_query': {
-      const subj = intent.subject ?? '';
-      if (subj === '__owner_name__') {
-        if (mem.ownerName) {
-          return regLine(
-            reg,
-            `당연히 기억하지! 네 이름은 ${mem.ownerName}이잖아~`,
-            `당연히 기억하죠! 성함은 ${mem.ownerName}님이시잖아요~`,
-            `${mem.ownerName}이잖아. 그걸 설마 까먹겠어?`,
-          );
-        }
-        return regLine(
-          reg,
-          `아직 네 이름을 안 알려줬어! "내 이름은 ○○이야"라고 알려주면 바로 외울게!`,
-          `아직 성함을 못 들었어요! "내 이름은 ○○이야"라고 알려주시면 바로 기억할게요!`,
-          `아직 안 알려줬잖아. 이름 말해 주면 외워둘게.`,
-        );
-      }
-      if (subj === '__memory_list__') {
-        const parts: string[] = [];
-        if (mem.ownerName) {
-          parts.push(`주인 이름은 ${mem.ownerName}`);
-        }
-        if (mem.favoriteThings.length > 0) {
-          parts.push(`좋아하는 건 ${mem.favoriteThings.join(', ')}`);
-        }
-        const factList = mem.facts
-          .filter((f) => f.subject !== '좋아하는것')
-          .map((f) => `${attachJosa(f.subject, '은/는')} ${f.object}`);
-        if (factList.length > 0) {
-          parts.push(`배운 지식은 ${factList.join(' / ')}`);
-        }
-        const vocabList = (snap.vocab ?? []).map((v) => v.label);
-        if (vocabList.length > 0) {
-          parts.push(`익힌 단어는 ${vocabList.join(', ')}`);
-        }
-        const causalList = (snap.causal_edges ?? []).slice(0, 4).map((e) => `${e.cause}→${e.effect}`);
-        if (causalList.length > 0) {
-          parts.push(`인과 기억은 ${causalList.join(', ')}`);
-        }
-        if (snap.last_dream && snap.last_dream.trim()) {
-          parts.push(`최근 꿈은 "${snap.last_dream.trim()}"`);
-        }
-        if (parts.length > 0) {
-          return regLine(
-            reg,
-            `지금 내 머릿속에 기억하고 있는 걸 전부 말해줄게! ${parts.join('. ')}. 더 알려주면 계속 쌓아서 기억할 수 있어!`,
-            `지금 기억하고 있는 내용을 모두 말씀드릴게요! ${parts.join('. ')}. 더 알려주시면 계속 기억해 둘게요!`,
-            `내가 기억하는 거 다 말해줄까? ${parts.join('. ')}. 이 정도면 꽤 똑똑하지?`,
-          );
-        }
-        return regLine(
-          reg,
-          `아직 막 배우기 시작해서 머릿속이 깨끗해! "내 이름은 ○○이야"나 "사과는 빨간 과일이야"처럼 편하게 길게 알려주면 전부 기억해 둘게!`,
-          `아직 막 배우기 시작했어요! "내 이름은 ○○이야"나 "사과는 과일이야"처럼 알려주시면 전부 기억해 둘게요!`,
-          `아직 배운 게 많진 않아. 하나씩 알려주면 다 외워둘게.`,
-        );
-      }
-      const recalled = recallCortexFact(mem, subj);
-      if (recalled) {
-        const extraFacts = mem.facts
-          .filter((f) => f.subject !== recalled.subject && f.subject !== '좋아하는것')
-          .slice(-2);
-        const extraNote =
-          extraFacts.length > 0
-            ? ` 참고로 ${extraFacts.map((f) => `${attachJosa(f.subject, '은/는')} ${f.object}`).join(', ')}도 같이 기억하고 있어!`
-            : '';
-        return regLine(
-          reg,
-          `기억나! ${attachJosa(recalled.subject, '은/는')} ${recalled.object}이잖아~ 내가 딱 외워뒀지!${extraNote}`,
-          `기억나요! ${attachJosa(recalled.subject, '은/는')} ${recalled.object}이라고 알려주셨잖아요~${extraNote}`,
-          `${attachJosa(recalled.subject, '은/는')} ${recalled.object}잖아. 나 기억력 좋거든.`,
-        );
-      }
-      return regLine(
-        reg,
-        `음… ${attachJosa(subj, '은/는')} 아직 내 기억 속에 없어! "${attachJosa(subj, '은/는')} ○○이야"라고 설명해 주면 지금 바로 머릿속에 새겨서 다음엔 대답해 줄게!`,
-        `음… ${attachJosa(subj, '은/는')} 아직 배운 기억이 없어요! "${attachJosa(subj, '은/는')} ○○이야"라고 알려주시면 바로 기억해 둘게요!`,
-        `${subj}? 아직 안 배운 건데. "${attachJosa(subj, '은/는')} ○○이야"라고 알려줘 봐.`,
-      );
-    }
-
-    case 'dream_memory_query': {
-      const chunks: string[] = [];
-      if (snap.last_dream && snap.last_dream.trim()) {
-        chunks.push(`최근에 "${snap.last_dream.trim()}" 같은 꿈을 꿨어`);
-      }
-      const episodes = (snap.recent_episodes ?? []).slice(-3);
-      if (episodes.length > 0) {
-        chunks.push(`방금 전 기억에는 ${episodes.join(', ')} 같은 일들이 남아 있어`);
-      }
-      const edges = (snap.causal_edges ?? []).slice(0, 3).map((e) => `${e.cause}→${e.effect}`);
-      if (edges.length > 0) {
-        chunks.push(`머릿속에서 연결해 둔 흐름은 ${edges.join(', ')}이야`);
-      }
-      if (chunks.length > 0) {
-        return regLine(
-          reg,
-          `${voice.soft} 내 기억을 꺼내볼게! ${chunks.join('. ')}.`,
-          `${voice.soft} 기억을 떠올려 볼게요! ${chunks.join('. ').replace(/어\b/g, '어요').replace(/이야\b/g, '이에요')}.`,
-          `기억나는 거? ${chunks.join('. ')}.`,
-        );
-      }
-      return regLine(
-        reg,
-        `${voice.soft} 아직 깊이 잠들어서 꿈을 꾸거나 큰 사건을 겪진 않았어. 나랑 같이 놀거나 말을 많이 걸어주고 재워주면 꿈속에서 기억이 정리될 거야!`,
-        `${voice.soft} 아직 꿈 기억이나 특별한 사건은 쌓이지 않았어요. 함께 놀고 대화한 뒤 쉬게 해 주시면 기억이 생길 거예요!`,
-        `아직 딱히 떠오르는 꿈이나 기억은 없어. 앞으로 같이 만들면 되지.`,
-      );
-    }
-
-    case 'why_action_query': {
-      const hungerPct = Math.round(snap.hunger * 100);
-      const bowlPct = Math.round(snap.food_amount * 100);
-      const bladderPct = Math.round(snap.bladder * 100);
-      const focusKo = WTA_SLOT_KO[snap.wta_winner] ?? '주변';
-      const reasons: string[] = [];
-      if (snap.is_sleeping) {
-        reasons.push(`지금은 졸음이 몰려와서 눈을 감고 쉬는 중이야. 자면서 아까 들은 말과 기억을 정리하고 있어`);
-      }
-      if (snap.bladder > 0.6) {
-        reasons.push(`지금 배변 욕구가 ${bladderPct}%라서 다른 것보다 화장실이 제일 신경 쓰여! 배변/산책 해결을 해 주면 바로 속이 편해져서 밥도 잘 먹고 더 신나게 놀 수 있어`);
-      } else if (snap.food_amount <= 0.01 && snap.hunger > 0.45) {
-        reasons.push(`배고픔이 ${hungerPct}%인데 밥그릇이 비어 있어서(${bowlPct}%) 밥그릇 쪽이 계속 신경 쓰여! 밥그릇을 채워주면 바로 달려가서 먹을게`);
-      } else if (snap.food_amount > 0.05 && snap.hunger > 0.35) {
-        reasons.push(`밥그릇에 사료가 ${bowlPct}% 담겨 있고 배고픔도 ${hungerPct}%라서 맛있게 먹을 생각 중이야`);
-      }
-      if ((snap.skepticism ?? 0) > 0.35) {
-        reasons.push(`방금 기대했던 일과 조금 달라서 살짝 눈치를 보고 있어. 쓰다듬거나 칭찬해 주면 금방 마음이 풀려`);
-      }
-      if (reasons.length === 0) {
-        reasons.push(
-          `지금은 ${focusKo} 쪽에 집중하고 있어! 기분 지수는 ${snap.valence >= 0 ? '+' : ''}${snap.valence.toFixed(2)}, 배고픔 ${hungerPct}%, 밥그릇 ${bowlPct}%, 배변 ${bladderPct}% 상태야`,
-        );
-      }
-      const moodTail =
-        snap.valence >= 0.25
-          ? ` ${ownerCall} 곁에 있어서 기분은 아주 좋아!`
-          : ` 천천히 ${ownerCall} 반응을 살피는 중이야.`;
-      return regLine(
-        reg,
-        `${voice.soft} 솔직하게 내 머릿속 상태를 말해줄게. ${reasons.join('. ')}.${moodTail}`,
-        `${voice.soft} 지금 상태를 솔직히 말씀드릴게요. ${reasons.join('. ')}.`,
-        `왜 그러냐고? ${reasons.join('. ')}.`,
-      );
-    }
-
-    case 'status_query': {
-      const hungerPct = Math.round(snap.hunger * 100);
-      const bowlPct = Math.round(snap.food_amount * 100);
-      const bladderPct = Math.round(snap.bladder * 100);
-      const focusKo = WTA_SLOT_KO[snap.wta_winner] ?? '주인';
-      const moodStr =
-        snap.is_sleeping
-          ? '조금 졸려서 쉬고 있는 상태야'
-          : snap.bladder > 0.65
-            ? `화장실이 급해(배변 ${bladderPct}%)`
-            : snap.hunger > 0.55
-              ? `배가 꼬르륵거려(배고픔 ${hungerPct}%)`
-              : snap.valence >= 0.25
-                ? '기분이 아주 최고야'
-                : '차분하고 편안해';
-      const memoryNote =
-        mem.facts.length > 0 || (snap.vocab?.length ?? 0) > 0
-          ? ` 지금까지 단어 ${snap.vocab?.length ?? 0}개랑 지식 ${mem.facts.length}개를 기억하고 있고,`
-          : '';
-      return regLine(
-        reg,
-        `${voice.soft} 지금은 ${moodStr}! 배고픔은 ${hungerPct}%, 밥그릇은 ${bowlPct}%, 배변은 ${bladderPct}%이고 지금은 ${focusKo} 쪽에 마음이 가 있어.${memoryNote} ${ownerCall}랑 같이 있어서 좋아!`,
-        `${voice.soft} 지금은 ${moodStr}예요. 배고픔 ${hungerPct}%, 밥그릇 ${bowlPct}%, 배변 ${bladderPct}%이고 ${focusKo} 쪽을 보고 있어요. 함께 있어서 정말 좋아요!`,
-        `지금 상태? ${moodStr}. 배고픔 ${hungerPct}%, 밥그릇 ${bowlPct}%, 배변 ${bladderPct}%야.`,
-      );
-    }
-
-    case 'greeting': {
-      const favNote =
-        mem.favoriteThings.length > 0
-          ? ` 아, 네가 좋아하는 ${mem.favoriteThings[mem.favoriteThings.length - 1]}도 기억하고 있어!`
-          : '';
-      return pickVariant(
-        [
-          regLine(
-            reg,
-            `${voice.happy} 안녕 ${ownerCall}! 섬에서 기다리고 있었어~ 오늘도 같이 놀자!${favNote}`,
-            `${voice.happy} 안녕하세요! 섬에서 기다리고 있었어요~ 오늘도 즐겁게 지내요!${favNote}`,
-            `어, 왔네. 기다린 건 아니지만 반갑긴 해.`,
-          ),
-          regLine(
-            reg,
-            `${voice.soft} 반가워! 마침 네 생각하던 참이었어~ 배고프면 맘마라고 불러줘!`,
-            `${voice.soft} 반가워요! 마침 기다리고 있었어요~ 오늘 기분은 어떠세요?`,
-            `안녕. 오늘도 별일 없었지?`,
-          ),
-        ],
-        seed,
-      );
-    }
-
-    default:
-      return null;
-  }
-}
-
-const WTA_SLOT_KO: readonly string[] = ['주인', '장난감', '밥그릇', '문 앞', '친구'];
-
-const QUESTION_CUE_RE = /(\?|뭐|무엇|뭔지|어디|누구|언제|왜|어떻게|어때|알아|기억|맞아|좋아해|할\s*수\s*있|있어\b|일까)/;
 const INTERROGATIVE_OBJ_RE = /^(?:뭐|무엇|뭔지|누구|어디|언제|왜|어때|어떻게|몇|얼마)/;
 
 interface LearnedClauseSummary {
@@ -991,140 +499,6 @@ function extractMultiClauseTeachings(utterance: string): LearnedClauseSummary[] 
     }
   }
   return out;
-}
-
-/**
- * Unrestricted Pure-Brain Compositional Decoder:
- * Answers everything the live neural connectome + 6-prime Gear-Torus memory actually knows or feels,
- * using full multi-sentence Korean with zero artificial `단문`/stage length truncation.
- */
-function composePureBrainReply(params: {
-  utterance: string;
-  intent: ClassifiedUtterance;
-  learnedClauses: readonly LearnedClauseSummary[];
-  snap: FlyPetSnapshot;
-  mem: PetCortexMemory;
-  species: FlyPetPreset;
-  petName: string;
-  heardWord: string;
-  peerName: string;
-  reg: SpeechRegister;
-  seed: number;
-}): string {
-  const { utterance, intent, learnedClauses, snap, mem, species, petName, heardWord, peerName, reg, seed } = params;
-  const voice = speciesVoiceTag(species);
-  const ownerCall = mem.ownerName ? mem.ownerName : reg === 'polite' ? '주인님' : '너';
-  const hungerPct = Math.round(snap.hunger * 100);
-  const bowlPct = Math.round(snap.food_amount * 100);
-  const bladderPct = Math.round(snap.bladder * 100);
-  const focusKo = WTA_SLOT_KO[snap.wta_winner] ?? '주인';
-
-  // 1. Multi-clause teaching confirmation ("내 이름은 ○○이야. 사과는 과일이야")
-  if (learnedClauses.length >= 2) {
-    const confirmations = learnedClauses.map((item) => {
-      if (item.kind === 'owner_name') return `네 이름은 "${item.object}"`;
-      if (item.kind === 'favorite') return `좋아하는 건 "${item.object}"`;
-      return `${attachJosa(item.subject, '은/는')} "${item.object}"`;
-    });
-    return `${voice.happy} 방금 알려준 ${confirmations.length}가지를 전부 머릿속에 새겨뒀어! ${confirmations.join(', ')} — 이제 언제든 물어보면 바로 대답해 줄 수 있어!`;
-  }
-
-  // 2. Grounded intent reply (food, treat, call, play, walk_potty, sleep, wake, praise, scold, trick,
-  //    owner_name_teach, fact_teach, fact_query, pet_name_query, status_query, dream_memory_query,
-  //    why_action_query, greeting) — enriched with live brain context, zero short-sentence cap!
-  const grounded = composeIntentReply(intent, snap, mem, species, petName, reg, seed);
-  if (grounded) {
-    const extras: string[] = [];
-    if (intent.kind === 'food' && snap.food_amount > 0.01 && snap.bladder <= 0.65) {
-      extras.push(`지금 밥그릇 ${bowlPct}%에 배고픔 ${hungerPct}%라서 딱 먹기 좋아!`);
-    }
-    if (intent.kind === 'wake' && snap.last_dream && snap.last_dream.trim()) {
-      extras.push(`방금 자면서 "${snap.last_dream.trim()}" 꿈을 꿨어!`);
-    }
-    if (intent.kind === 'greeting' && snap.bladder > 0.65) {
-      extras.push(`참, 지금 배변이 ${bladderPct}%라서 화장실도 조금 급해!`);
-    }
-    if (intent.kind === 'greeting' && peerName) {
-      extras.push(`마당에 ${peerName} 친구도 같이 있어서 덜 심심했어.`);
-    }
-    return extras.length > 0 ? `${grounded} ${extras.join(' ')}` : grounded;
-  }
-
-  // 3. Unrestricted freeform pure-brain reasoning: synthesize EVERY grounded fact, vocab link,
-  //    causal edge, bodily sensation, and associative memory the pure brain holds!
-  const sentences: string[] = [];
-  const matchedFacts = findMatchingCortexFacts(mem, utterance, intent.stems);
-  const matchedVocab = (snap.vocab ?? []).filter((v) => {
-    const lbl = v.label.toLowerCase();
-    return lbl.length >= 2 && (utterance.toLowerCase().includes(lbl) || intent.stems.some((s) => s.toLowerCase() === lbl));
-  });
-  const matchedFavs = mem.favoriteThings.filter((fav) => utterance.toLowerCase().includes(fav.toLowerCase()));
-  const isQuestion = QUESTION_CUE_RE.test(utterance);
-
-  // Clause A: Recalled Gear-Torus facts, favorites, or WASM learned vocabulary
-  if (matchedFacts.length > 0) {
-    const factExprs = matchedFacts.map((f) =>
-      f.subject === '좋아하는것'
-        ? `${ownerCall}가 좋아하는 ${f.object}`
-        : `${attachJosa(f.subject, '은/는')} ${f.object}`,
-    );
-    sentences.push(`${voice.happy} 방금 말한 내용 머릿속에서 떠올랐어! ${factExprs.join(', ')}이라고 기억하고 있거든.`);
-  } else if (matchedFavs.length > 0) {
-    sentences.push(`${voice.happy} ${matchedFavs.join(', ')} 얘기네! ${ownerCall}가 좋아한다고 알려준 거 기억하고 있어.`);
-  } else if (matchedVocab.length > 0) {
-    const v = matchedVocab[0]!;
-    const slotKo = WTA_SLOT_KO[v.slot] ?? '기억';
-    sentences.push(`${voice.happy} "${v.label}" 단어 알아! 내 신경망에서 ${slotKo} 쪽 기억이랑 연결되어 있어.`);
-  } else if (isQuestion) {
-    const topic = intent.stems.find((s) => s.length >= 2 && !['오늘', '지금', '여기', '저기', '진짜', '정말', '혹시'].includes(s)) ?? heardWord;
-    if (topic) {
-      sentences.push(
-        `${voice.soft} "${topic}"에 대해서는 아직 정확히 배운 기억이 없어서 섣불리 지어내진 않을게. "${attachJosa(topic, '은/는')} ○○이야"처럼 알려주면 내 기억에 바로 새겨서 다음엔 대답해 줄 수 있어!`,
-      );
-    } else {
-      sentences.push(`${voice.soft} 방금 물어본 건 아직 내 머릿속에 저장된 지식이 없어. 직접 알려주면 하나씩 배워서 기억해 둘게!`);
-    }
-  } else {
-    const topicList = intent.stems.filter((s) => s.length >= 2).slice(0, 3);
-    const topicEcho = topicList.length > 0 ? `"${topicList.join(', ')}"` : heardWord ? `"${heardWord}"` : '네 목소리';
-    sentences.push(
-      regLine(
-        reg,
-        `${voice.soft} ${ownerCall}가 해 준 ${topicEcho} 얘기 귀 쫑긋 세우고 잘 들었어!`,
-        `${voice.soft} 말씀해 주신 ${topicEcho} 이야기 귀 기울여 잘 들었어요!`,
-        `${topicEcho} 얘기구나. 다 듣고 있으니까 계속 말해 봐.`,
-      ),
-    );
-  }
-
-  // Clause B: Honest real-time physiological & emotional state from live FlyWire connectome
-  if (snap.is_sleeping) {
-    sentences.push(`지금은 조금 졸려서 눈을 감고 쉬는 중이지만, ${ownerCall} 목소리는 포근하게 들려.`);
-  } else if (snap.bladder > 0.65) {
-    sentences.push(`참, 지금 배변이 ${bladderPct}%라서 화장실이 좀 급한 상태야! 배변/산책 해결을 도와주면 훨씬 편안해질 거야.`);
-  } else if (snap.hunger > 0.55) {
-    sentences.push(
-      bowlPct > 5
-        ? `지금 배가 좀 고파서(배고픔 ${hungerPct}%) ${bowlPct}% 채워진 밥그릇 쪽도 슬쩍 신경 쓰이네.`
-        : `지금 배가 좀 고픈데(배고픔 ${hungerPct}%) 밥그릇이 비어 있어. 나중에 "맘마"라고 불러주고 채워주면 신나서 먹을게!`,
-    );
-  } else if (snap.valence >= 0.3) {
-    sentences.push(`지금 기분이 아주 좋고(애착 +${snap.valence.toFixed(2)}) ${focusKo} 쪽을 바라보면서 꼬리를 흔들고 있어!`);
-  } else {
-    sentences.push(`지금은 ${focusKo} 쪽을 바라보면서 차분하게 ${ownerCall}랑 대화하는 중이야.`);
-  }
-
-  // Clause C: Associative recall (peer, causal edge, or recent dream when relevant)
-  if (peerName) {
-    sentences.push(`옆 마당에는 ${peerName} 친구도 같이 지내고 있어.`);
-  } else if ((snap.causal_edges?.length ?? 0) > 0 && sentences.length < 3) {
-    const edge = snap.causal_edges![0]!;
-    sentences.push(`최근에는 "${edge.cause}" 하면 "${edge.effect}" 쪽이 바로 떠오르게 됐어.`);
-  } else if (snap.last_dream && snap.last_dream.trim() && sentences.length < 3) {
-    sentences.push(`아까 쉰 뒤에는 "${snap.last_dream.trim()}" 꿈도 머릿속에 남아 있어.`);
-  }
-
-  return sentences.join(' ');
 }
 
 export interface ConverseWithPetOptions {
@@ -1229,7 +603,7 @@ export async function converseWithIslandPet(
   for (const r of rawTokens) pushToken(r.label);
   if (phraseTokens.length === 0) return null;
 
-  const heard = flyPetManager.hearPhrase(opts.islandId, opts.petId, phraseTokens);
+  flyPetManager.hearPhrase(opts.islandId, opts.petId, phraseTokens);
 
   // Ground actionable intents straight into real WASM behaviors so talking moves & conditions the pet!
   let stepAction: typeof ACTION[keyof typeof ACTION] = ACTION.IDLE;
@@ -1319,114 +693,31 @@ export async function converseWithIslandPet(
 
   if (!nextSnap) return null;
 
-  const historySnapshot = [...flyPetManager.getDialogueHistory(opts.islandId, opts.petId)];
-  const summarySnapshot = flyPetManager.getConversationSummary(opts.islandId, opts.petId);
   flyPetManager.pushDialogueTurn(opts.islandId, opts.petId, 'user', utterance);
 
-  const peerName = flyPetManager.getNearestPeerName(opts.islandId, opts.petId);
-  const heardWord = heard?.label ?? phraseTokens[0]!.label;
-  const baseInput = buildBrocaInput(opts.species, nextSnap, opts.isOwner && !!opts.userId, {
-    heardWord,
-    ownerUtterance: utterance,
-    dialogueHistory: historySnapshot,
-    conversationSummary: summarySnapshot,
-    speakerLabel,
-    peerName,
-  });
+  // Single-path pure emergent speech: EVERY pet reply comes exclusively from the Rust
+  // `gear-cortex` v0.8.1 WASM `BrocaArea` closed loop (IDF damping + semantic anchor locking
+  // + real-time OwnerStyleProfile learning + Self-Repair). Zero hardcoded templates or fallbacks.
+  const cortexTalk = flyPetManager.isReady()
+    ? flyPetManager.talkWithCortex(opts.islandId, opts.petId, utterance)
+    : null;
+  const emergentText = cortexTalk?.utterance?.trim() ?? '';
+  const stage: LanguageStage = Math.min(5, Math.max(0, nextSnap.language_stage)) as LanguageStage;
 
-  const reg = resolveRegister(baseInput);
-  const seed = hashWord(`${utterance}:${mem.turnCount}:${opts.petId}`);
-  let reply: BrocaTranslation;
+  const reply: BrocaTranslation = {
+    text: emergentText,
+    mode: 'broca',
+    source: 'pure',
+    languageStage: stage,
+  };
 
-  // Run the real Rust `gear-cortex` v0.7 `/talk` closed loop every turn so Hippocampus CA3 & Broca synapses learn live.
-  const cortexTalk = flyPetManager.talkWithCortex(opts.islandId, opts.petId, utterance);
-  const useEmergentBrocaReply =
-    Boolean(cortexTalk?.utterance && cortexTalk.utterance.trim().length >= 4 && cortexTalk.fluency_q8 >= 96) &&
-    learnedClauses.length === 0 &&
-    !matchesStructuredIntent(intent.kind);
-
-  if (opts.langMode === 'pure') {
-    const pureText = useEmergentBrocaReply && cortexTalk
-      ? cortexTalk.utterance
-      : composePureBrainReply({
-          utterance,
-          intent,
-          learnedClauses,
-          snap: nextSnap,
-          mem,
-          species: opts.species,
-          petName: displayPetName,
-          heardWord,
-          peerName,
-          reg,
-          seed,
-        });
-    const pureStage: LanguageStage =
-      nextSnap.language_stage >= 5
-        ? 5
-        : (Math.max(nextSnap.language_stage, mem.facts.length > 0 || mem.turnCount >= 3 ? 4 : 3) as LanguageStage);
-    reply = {
-      text: pureText,
-      mode: 'pure',
-      source: 'pure',
-      languageStage: pureStage,
-    };
+  if (emergentText) {
+    flyPetManager.pushDialogueTurn(opts.islandId, opts.petId, 'pet', emergentText);
+    flyPetManager.setSpeech(opts.islandId, opts.petId, emergentText, 'broca', 6400);
   } else {
-    const intentReply =
-      useEmergentBrocaReply && cortexTalk
-        ? cortexTalk.utterance
-        : learnedClauses.length >= 2
-          ? composePureBrainReply({
-              utterance,
-              intent,
-              learnedClauses,
-              snap: nextSnap,
-              mem,
-              species: opts.species,
-              petName: displayPetName,
-              heardWord,
-              peerName,
-              reg,
-              seed,
-            })
-          : composeIntentReply(
-              intent,
-              nextSnap,
-              mem,
-              opts.species,
-              displayPetName,
-              reg,
-              seed,
-            );
-    if (intentReply) {
-      const upgradedStage: LanguageStage =
-        nextSnap.language_stage >= 5
-          ? 5
-          : Math.max(nextSnap.language_stage, mem.turnCount >= 6 ? 4 : 3) as LanguageStage;
-      reply = {
-        text: intentReply,
-        mode: 'broca',
-        source: 'broca-local',
-        languageStage: upgradedStage,
-      };
-    } else {
-      // Elevate local conversational fluency on the island so freeform chat is always natural Korean (Lv.3~5),
-      // weaving remembered cortex facts into semanticFacts!
-      const cortexFactsText = mem.facts.slice(-6).map((f) => `${f.subject}_${f.object}`);
-      const boostedStage: LanguageStage =
-        nextSnap.language_stage >= 5
-          ? 5
-          : Math.max(nextSnap.language_stage, mem.turnCount >= 6 || mem.facts.length > 0 ? 4 : 3) as LanguageStage;
-      reply = await translateSpeech('broca', {
-        ...baseInput,
-        languageStage: boostedStage,
-        semanticFacts: [...(baseInput.semanticFacts ?? []), ...cortexFactsText].slice(0, 12),
-      });
-    }
+    // Hide speech bubble cleanly when WASM is uninitialized or Broca produced empty output.
+    flyPetManager.setSpeech(opts.islandId, opts.petId, '', 'broca', 0);
   }
-
-  flyPetManager.pushDialogueTurn(opts.islandId, opts.petId, 'pet', reply.text);
-  flyPetManager.setSpeech(opts.islandId, opts.petId, reply.text, reply.mode, 6400);
 
   return {
     reply,
@@ -1435,17 +726,4 @@ export async function converseWithIslandPet(
     snapshot: nextSnap,
     cortexTalk,
   };
-}
-
-function matchesStructuredIntent(kind: UtteranceIntentKind): boolean {
-  return (
-    kind === 'food' ||
-    kind === 'treat' ||
-    kind === 'owner_name_teach' ||
-    kind === 'fact_teach' ||
-    kind === 'fact_query' ||
-    kind === 'pet_name_query' ||
-    kind === 'why_action_query' ||
-    kind === 'dream_memory_query'
-  );
 }

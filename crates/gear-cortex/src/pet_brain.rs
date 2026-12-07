@@ -16,13 +16,14 @@
 
 use crate::basal_ganglia::CognitiveStrategy;
 use crate::broca::{
-    BrocaArea, ClausePlan, BROCA_SELF_REPAIR_FIDELITY_Q8, BROCA_SELF_REPAIR_FLUENCY_Q8,
-    BROCA_TARGET_LEN_MAX, BROCA_TARGET_LEN_MIN,
+    BrocaArea, ClausePlan, BROCA_SELF_REPAIR_ANCHOR_Q8, BROCA_SELF_REPAIR_FIDELITY_Q8,
+    BROCA_SELF_REPAIR_FLUENCY_Q8, BROCA_TARGET_LEN_MAX, BROCA_TARGET_LEN_MIN,
 };
 use crate::cortex::LayerId;
 use crate::gear::{fnv1a_64, Gear16, TorusCoord, NUM_PRIMES};
 use crate::lang::LanguageChannel;
 use crate::thalamus::{CognitiveChannel, THALAMUS_CHANNELS};
+use crate::tokenizer::LangTag;
 use crate::GearCortex;
 use serde::{Deserialize, Serialize};
 
@@ -902,7 +903,8 @@ impl PetCognitiveKernel {
                 _ => "새로운 길 을 천천히 산책 했다",
             });
             let words: Vec<&str> = thought_seed.split_whitespace().collect();
-            let plan = BrocaArea::plan_clauses_from_words(&words);
+            let plan =
+                BrocaArea::plan_clauses_from_words_for_lang(&words, &self.cortex.lang, LangTag::Ko);
             let (utt_text, fid, flu, repaired, sl_pam, sl_ppl1) = self.emit_thought_via_broca(&plan);
             if !utt_text.is_empty() {
                 broca_utterance = Some(utt_text.clone());
@@ -977,7 +979,8 @@ impl PetCognitiveKernel {
 
         let needs_repair = !sl1.passed
             || sl1.fluency_q8 < BROCA_SELF_REPAIR_FLUENCY_Q8
-            || sl1.fidelity_q8 < BROCA_SELF_REPAIR_FIDELITY_Q8;
+            || sl1.fidelity_q8 < BROCA_SELF_REPAIR_FIDELITY_Q8
+            || (!plan.anchors.is_empty() && sl1.anchor_coverage_q8 < BROCA_SELF_REPAIR_ANCHOR_Q8);
 
         let (final_sl, repaired) = if needs_repair {
             self.cortex.broca.total_self_repairs =

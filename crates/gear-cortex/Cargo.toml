@@ -1,8 +1,8 @@
 [package]
 name = "gear-cortex"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2021"
-description = "Gear16/Ch24 pure-integer unified cognitive kernel v0.8 with bilingual KO/EN tokenizer, cross-lingual 12-prime torus grounding, bilingual Broca, PhD math/physics ports, Lean 4 conjecture prover, Thalamus, Hippocampus CA3, Cerebellum, and Basal Ganglia"
+description = "Gear16/Ch24 pure-integer unified cognitive kernel v0.8.1 with integer IDF damping, Broca semantic anchor locking, real-time owner speech style learning, bilingual KO/EN tokenizer, cross-lingual 12-prime torus grounding, PhD math/physics ports, Lean 4 conjecture prover, Thalamus, Hippocampus CA3, Cerebellum, and Basal Ganglia"
 
 [lib]
 name = "gear_cortex"

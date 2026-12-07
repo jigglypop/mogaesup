@@ -599,29 +599,40 @@ pub fn ingest_parallel_file(
             pre_sim_cnt += 1;
         }
 
-        // Encode representative parallel anchors into Hippocampus CA3 (bounded to keep streaming O(1)).
-        if pairs_processed <= 256 || pairs_processed.is_multiple_of(16) {
+        // Encode concise high-clarity parallel anchors into Hippocampus CA3 with higher salience
+        // (`240`) so Tatoeba-style concise pairs are never evicted by verbose TED2020 lines (`160`).
+        let is_concise = rep.ko_tokens <= 12 && rep.en_tokens <= 12;
+        let should_encode_ca3 = if is_concise {
+            pairs_processed <= 384 || pairs_processed.is_multiple_of(8)
+        } else {
+            brain.hippocampus_ca3.engrams.len() < 384 && pairs_processed.is_multiple_of(32)
+        };
+        if should_encode_ca3 {
             let ko_toks = brain.lang.tokenizer.tokenize_readonly(ko, Some(LangTag::Ko));
             let en_toks = brain.lang.tokenizer.tokenize_readonly(en, Some(LangTag::En));
-            let mut cue_coords = Vec::new();
-            for t in ko_toks
-                .tokens
-                .iter()
-                .chain(en_toks.tokens.iter())
-                .filter(|t| !BilingualTokenizer::is_function_word(t))
-                .take(8)
-            {
+            let mut cue_ranked: Vec<(i32, crate::gear::TorusCoord)> = Vec::new();
+            for t in ko_toks.tokens.iter().filter(|t| !BilingualTokenizer::is_function_word(t)) {
                 let h = crate::lang::LanguageChannel::token_hash(t);
                 if let Some(entry) = brain.lang.lexicon.get(&h) {
-                    cue_coords.push(entry.coord);
+                    cue_ranked.push((brain.lang.token_hash_idf_q8(h, LangTag::Ko), entry.coord));
                 }
             }
+            for t in en_toks.tokens.iter().filter(|t| !BilingualTokenizer::is_function_word(t)) {
+                let h = crate::lang::LanguageChannel::token_hash(t);
+                if let Some(entry) = brain.lang.lexicon.get(&h) {
+                    cue_ranked.push((brain.lang.token_hash_idf_q8(h, LangTag::En), entry.coord));
+                }
+            }
+            cue_ranked.sort_by_key(|b| std::cmp::Reverse(b.0));
+            let cue_coords: Vec<crate::gear::TorusCoord> =
+                cue_ranked.into_iter().take(6).map(|(_, c)| c).collect();
+            let salience = if is_concise { 240 } else { 160 };
             brain.cortex.tick = brain.cortex.tick.saturating_add(1);
             brain.hippocampus_ca3.encode_oneshot_with_cues(
                 &rep.anchor_coord,
                 &cue_coords,
                 format!("[Parallel] {ko} ||| {en}"),
-                208,
+                salience,
                 true,
                 brain.cortex.tick,
             );

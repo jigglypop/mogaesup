@@ -22,7 +22,7 @@ fn main() {
     let mut stdout = io::stdout();
 
     println!(
-        "=== gear-cortex v0.8 (Gear16 / Ch24 통합 인지 커널: 한·영 토크나이저·교차 토러스 정렬·이중언어 브로카(KO/EN)·대량 코퍼스 스트리밍 | {}소수 {}빈, LCM={}) ===",
+        "=== gear-cortex v0.8.1 (Gear16 / Ch24 통합 인지 커널: 정수 IDF 감쇠·브로카 핵심어 앵커 고정·주인 말투 학습·한·영 교차 토러스 정렬 | {}소수 {}빈, LCM={}) ===",
         NUM_PRIMES,
         TORUS_DIM,
         torus_lcm()
@@ -725,9 +725,10 @@ fn print_talk_report(header: &str, rep: &TalkReport) {
         rep.clauses_planned
     );
     println!(
-        "  ① [브로카 응답]        \"{}\" (복원도={}/256, 유창성={}/256, 보상={})",
+        "  ① [브로카 응답]        \"{}\" (복원도={}/256, 앵커={}/256, 유창성={}/256, 보상={})",
         rep.utterance,
         rep.fidelity_q8,
+        rep.anchor_coverage_q8,
         rep.fluency_q8,
         format_q8(rep.net_reward_q8)
     );

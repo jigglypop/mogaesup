@@ -27,6 +27,326 @@ pub const CROSS_LINGUAL_MAX_WEIGHT: u16 = 1024;
 /// Maximum cross-lingual partner links retained per content token.
 pub const CROSS_LINGUAL_MAX_PARTNERS: usize = 12;
 
+/// Ch24 saturation cap for per-document IDF counters (`total_docs`, `doc_freq`).
+pub const IDF_DOC_COUNT_MAX: u32 = 65_535;
+
+/// Minimum Q8.8 IDF score required for high-precision cross-lingual content-word anchoring
+/// once a corpus has accumulated enough documents (`>= 16`).
+pub const CROSS_LINK_MIN_IDF_Q8: i32 = 192;
+
+/// Maximum Q8.8 IDF score above which a token is considered a substantive (non-filler) word.
+pub const FILLER_IDF_CEILING_Q8: i32 = 128;
+
+/// Ch24 saturation cap for [`OwnerStyleProfile`] statistical transition & ending counts.
+pub const OWNER_STYLE_COUNT_MAX: u32 = 1024;
+
+/// Hard Ch24 entry ceiling per table in [`OwnerStyleProfile`].
+pub const OWNER_STYLE_MAX_ENTRIES: usize = 4096;
+
+/// Default minimum multi-token owner dialogue turns before style adaptation ramps up
+/// (prevents a single typo or 1-word exclamation from flipping speech style).
+pub const OWNER_STYLE_MIN_TURNS: u32 = 3;
+
+/// Pure-integer statistical profile of the owner's natural speech endings, transitions, and
+/// vocabulary learned incrementally during `/talk` and pet conversations (`v0.8.1`).
+///
+/// Strictly zero hardcoded string-replacement rules (`~다 -> ~요` forbidden), zero floats,
+/// Ch24-bounded, and `#[serde(default)]` for 100% backward compatibility.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnerStyleProfile {
+    /// Substantive (`>= 2` tokens) owner dialogue turns observed.
+    pub owner_turns_seen: u32,
+    /// Minimum substantive turns before owner style bonus activates (default `3`).
+    pub min_turns_for_adaptation: u32,
+    /// Owner sentence-final token -> EOS frequency (`tok_u32 -> count`, Ch24-capped).
+    pub owner_eos_endings: BTreeMap<u32, u32>,
+    /// Owner 2-token sentence-final bigram `(prev_u32, last_u32) -> EOS` frequency.
+    pub owner_eos_bigrams: BTreeMap<u64, u32>,
+    /// Owner bigram & trigram transition counts (`key -> count`, Ch24-capped).
+    pub owner_style_transitions: BTreeMap<u64, u32>,
+    /// Owner lexical frequency counts (`tok_u32 -> count`, Ch24-capped).
+    pub owner_vocab_freq: BTreeMap<u32, u32>,
+}
+
+impl Default for OwnerStyleProfile {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl OwnerStyleProfile {
+    pub fn new() -> Self {
+        Self {
+            owner_turns_seen: 0,
+            min_turns_for_adaptation: OWNER_STYLE_MIN_TURNS,
+            owner_eos_endings: BTreeMap::new(),
+            owner_eos_bigrams: BTreeMap::new(),
+            owner_style_transitions: BTreeMap::new(),
+            owner_vocab_freq: BTreeMap::new(),
+        }
+    }
+
+    /// Observe one tokenized owner utterance (32-bit Wernicke token IDs).
+    /// Single-token exclamations or typos (`len < 2`) do not shift sentence-ending style.
+    pub fn observe_owner_utterance(&mut self, tokens: &[u32]) {
+        let clean: Vec<u32> = tokens
+            .iter()
+            .copied()
+            .filter(|&t| t != WERNICKE_BOUNDARY_ID)
+            .collect();
+        if clean.len() < 2 {
+            return;
+        }
+        self.owner_turns_seen = self
+            .owner_turns_seen
+            .saturating_add(1)
+            .min(OWNER_STYLE_COUNT_MAX);
+
+        let mut prev2 = WERNICKE_BOUNDARY_ID;
+        let mut prev = WERNICKE_BOUNDARY_ID;
+        for &tok in &clean {
+            if self.owner_vocab_freq.contains_key(&tok)
+                || self.owner_vocab_freq.len() < OWNER_STYLE_MAX_ENTRIES
+            {
+                let c = self.owner_vocab_freq.entry(tok).or_insert(0);
+                *c = c.saturating_add(1).min(OWNER_STYLE_COUNT_MAX);
+            }
+            if prev != WERNICKE_BOUNDARY_ID {
+                let bg = LanguageChannel::word_bigram_key(prev, tok);
+                if self.owner_style_transitions.contains_key(&bg)
+                    || self.owner_style_transitions.len() < OWNER_STYLE_MAX_ENTRIES
+                {
+                    let c = self.owner_style_transitions.entry(bg).or_insert(0);
+                    *c = c.saturating_add(1).min(OWNER_STYLE_COUNT_MAX);
+                }
+                if prev2 != WERNICKE_BOUNDARY_ID {
+                    let tg = LanguageChannel::word_trigram_key(prev2, prev, tok);
+                    if self.owner_style_transitions.contains_key(&tg)
+                        || self.owner_style_transitions.len() < OWNER_STYLE_MAX_ENTRIES
+                    {
+                        let c = self.owner_style_transitions.entry(tg).or_insert(0);
+                        *c = c.saturating_add(1).min(OWNER_STYLE_COUNT_MAX);
+                    }
+                }
+            }
+            prev2 = prev;
+            prev = tok;
+        }
+
+        // Accumulate sentence-final ending (last 1–2 tokens -> EOS) purely statistically.
+        let last = clean[clean.len() - 1];
+        let prev_last = clean[clean.len() - 2];
+        if self.owner_eos_endings.contains_key(&last)
+            || self.owner_eos_endings.len() < OWNER_STYLE_MAX_ENTRIES
+        {
+            let c = self.owner_eos_endings.entry(last).or_insert(0);
+            *c = c.saturating_add(1).min(OWNER_STYLE_COUNT_MAX);
+        }
+        let eos_bg = LanguageChannel::word_bigram_key(prev_last, last);
+        if self.owner_eos_bigrams.contains_key(&eos_bg)
+            || self.owner_eos_bigrams.len() < OWNER_STYLE_MAX_ENTRIES
+        {
+            let c = self.owner_eos_bigrams.entry(eos_bg).or_insert(0);
+            *c = c.saturating_add(1).min(OWNER_STYLE_COUNT_MAX);
+        }
+        self.prune_if_needed();
+    }
+
+    fn prune_if_needed(&mut self) {
+        if self.owner_style_transitions.len() >= OWNER_STYLE_MAX_ENTRIES {
+            self.owner_style_transitions.retain(|_, &mut c| c >= 2);
+        }
+        if self.owner_vocab_freq.len() >= OWNER_STYLE_MAX_ENTRIES {
+            self.owner_vocab_freq.retain(|_, &mut c| c >= 2);
+        }
+        if self.owner_eos_endings.len() >= OWNER_STYLE_MAX_ENTRIES {
+            self.owner_eos_endings.retain(|_, &mut c| c >= 2);
+        }
+        if self.owner_eos_bigrams.len() >= OWNER_STYLE_MAX_ENTRIES {
+            self.owner_eos_bigrams.retain(|_, &mut c| c >= 2);
+        }
+    }
+
+    /// Pure-integer adaptation ramp (`0..=256`): stays `0` below `min_turns_for_adaptation`,
+    /// then rises smoothly to `256` across subsequent owner dialogue turns.
+    #[inline]
+    pub fn adaptation_gain_q8(&self) -> i32 {
+        let min_turns = self.min_turns_for_adaptation.max(1);
+        if self.owner_turns_seen < min_turns {
+            return 0;
+        }
+        let extra = self.owner_turns_seen.saturating_sub(min_turns) + 1;
+        (((extra.min(5) as i64) * 256) / 5).clamp(52, 256) as i32
+    }
+
+    /// Statistical resonance (`0..=256`) of ending a sentence on `(prev, last) -> EOS`
+    /// with the owner's observed speech endings.
+    pub fn owner_ending_score_q8(&self, prev: u32, last: u32) -> i32 {
+        let gain = self.adaptation_gain_q8();
+        if gain == 0 || last == WERNICKE_BOUNDARY_ID || self.owner_eos_endings.is_empty() {
+            return 0;
+        }
+        let total_eos: u64 = self.owner_eos_endings.values().map(|&c| c as u64).sum();
+        if total_eos == 0 {
+            return 0;
+        }
+        let c1 = self.owner_eos_endings.get(&last).copied().unwrap_or(0) as u64;
+        if c1 == 0 {
+            return 0;
+        }
+        // Ratio + frequency support (pure integer Q8.8).
+        let ratio_q8 = ((c1.saturating_mul(256)) / total_eos).min(256) as i32;
+        let support_q8 = (96 + (c1.min(6) as i32) * 24).min(240);
+        let c2 = if prev != WERNICKE_BOUNDARY_ID {
+            self.owner_eos_bigrams
+                .get(&LanguageChannel::word_bigram_key(prev, last))
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let bg_bonus = if c2 > 0 {
+            (28 + (c2.min(4) as i32) * 8).min(56)
+        } else {
+            0
+        };
+        let raw = (((ratio_q8 * 2 + support_q8) / 3) + bg_bonus).clamp(0, 256);
+        ((raw * gain) / 256).clamp(0, 256)
+    }
+
+    /// Statistical step bonus (`0..=96` in Q8.8) for emitting `next` after `(prev2, prev)`.
+    pub fn owner_transition_bonus_q8(&self, prev2: u32, prev: u32, next: u32) -> i32 {
+        let gain = self.adaptation_gain_q8();
+        if gain == 0 {
+            return 0;
+        }
+        if next == WERNICKE_BOUNDARY_ID {
+            return ((self.owner_ending_score_q8(prev2, prev) * 3) / 8).clamp(0, 96);
+        }
+        let mut raw = 0i32;
+        if prev != WERNICKE_BOUNDARY_ID {
+            let bg = self
+                .owner_style_transitions
+                .get(&LanguageChannel::word_bigram_key(prev, next))
+                .copied()
+                .unwrap_or(0);
+            if bg > 0 {
+                raw += (24 + (bg.min(6) as i32) * 6).min(56);
+            }
+            if prev2 != WERNICKE_BOUNDARY_ID {
+                let tg = self
+                    .owner_style_transitions
+                    .get(&LanguageChannel::word_trigram_key(prev2, prev, next))
+                    .copied()
+                    .unwrap_or(0);
+                if tg > 0 {
+                    raw += (20 + (tg.min(4) as i32) * 6).min(40);
+                }
+            }
+        }
+        let vf = self.owner_vocab_freq.get(&next).copied().unwrap_or(0);
+        if vf >= 2 {
+            raw += (8 + (vf.min(6) as i32) * 4).min(28);
+        }
+        (((raw.min(96)) * gain) / 256).clamp(0, 96)
+    }
+
+    /// Utterance-level statistical owner-style fluency bonus (`0..=96` in Q8.8) used inside
+    /// Broca's Dual-Reward Arcuate Fasciculus self-listening loop.
+    pub fn owner_style_bonus_q8(&self, tokens: &[u32]) -> i32 {
+        let gain = self.adaptation_gain_q8();
+        if gain == 0 || tokens.is_empty() {
+            return 0;
+        }
+        let last = tokens[tokens.len() - 1];
+        let prev_last = if tokens.len() >= 2 {
+            tokens[tokens.len() - 2]
+        } else {
+            WERNICKE_BOUNDARY_ID
+        };
+        let end_score = self.owner_ending_score_q8(prev_last, last);
+
+        let mut trans_sum = 0i32;
+        let mut vocab_hits = 0i32;
+        let mut prev2 = WERNICKE_BOUNDARY_ID;
+        let mut prev = WERNICKE_BOUNDARY_ID;
+        for &tok in tokens {
+            if self.owner_vocab_freq.get(&tok).copied().unwrap_or(0) >= 2 {
+                vocab_hits += 1;
+            }
+            if prev != WERNICKE_BOUNDARY_ID {
+                if self
+                    .owner_style_transitions
+                    .contains_key(&LanguageChannel::word_bigram_key(prev, tok))
+                {
+                    trans_sum += 18;
+                }
+                if prev2 != WERNICKE_BOUNDARY_ID
+                    && self
+                        .owner_style_transitions
+                        .contains_key(&LanguageChannel::word_trigram_key(prev2, prev, tok))
+                {
+                    trans_sum += 16;
+                }
+            }
+            prev2 = prev;
+            prev = tok;
+        }
+        let lex_bonus = (((vocab_hits * 12).min(32) + trans_sum.min(32)) * gain) / 256;
+        let end_bonus = (end_score * 3) / 10; // up to ~76
+        (end_bonus + lex_bonus / 2).clamp(0, 96)
+    }
+
+    /// Return top `limit` statistically observed owner sentence-final token IDs `(tok_u32, count)`.
+    pub fn top_owner_eos_tokens(&self, limit: usize) -> Vec<(u32, u32)> {
+        let mut out: Vec<(u32, u32)> = self
+            .owner_eos_endings
+            .iter()
+            .map(|(&id, &cnt)| (id, cnt))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
+    }
+
+    /// Return top `limit` frequently used owner vocabulary token IDs `(tok_u32, count)`.
+    pub fn top_owner_vocab_tokens(&self, limit: usize) -> Vec<(u32, u32)> {
+        let mut out: Vec<(u32, u32)> = self
+            .owner_vocab_freq
+            .iter()
+            .filter(|(_, &cnt)| cnt >= 2)
+            .map(|(&id, &cnt)| (id, cnt))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(limit);
+        out
+    }
+
+    /// Verify all owner style tables satisfy strict Ch24 saturation & capacity limits.
+    pub fn verify_ch24(&self) -> bool {
+        self.owner_turns_seen <= OWNER_STYLE_COUNT_MAX
+            && self.owner_eos_endings.len() <= OWNER_STYLE_MAX_ENTRIES
+            && self.owner_eos_bigrams.len() <= OWNER_STYLE_MAX_ENTRIES
+            && self.owner_style_transitions.len() <= OWNER_STYLE_MAX_ENTRIES
+            && self.owner_vocab_freq.len() <= OWNER_STYLE_MAX_ENTRIES
+            && self.owner_eos_endings.values().all(|&c| c <= OWNER_STYLE_COUNT_MAX)
+            && self.owner_eos_bigrams.values().all(|&c| c <= OWNER_STYLE_COUNT_MAX)
+            && self
+                .owner_style_transitions
+                .values()
+                .all(|&c| c <= OWNER_STYLE_COUNT_MAX)
+            && self.owner_vocab_freq.values().all(|&c| c <= OWNER_STYLE_COUNT_MAX)
+    }
+
+    /// Approximate heap footprint in bytes.
+    pub fn approx_memory_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + (self.owner_eos_endings.len() + self.owner_vocab_freq.len()) * 24
+            + (self.owner_eos_bigrams.len() + self.owner_style_transitions.len()) * 32
+    }
+}
+
 /// Deterministic non-zero 32-bit Wernicke token ID derived from a 64-bit token hash.
 #[inline]
 pub const fn token_id_from_hash(hash: u64) -> u32 {
@@ -172,6 +492,16 @@ pub struct LanguageChannel {
     pub cross_lingual_links: BTreeMap<u64, Vec<(u64, u16)>>,
     /// v0.8 Cumulative parallel `(ko, en)` sentence pairs aligned on the 12-prime torus.
     pub parallel_pairs_seen: u64,
+    /// v0.8.1 Per-document Korean token frequency (`token_u32 -> doc_count`, Ch24-capped) for integer IDF.
+    pub ko_doc_freq: BTreeMap<u32, u32>,
+    /// v0.8.1 Per-document English token frequency (`token_u32 -> doc_count`, Ch24-capped) for integer IDF.
+    pub en_doc_freq: BTreeMap<u32, u32>,
+    /// v0.8.1 Total Korean documents observed for integer IDF denominator (Ch24-capped).
+    pub ko_total_docs: u32,
+    /// v0.8.1 Total English documents observed for integer IDF denominator (Ch24-capped).
+    pub en_total_docs: u32,
+    /// v0.8.1 Real-time statistical owner speech style profile (endings, transitions, frequent words).
+    pub owner_style: OwnerStyleProfile,
     /// Last focused concept hash for conversational continuity.
     pub last_topic_hash: u64,
     /// Total utterances processed.
@@ -198,6 +528,11 @@ impl PartialEq for LanguageChannel {
             && self.tokenizer == other.tokenizer
             && self.cross_lingual_links == other.cross_lingual_links
             && self.parallel_pairs_seen == other.parallel_pairs_seen
+            && self.ko_doc_freq == other.ko_doc_freq
+            && self.en_doc_freq == other.en_doc_freq
+            && self.ko_total_docs == other.ko_total_docs
+            && self.en_total_docs == other.en_total_docs
+            && self.owner_style == other.owner_style
             && self.last_topic_hash == other.last_topic_hash
             && self.utterances_seen == other.utterances_seen
     }
@@ -236,14 +571,17 @@ impl LanguageChannel {
             .values()
             .map(|v| 40 + v.capacity() * std::mem::size_of::<(u64, u16)>())
             .sum();
+        let idf_bytes = (self.ko_doc_freq.len() + self.en_doc_freq.len()) * 24;
         let rev_bytes = self.u32_to_hash.capacity() * 16;
         std::mem::size_of::<Self>()
             + lex_bytes
             + bg_bytes
             + syn_bytes
             + cross_bytes
+            + idf_bytes
             + rev_bytes
             + self.tokenizer.approx_memory_bytes()
+            + self.owner_style.approx_memory_bytes()
     }
 
     /// Rebuild runtime O(1) reverse map `u32_id -> u64_hash` (automatically invoked after load/prune).
@@ -382,7 +720,172 @@ impl LanguageChannel {
         if self.en_word_trigrams.len() > WERNICKE_MAX_NGRAM_ENTRIES {
             self.en_word_trigrams.retain(|_, &mut c| c >= 2);
         }
+        if self.ko_doc_freq.len() > MAX_VOCAB {
+            self.ko_doc_freq.retain(|_, &mut c| c >= 2);
+        }
+        if self.en_doc_freq.len() > MAX_VOCAB {
+            self.en_doc_freq.retain(|_, &mut c| c >= 2);
+        }
         self.tokenizer.prune_freq_cache();
+    }
+
+    /// Pure-integer Inverse Document Frequency (`0..=512` in Q8.8, zero floats) for `token_id` in `lang`:
+    /// - Rare / core content words -> `256..=512`
+    /// - High-frequency fillers & closed-class function words -> `32..=128`
+    pub fn token_idf_q8(&self, token_id: u32, lang: LangTag) -> i32 {
+        if token_id == WERNICKE_BOUNDARY_ID {
+            return 0;
+        }
+        if lang == LangTag::Mixed {
+            let ko_has = self.ko_total_docs > 0 || self.syntax_sentences_seen > 0;
+            let en_has = self.en_total_docs > 0 || self.en_syntax_sentences_seen > 0;
+            return match (ko_has, en_has) {
+                (true, true) => {
+                    let ko_s = self.token_idf_q8(token_id, LangTag::Ko);
+                    let en_s = self.token_idf_q8(token_id, LangTag::En);
+                    ko_s.min(en_s)
+                }
+                (true, false) => self.token_idf_q8(token_id, LangTag::Ko),
+                (false, true) => self.token_idf_q8(token_id, LangTag::En),
+                (false, false) => 320,
+            };
+        }
+
+        let is_func = self
+            .hash_for_u32(token_id)
+            .and_then(|h| self.text_of(h))
+            .is_some_and(BilingualTokenizer::is_function_word);
+
+        let (total_docs, df) = match lang {
+            LangTag::En => {
+                if self.en_total_docs > 0 {
+                    (
+                        self.en_total_docs,
+                        self.en_doc_freq.get(&token_id).copied().unwrap_or(0),
+                    )
+                } else {
+                    (
+                        self.en_syntax_sentences_seen,
+                        self.en_token_freq_u32.get(&token_id).copied().unwrap_or(0),
+                    )
+                }
+            }
+            LangTag::Ko | LangTag::Mixed => {
+                if self.ko_total_docs > 0 {
+                    (
+                        self.ko_total_docs,
+                        self.ko_doc_freq.get(&token_id).copied().unwrap_or(0),
+                    )
+                } else {
+                    (
+                        self.syntax_sentences_seen,
+                        self.token_freq_u32.get(&token_id).copied().unwrap_or(0),
+                    )
+                }
+            }
+        };
+
+        if total_docs == 0 {
+            return if is_func { 80 } else { 320 };
+        }
+
+        // Pure-integer normalized log2((N + 2) / (df + 1)) in Q8.8 scaled onto [0..=512].
+        let num_x256 = ((total_docs as u64) + 2).saturating_mul(256);
+        let ratio_x256 = (num_x256 / ((df as u64) + 1)).max(256);
+        let log_ratio = crate::gear::ilog2_q8(ratio_x256).saturating_sub(2048).max(0);
+        let log_max = crate::gear::ilog2_q8(num_x256).saturating_sub(2048).max(256);
+        let mut idf = (((log_ratio as i64) * 512) / (log_max as i64)) as i32;
+
+        // Statistical high-frequency filler damping: tokens appearing in an extreme fraction of
+        // corpus sentences (>= 16.7%, or >= 8.3% on large >= 500-doc corpora like TED2020) are
+        // damped cleanly into `32..=128` without any hardcoded filler list.
+        let is_extreme_filler = (total_docs >= 20
+            && (df as u64).saturating_mul(6) >= (total_docs as u64))
+            || (total_docs >= 500 && (df as u64).saturating_mul(12) >= (total_docs as u64));
+        if is_extreme_filler {
+            idf = ((idf * 2) / 3).clamp(32, FILLER_IDF_CEILING_Q8);
+        }
+
+        if is_func {
+            return (idf / 2).clamp(32, FILLER_IDF_CEILING_Q8);
+        }
+        idf.clamp(32, 512)
+    }
+
+    /// Convenience IDF query taking a 64-bit token hash.
+    #[inline]
+    pub fn token_hash_idf_q8(&self, hash: u64, lang: LangTag) -> i32 {
+        if hash == 0 {
+            return 0;
+        }
+        self.token_idf_q8(token_id_from_hash(hash), lang)
+    }
+
+    /// Check whether `token_hash` is a function word or high-frequency corpus filler (`idf <= 128`).
+    #[inline]
+    pub fn is_filler_or_function_hash(&self, hash: u64, lang: LangTag) -> bool {
+        if hash == 0 {
+            return true;
+        }
+        if self
+            .text_of(hash)
+            .is_some_and(BilingualTokenizer::is_function_word)
+        {
+            return true;
+        }
+        self.token_hash_idf_q8(hash, lang) <= FILLER_IDF_CEILING_Q8
+    }
+
+    /// Observe one owner dialogue utterance in real time:
+    /// - Tokenizes with [`BilingualTokenizer`] (separating Korean endings like `해요/어요/요/야/하자`)
+    /// - Upserts owner lexemes & Wernicke transitions
+    /// - Updates [`Self::owner_style`] purely statistically (zero hardcoded style conversion rules).
+    pub fn observe_owner_dialogue(
+        &mut self,
+        cortex: &mut PredictiveCortex,
+        user_input: &str,
+    ) -> Vec<u64> {
+        let tokenized = self.tokenizer.tokenize(user_input, None);
+        if tokenized.tokens.is_empty() {
+            return Vec::new();
+        }
+        let lang = match tokenized.lang {
+            LangTag::En => LangTag::En,
+            LangTag::Ko | LangTag::Mixed => LangTag::Ko,
+        };
+        let mut hashes = Vec::with_capacity(tokenized.tokens.len());
+        let mut u32_ids = Vec::with_capacity(tokenized.tokens.len());
+        let mut prev_hash: Option<u64> = None;
+
+        for tok in &tokenized.tokens {
+            let (h, coord, _) = self.upsert_lexeme_bounded(tok, lang, 48);
+            hashes.push(h);
+            u32_ids.push(token_id_from_hash(h));
+            if let Some(ph) = prev_hash {
+                let p_coord = self
+                    .lexicon
+                    .get(&ph)
+                    .map(|e| e.coord)
+                    .unwrap_or_else(|| TorusCoord::from_hash(ph));
+                cortex.synapses.update_weight(
+                    LayerId::L2Concept,
+                    ph,
+                    h,
+                    p_coord.diff(coord),
+                    Gear16::from_raw(56),
+                    true,
+                );
+            }
+            prev_hash = Some(h);
+        }
+
+        // Only update Wernicke transitions & OwnerStyleProfile on multi-token utterances
+        // so stray 1-word typos/exclamations never destabilize speech style.
+        if u32_ids.len() >= 2 {
+            self.observe_syntax_tokens_for_lang(&u32_ids, lang);
+            self.owner_style.observe_owner_utterance(&u32_ids);
+        }
+        hashes
     }
 
     /// Deterministic non-zero 32-bit Wernicke token ID for a token string.
@@ -412,31 +915,43 @@ impl LanguageChannel {
     }
 
     /// Record a sequence of 32-bit Wernicke token IDs into language-separated (`Ko` or `En`)
-    /// bigram, trigram, BOS, and EOS transition tables (Ch24-capped, zero floats).
+    /// bigram, trigram, BOS, EOS transition tables and per-document IDF tables (Ch24-capped, zero floats).
+    /// Concise sentences (`tokens.len() <= 12`, e.g. Tatoeba) receive priority (`2x`) syntactic transition
+    /// reinforcement over verbose long subtitle sentences (`> 12` tokens).
     pub fn observe_syntax_tokens_for_lang(&mut self, tokens: &[u32], lang: LangTag) {
         if tokens.is_empty() {
             return;
         }
-        let (sentences_seen, bigrams, trigrams, out_totals, token_freq) = match lang {
-            LangTag::En => (
-                &mut self.en_syntax_sentences_seen,
-                &mut self.en_word_bigrams,
-                &mut self.en_word_trigrams,
-                &mut self.en_token_out_totals,
-                &mut self.en_token_freq_u32,
-            ),
-            LangTag::Ko | LangTag::Mixed => (
-                &mut self.syntax_sentences_seen,
-                &mut self.word_bigrams,
-                &mut self.word_trigrams,
-                &mut self.token_out_totals,
-                &mut self.token_freq_u32,
-            ),
-        };
+        let step_weight: u32 = if tokens.len() <= 12 { 2 } else { 1 };
+        let (sentences_seen, bigrams, trigrams, out_totals, token_freq, doc_freq, total_docs) =
+            match lang {
+                LangTag::En => (
+                    &mut self.en_syntax_sentences_seen,
+                    &mut self.en_word_bigrams,
+                    &mut self.en_word_trigrams,
+                    &mut self.en_token_out_totals,
+                    &mut self.en_token_freq_u32,
+                    &mut self.en_doc_freq,
+                    &mut self.en_total_docs,
+                ),
+                LangTag::Ko | LangTag::Mixed => (
+                    &mut self.syntax_sentences_seen,
+                    &mut self.word_bigrams,
+                    &mut self.word_trigrams,
+                    &mut self.token_out_totals,
+                    &mut self.token_freq_u32,
+                    &mut self.ko_doc_freq,
+                    &mut self.ko_total_docs,
+                ),
+            };
 
         *sentences_seen = sentences_seen
             .saturating_add(1)
             .min(WERNICKE_NGRAM_COUNT_MAX);
+        *total_docs = total_docs.saturating_add(1).min(IDF_DOC_COUNT_MAX);
+
+        // Track unique tokens per sentence for exact integer document frequency (IDF).
+        let mut seen_in_doc: Vec<u32> = Vec::with_capacity(tokens.len());
 
         let mut prev2 = WERNICKE_BOUNDARY_ID;
         let mut prev = WERNICKE_BOUNDARY_ID;
@@ -444,23 +959,32 @@ impl LanguageChannel {
             if tok == WERNICKE_BOUNDARY_ID {
                 continue;
             }
+            if !seen_in_doc.contains(&tok) {
+                seen_in_doc.push(tok);
+                if doc_freq.contains_key(&tok) || doc_freq.len() < MAX_VOCAB {
+                    let df = doc_freq.entry(tok).or_insert(0);
+                    *df = df.saturating_add(1).min(IDF_DOC_COUNT_MAX);
+                }
+            }
             let f = token_freq.entry(tok).or_insert(0);
             *f = f.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
 
             let bg_k = Self::word_bigram_key(prev, tok);
             if bigrams.contains_key(&bg_k) || bigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
                 let bg = bigrams.entry(bg_k).or_insert(0);
-                *bg = bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+                *bg = bg.saturating_add(step_weight).min(WERNICKE_NGRAM_COUNT_MAX);
             }
 
             let tg_k = Self::word_trigram_key(prev2, prev, tok);
             if trigrams.contains_key(&tg_k) || trigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
                 let tg = trigrams.entry(tg_k).or_insert(0);
-                *tg = tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+                *tg = tg.saturating_add(step_weight).min(WERNICKE_NGRAM_COUNT_MAX);
             }
 
             let out_tot = out_totals.entry(prev).or_insert(0);
-            *out_tot = out_tot.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            *out_tot = out_tot
+                .saturating_add(step_weight)
+                .min(WERNICKE_NGRAM_COUNT_MAX);
 
             prev2 = prev;
             prev = tok;
@@ -471,17 +995,23 @@ impl LanguageChannel {
             let eos_bg_k = Self::word_bigram_key(prev, WERNICKE_BOUNDARY_ID);
             if bigrams.contains_key(&eos_bg_k) || bigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
                 let eos_bg = bigrams.entry(eos_bg_k).or_insert(0);
-                *eos_bg = eos_bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+                *eos_bg = eos_bg
+                    .saturating_add(step_weight)
+                    .min(WERNICKE_NGRAM_COUNT_MAX);
             }
 
             let eos_tg_k = Self::word_trigram_key(prev2, prev, WERNICKE_BOUNDARY_ID);
             if trigrams.contains_key(&eos_tg_k) || trigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
                 let eos_tg = trigrams.entry(eos_tg_k).or_insert(0);
-                *eos_tg = eos_tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+                *eos_tg = eos_tg
+                    .saturating_add(step_weight)
+                    .min(WERNICKE_NGRAM_COUNT_MAX);
             }
 
             let out_tot = out_totals.entry(prev).or_insert(0);
-            *out_tot = out_tot.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            *out_tot = out_tot
+                .saturating_add(step_weight)
+                .min(WERNICKE_NGRAM_COUNT_MAX);
         }
     }
 
@@ -659,7 +1189,8 @@ impl LanguageChannel {
     }
 
     /// Encode a tokenized slice onto the 12-prime torus using each token's learned (potentially
-    /// cross-lingually aligned!) [`LexemeEntry::coord`], emphasizing content lexemes.
+    /// cross-lingually aligned!) [`LexemeEntry::coord`], weighting amplitudes by pure-integer IDF
+    /// so core content words dominate over high-frequency fillers.
     pub fn encode_tokens_torus(&self, tokens: &[String]) -> MultiEpgTorus {
         if tokens.is_empty() {
             return MultiEpgTorus::zero();
@@ -668,13 +1199,20 @@ impl LanguageChannel {
         let mut all_parts = Vec::with_capacity(tokens.len());
         for tok in tokens {
             let h = Self::token_hash(tok);
-            let coord = self
+            let (coord, tok_lang) = self
                 .lexicon
                 .get(&h)
-                .map(|e| e.coord)
-                .unwrap_or_else(|| TorusCoord::from_hash(h));
-            let t = MultiEpgTorus::encode_coord(coord, Gear16::from_raw(192));
-            if !BilingualTokenizer::is_function_word(tok) {
+                .map(|e| (e.coord, e.lang_tag))
+                .unwrap_or_else(|| {
+                    (
+                        TorusCoord::from_hash(h),
+                        BilingualTokenizer::detect_token_lang(tok),
+                    )
+                });
+            let idf = self.token_idf_q8(token_id_from_hash(h), tok_lang);
+            let amp = (64 + (idf * 3) / 8).clamp(64, 256) as i16;
+            let t = MultiEpgTorus::encode_coord(coord, Gear16::from_raw(amp));
+            if !BilingualTokenizer::is_function_word(tok) && idf > FILLER_IDF_CEILING_Q8 {
                 content_parts.push(t.clone());
             }
             all_parts.push(t);
@@ -838,35 +1376,95 @@ impl LanguageChannel {
         }
 
         // 3. Cross-Lingual Shared Semantic Anchor alignment + L3Relation PAM binding.
-        let kc_slice = if ko_content.is_empty() {
-            &ko_hashes[..ko_hashes.len().min(3)]
+        //    v0.8.1: Filter & prioritize by pure-integer IDF (`token_idf_q8`) so high-frequency
+        //    fillers never pollute `cross_lingual_links` or pull content torus coordinates off-topic!
+        let is_concise_pair = ko_tok.tokens.len() <= 12 && en_tok.tokens.len() <= 12;
+        let idf_gate_ko = if self.ko_total_docs >= 16 {
+            CROSS_LINK_MIN_IDF_Q8
         } else {
-            &ko_content[..ko_content.len().min(5)]
+            FILLER_IDF_CEILING_Q8
         };
-        let ec_slice = if en_content.is_empty() {
-            &en_hashes[..en_hashes.len().min(3)]
+        let idf_gate_en = if self.en_total_docs >= 16 {
+            CROSS_LINK_MIN_IDF_Q8
         } else {
-            &en_content[..en_content.len().min(5)]
+            FILLER_IDF_CEILING_Q8
+        };
+
+        let mut ko_ranked: Vec<(u64, i32, usize)> = ko_content
+            .iter()
+            .enumerate()
+            .map(|(pos, &h)| (h, self.token_hash_idf_q8(h, LangTag::Ko), pos))
+            .filter(|&(_, idf, _)| idf >= idf_gate_ko)
+            .collect();
+        if ko_ranked.is_empty() {
+            ko_ranked = ko_content
+                .iter()
+                .enumerate()
+                .map(|(pos, &h)| (h, self.token_hash_idf_q8(h, LangTag::Ko), pos))
+                .collect();
+        }
+        ko_ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
+        ko_ranked.truncate(5);
+        ko_ranked.sort_by_key(|&(_, _, pos)| pos);
+
+        let mut en_ranked: Vec<(u64, i32, usize)> = en_content
+            .iter()
+            .enumerate()
+            .map(|(pos, &h)| (h, self.token_hash_idf_q8(h, LangTag::En), pos))
+            .filter(|&(_, idf, _)| idf >= idf_gate_en)
+            .collect();
+        if en_ranked.is_empty() {
+            en_ranked = en_content
+                .iter()
+                .enumerate()
+                .map(|(pos, &h)| (h, self.token_hash_idf_q8(h, LangTag::En), pos))
+                .collect();
+        }
+        en_ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.2.cmp(&b.2)));
+        en_ranked.truncate(5);
+        en_ranked.sort_by_key(|&(_, _, pos)| pos);
+
+        let kc_vec: Vec<(u64, i32)> = if ko_ranked.is_empty() {
+            ko_hashes
+                .iter()
+                .take(3)
+                .map(|&h| (h, self.token_hash_idf_q8(h, LangTag::Ko)))
+                .collect()
+        } else {
+            ko_ranked.iter().map(|&(h, idf, _)| (h, idf)).collect()
+        };
+        let ec_vec: Vec<(u64, i32)> = if en_ranked.is_empty() {
+            en_hashes
+                .iter()
+                .take(3)
+                .map(|&h| (h, self.token_hash_idf_q8(h, LangTag::En)))
+                .collect()
+        } else {
+            en_ranked.iter().map(|&(h, idf, _)| (h, idf)).collect()
         };
 
         let mut aligned_links = 0usize;
         let mut pull_updates: Vec<(u64, TorusCoord, i32)> = Vec::new();
-        let kc_len = kc_slice.len().max(1);
-        let ec_len = ec_slice.len().max(1);
+        let kc_len = kc_vec.len().max(1);
+        let ec_len = ec_vec.len().max(1);
 
-        // First strengthen co-occurrence links across content pairs (stronger on aligned positions).
-        for (ki, &kh) in kc_slice.iter().enumerate() {
+        // First strengthen IDF-weighted co-occurrence links across core content pairs
+        // (concise Tatoeba-style pairs get stronger precision than verbose subtitle lines).
+        for (ki, &(kh, k_idf)) in kc_vec.iter().enumerate() {
             let expected_ei = (ki * ec_len) / kc_len;
             let mut best_partner: Option<(u64, u16)> = None;
-            for (ei, &eh) in ec_slice.iter().enumerate() {
+            for (ei, &(eh, e_idf)) in ec_vec.iter().enumerate() {
                 let pos_dist = expected_ei.abs_diff(ei);
-                let delta: u16 = if pos_dist == 0 {
+                let base_delta: i32 = if pos_dist == 0 {
                     48
                 } else if pos_dist == 1 {
                     28
                 } else {
-                    16
+                    14
                 };
+                let idf_scale = ((k_idf + e_idf) / 2).clamp(128, 512);
+                let concise_mult = if is_concise_pair { 4 } else { 2 };
+                let delta = ((base_delta * idf_scale * concise_mult) / (256 * 3)).clamp(8, 128) as u16;
                 let w = self.reinforce_cross_link(kh, eh, delta);
                 self.reinforce_cross_link(eh, kh, delta);
                 if best_partner.is_none_or(|(_, bw)| w > bw) {
@@ -1307,6 +1905,13 @@ impl LanguageChannel {
                 .cross_lingual_links
                 .values()
                 .all(|v| v.len() <= CROSS_LINGUAL_MAX_PARTNERS && v.iter().all(|&(_, w)| w <= CROSS_LINGUAL_MAX_WEIGHT))
+            && self.ko_total_docs <= IDF_DOC_COUNT_MAX
+            && self.en_total_docs <= IDF_DOC_COUNT_MAX
+            && self.ko_doc_freq.len() <= MAX_VOCAB
+            && self.en_doc_freq.len() <= MAX_VOCAB
+            && self.ko_doc_freq.values().all(|&c| c <= IDF_DOC_COUNT_MAX)
+            && self.en_doc_freq.values().all(|&c| c <= IDF_DOC_COUNT_MAX)
+            && self.owner_style.verify_ch24()
     }
 
     /// Read-only next-token prediction error (integer surprise / log2-perplexity proxy in Q8.8)

@@ -1749,8 +1749,9 @@ export class FlyPetManager {
   }
 
   /**
-   * Step the embedded `gear-cortex` v0.7 pet brain (Thalamus, Basal Ganglia, Hippocampus CA3,
-   * Cerebellum & 2-tier BrocaArea) with live 3D island affordance sensors.
+   * Step the embedded `gear-cortex` v0.8.1 pet brain (Thalamus, Basal Ganglia, Hippocampus CA3,
+   * Cerebellum & 2-tier BrocaArea with IDF damping, semantic anchor locking & owner style learning)
+   * with live 3D island affordance sensors.
    * Throttled to ~4 Hz unless `force` or a direct contact interaction occurred.
    */
   stepPetEnv(
@@ -1781,7 +1782,7 @@ export class FlyPetManager {
           record.speech = {
             text: decision.broca_utterance.trim(),
             mode: 'broca',
-            untilMs: now + 4600,
+            untilMs: now + 5600,
           };
         }
       }

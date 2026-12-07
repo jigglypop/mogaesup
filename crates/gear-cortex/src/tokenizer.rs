@@ -92,9 +92,14 @@ const KO_ENDINGS_3: &[&str] = &[
 /// Korean 2-character unambiguous verbal/connective endings (strictly requires `stem_chars >= 2`).
 const KO_ENDINGS_2: &[&str] = &[
     "한다", "된다", "이다", "였다", "았다", "었다", "했다", "해요", "어요", "아요", "세요",
-    "네요", "군요", "지만", "면서", "니까", "어서", "아서", "해서", "으면", "다면", "도록",
-    "려고",
+    "네요", "군요", "줘요", "지만", "면서", "니까", "어서", "아서", "해서", "으면", "다면",
+    "도록", "려고", "이야", "거야", "하자", "놀자", "먹자", "가자", "할래", "갈래", "볼래",
+    "줄래", "잖아", "거든", "했어", "았어", "었어", "였어", "겠어", "할게", "갈게", "해줘",
+    "볼까", "할까",
 ];
+
+/// Korean 1-character sentence-final style endings (`요`/`야`, strictly requires `stem_chars >= 2`).
+const KO_ENDINGS_1: &[&str] = &["요", "야"];
 
 /// Standalone Korean function / connective words that must NEVER be split further.
 const KO_ATOMIC_FUNCTION_WORDS: &[&str] = &[
@@ -102,8 +107,9 @@ const KO_ATOMIC_FUNCTION_WORDS: &[&str] = &[
     "과", "도", "만", "부터", "까지", "에게", "한테", "처럼", "보다", "때문에", "따라서", "이므로",
     "이면", "그리고", "하지만", "그러나", "그래서", "또는", "아니", "아니라", "매우", "너무",
     "정말", "진짜", "아주", "항상", "계속", "바로", "모두", "함께", "같이", "다시", "여기",
-    "거기", "어디", "누구", "무엇", "언제", "어떻게", "우리", "저희", "그녀", "그들", "이것",
-    "그것", "저것", "하나", "지금", "오늘", "내일", "어제",
+    "거기", "어디", "누구", "무엇", "언제", "어떻게", "우리", "우리는", "저희", "저", "저는",
+    "제가", "나", "나는", "내가", "너", "너는", "네가", "그", "그는", "그가", "그녀", "그녀는",
+    "그들", "그들은", "이것", "그것", "저것", "하나", "지금", "오늘", "내일", "어제",
 ];
 
 /// English closed-class / irregular words protected from suffix stripping (`-s`, `-ed`, `-ing`).
@@ -140,7 +146,7 @@ pub struct TokenizedUtterance {
 }
 
 /// Pure-integer bilingual Korean/English tokenizer with vocabulary cap & frequency pruning telemetry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BilingualTokenizer {
     /// Hard lexicon capacity cap (default `32_768`).
@@ -162,6 +168,19 @@ pub struct BilingualTokenizer {
     #[serde(skip)]
     stem_freqs: BTreeMap<String, u32>,
 }
+
+impl PartialEq for BilingualTokenizer {
+    fn eq(&self, other: &Self) -> bool {
+        self.max_vocab == other.max_vocab
+            && self.en_stem_freq_min == other.en_stem_freq_min
+            && self.total_tokens_emitted == other.total_tokens_emitted
+            && self.ko_splits_performed == other.ko_splits_performed
+            && self.en_norms_performed == other.en_norms_performed
+            && self.hash_fallback_count == other.hash_fallback_count
+            && self.pruned_vocab_count == other.pruned_vocab_count
+    }
+}
+impl Eq for BilingualTokenizer {}
 
 impl Default for BilingualTokenizer {
     fn default() -> Self {
@@ -245,6 +264,7 @@ impl BilingualTokenizer {
             || KO_PARTICLES_1.contains(&tok)
             || KO_PARTICLES_2.contains(&tok)
             || KO_PARTICLES_3.contains(&tok)
+            || KO_ENDINGS_1.contains(&tok)
             || KO_ENDINGS_2.contains(&tok)
             || KO_ENDINGS_3.contains(&tok)
         {
@@ -545,10 +565,18 @@ pub fn split_korean_eojeol(word: &str) -> Vec<String> {
         }
     }
 
-    // 5. Check 1-char particles (`은/는/이/가/을/를/의/에/로/와/과/도/만`):
+    // 5. Check 1-char particles (`은/는/이/가/을/를/의/에/로/와/과/도/만`) & 1-char style endings (`요/야`):
     //    STRICTLY requires stem >= 2 chars (1-syllable over-splitting guard:
-    //    "운동량은" -> ["운동량", "은"], "사과를" -> ["사과", "를"], while "아이"/"우리"/"바로"/"소리" stay intact!).
+    //    "운동량은" -> ["운동량", "은"], "좋아요" -> ["좋아", "요"], "최고야" -> ["최고", "야"],
+    //    while "아이"/"우리"/"바로"/"소리"/"필요"/"심야" stay intact!).
     for &suf in KO_PARTICLES_1 {
+        if let Some(stem) = trimmed.strip_suffix(suf) {
+            if stem.chars().count() >= 2 && is_all_hangul(stem) {
+                return vec![stem.to_string(), suf.to_string()];
+            }
+        }
+    }
+    for &suf in KO_ENDINGS_1 {
         if let Some(stem) = trimmed.strip_suffix(suf) {
             if stem.chars().count() >= 2 && is_all_hangul(stem) {
                 return vec![stem.to_string(), suf.to_string()];

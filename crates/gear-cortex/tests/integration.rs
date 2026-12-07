@@ -2216,3 +2216,302 @@ fn streaming_ingest_ch24_stability_and_v08_serde_compat() {
 
     let _ = fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn broca_idf_and_semantic_anchor_prevents_filler_drift() {
+    use gear_cortex::lang::{FILLER_IDF_CEILING_Q8, LanguageChannel};
+    use gear_cortex::tokenizer::{BilingualTokenizer, LangTag};
+
+    let mut brain = GearCortex::new(808_101);
+
+    // 1. Ingest a heavily filler-polluted TED-like stream (80 filler lines) mixed with concise
+    //    Tatoeba-style semantic pairs so filler tokens have huge document frequency while core
+    //    content words remain rare high-IDF concepts.
+    let filler_pairs = [
+        (
+            "여러분 그리고 나서 제가 가장 먼저 말씀드리고 싶은 것은 이것입니다",
+            "this is what happen in your head some of the time when you think",
+        ),
+        (
+            "여러분 그래서 그리고 나서 제가 정말 많이 생각했습니다",
+            "this is what you see in your mind some of the people say",
+        ),
+        (
+            "그리고 나서 여러분 제가 가장 중요하게 보는 것은 바로 이것입니다",
+            "some of this is what happen in your life and you know",
+        ),
+        (
+            "여러분 제가 그리고 나서 다시 말씀드리겠습니다",
+            "what happen in your head is some of this thing you know",
+        ),
+    ];
+    for rep in 0..20usize {
+        let (ko, en) = filler_pairs[rep % filler_pairs.len()];
+        brain.ingest_parallel_pair(ko, en);
+    }
+
+    let clean_pairs = [
+        ("저는 학생입니다", "I am a student"),
+        ("그녀도 성실한 학생입니다", "She is a diligent student"),
+        ("세상은 사람들과 음악으로 가득하다", "The world is full of people and music"),
+        ("음악은 세계의 사람들을 연결한다", "Music connects people across the world"),
+        ("아이들은 미래의 희망입니다", "Children are the hope of the future"),
+        ("미래의 아이들은 희망을 키운다", "Children of the future nurture hope"),
+        ("강아지는 공원에서 공을 쫓는다", "The dog chases a ball in the park"),
+        ("바다의 파도는 바람으로 일어난다", "Ocean waves rise with the wind"),
+        ("숲의 나무는 맑은 공기를 만든다", "Forest trees produce clean air"),
+        ("태양은 아침마다 동쪽에서 뜬다", "The sun rises in the east every morning"),
+    ];
+    // Reinforce clean concise Tatoeba-style pairs.
+    for _ in 0..3 {
+        for &(ko, en) in &clean_pairs {
+            brain.ingest_parallel_pair(ko, en);
+        }
+    }
+    assert!(brain.sleep_consolidate(12).all_ch24_stable);
+
+    // 2. Verify pure-integer IDF (`token_idf_q8`, 0..=512): fillers damped (<= 128), core words high (>= 256)!
+    let idf_filler_ko = brain
+        .lang
+        .token_idf_q8(LanguageChannel::token_u32_id("여러분"), LangTag::Ko);
+    let idf_student_ko = brain
+        .lang
+        .token_idf_q8(LanguageChannel::token_u32_id("학생"), LangTag::Ko);
+    let idf_hope_ko = brain
+        .lang
+        .token_idf_q8(LanguageChannel::token_u32_id("희망"), LangTag::Ko);
+
+    let idf_filler_en = brain
+        .lang
+        .token_idf_q8(LanguageChannel::token_u32_id("what"), LangTag::En);
+    let idf_student_en = brain
+        .lang
+        .token_idf_q8(LanguageChannel::token_u32_id("student"), LangTag::En);
+    let idf_music_en = brain
+        .lang
+        .token_idf_q8(LanguageChannel::token_u32_id("music"), LangTag::En);
+
+    assert!(
+        idf_filler_ko <= FILLER_IDF_CEILING_Q8,
+        "frequent KO filler '여러분' must be IDF-damped <= 128, got {idf_filler_ko}"
+    );
+    assert!(
+        idf_filler_en <= FILLER_IDF_CEILING_Q8,
+        "frequent EN filler 'what' must be IDF-damped <= 128, got {idf_filler_en}"
+    );
+    assert!(
+        idf_student_ko >= 256 && idf_hope_ko >= 256,
+        "core KO content words must stay high-IDF >= 256 (학생={idf_student_ko}, 희망={idf_hope_ko})"
+    );
+    assert!(
+        idf_student_en >= 256 && idf_music_en >= 256,
+        "core EN content words must stay high-IDF >= 256 (student={idf_student_en}, music={idf_music_en})"
+    );
+    assert!(idf_student_ko > idf_filler_ko + 150);
+    assert!(idf_student_en > idf_filler_en + 150);
+
+    // 3. Verify Broca preserves core semantic anchors across all 4 prompts without drifting to fillers!
+    let r_ko = brain.talk_in_lang("저는 학생입니다", LangTag::Ko);
+    assert!(r_ko.all_ch24_stable);
+    assert!(
+        r_ko.utterance.contains("학생"),
+        "KO talk must lock core anchor '학생' without filler drift: {:?}",
+        r_ko.utterance
+    );
+    assert!(
+        !r_ko.utterance.contains("여러분"),
+        "KO talk must not drift to TED filler '여러분': {:?}",
+        r_ko.utterance
+    );
+    assert!(r_ko.anchor_coverage_q8 >= 128);
+
+    let r_en = brain.talk_in_lang("I am a student", LangTag::En);
+    assert!(r_en.all_ch24_stable);
+    assert!(
+        r_en.utterance.contains("student"),
+        "EN talk must lock core anchor 'student' without filler drift: {:?}",
+        r_en.utterance
+    );
+    assert!(
+        !r_en.utterance.contains("this is what"),
+        "EN talk must not drift to TED filler 'this is what': {:?}",
+        r_en.utterance
+    );
+    assert!(r_en.anchor_coverage_q8 >= 128);
+
+    let tr_ko = brain.translate_via_torus("The world is full of people and music", LangTag::Ko);
+    assert!(tr_ko.all_ch24_stable);
+    assert_eq!(BilingualTokenizer::detect_lang(&tr_ko.utterance), LangTag::Ko);
+    assert!(
+        tr_ko.utterance.contains("음악")
+            || tr_ko.utterance.contains("세상")
+            || tr_ko.utterance.contains("세계")
+            || tr_ko.utterance.contains("사람"),
+        "EN->KO translate must preserve projected core semantic anchors: {:?}",
+        tr_ko.utterance
+    );
+    assert!(tr_ko.anchor_coverage_q8 >= 128);
+
+    let tr_en = brain.translate_via_torus("아이들은 미래의 희망입니다", LangTag::En);
+    assert!(tr_en.all_ch24_stable);
+    assert_eq!(BilingualTokenizer::detect_lang(&tr_en.utterance), LangTag::En);
+    assert!(
+        tr_en.utterance.contains("future")
+            || tr_en.utterance.contains("hope")
+            || tr_en.utterance.contains("child")
+            || tr_en.utterance.contains("children"),
+        "KO->EN translate must preserve projected core semantic anchors: {:?}",
+        tr_en.utterance
+    );
+    assert!(tr_en.anchor_coverage_q8 >= 128);
+}
+
+#[test]
+fn pet_learns_owner_speech_style_from_dialogue() {
+    use gear_cortex::lang::LanguageChannel;
+    use gear_cortex::pet_brain::PetCognitiveKernel;
+
+    // 1. Single-token interjection / typo guard: 1-word exclamation must NOT flip speech style!
+    let mut guarded_pet = PetCognitiveKernel::new_grounded(909_000);
+    let _ = guarded_pet.talk_to_pet("응", None);
+    assert_eq!(
+        guarded_pet.cortex.lang.owner_style.owner_turns_seen, 0,
+        "1-token interjection must not increment substantive owner_turns_seen"
+    );
+    assert_eq!(
+        guarded_pet.cortex.lang.owner_style.adaptation_gain_q8(),
+        0
+    );
+
+    // 2. Train Dog A with a polite (`존댓말`) owner and Dog B with a casual (`반말`) owner
+    //    purely via natural dialogue (ZERO hardcoded string-conversion rules!).
+    let mut polite_pet = PetCognitiveKernel::new_grounded(909_001);
+    let mut casual_pet = PetCognitiveKernel::new_grounded(909_001);
+
+    let polite_turns = [
+        "오늘 공놀이 같이해요",
+        "물가 에서 산책해요",
+        "강아지 정말 좋아요",
+        "우리 같이 쉬어요",
+        "밥 이 정말 맛있어요",
+        "바람 이 시원해서 좋아요",
+        "친구 랑 같이 놀아요",
+        "기분 이 정말 좋아요",
+    ];
+    let casual_turns = [
+        "오늘 공놀이 같이하자",
+        "물가 에서 산책하자",
+        "강아지 정말 최고야",
+        "우리 같이 놀자",
+        "간식 정말 최고야",
+        "산책 정말 재밌어",
+        "친구 랑 공놀이 하자",
+        "우리 강아지 최고야",
+    ];
+
+    for turn in polite_turns {
+        let out = polite_pet.talk_to_pet(turn, None);
+        assert!(out.all_ch24_stable);
+        assert!(!out.utterance.is_empty());
+    }
+    for turn in casual_turns {
+        let out = casual_pet.talk_to_pet(turn, None);
+        assert!(out.all_ch24_stable);
+        assert!(!out.utterance.is_empty());
+    }
+
+    assert!(polite_pet.cortex.lang.owner_style.owner_turns_seen >= 7);
+    assert!(casual_pet.cortex.lang.owner_style.owner_turns_seen >= 7);
+    assert_eq!(
+        polite_pet.cortex.lang.owner_style.adaptation_gain_q8(),
+        256
+    );
+    assert_eq!(
+        casual_pet.cortex.lang.owner_style.adaptation_gain_q8(),
+        256
+    );
+
+    // 3. Evaluate identical neutral probes on both dogs and measure emergent ending & style divergence!
+    let probes = [
+        "공놀이 어때?",
+        "물가 산책 어때?",
+        "친구 강아지 어때?",
+        "기분 어때?",
+        "방석 휴식 어때?",
+        "산책 어때?",
+    ];
+    let polite_markers = ["요", "해요", "어요", "아요", "좋아요", "놀아요", "쉬어요"];
+    let casual_markers = ["야", "하자", "놀자", "재밌어", "최고야", "좋아", "어"];
+
+    let mut polite_dog_polite_hits = 0usize;
+    let mut polite_dog_casual_hits = 0usize;
+    let mut casual_dog_polite_hits = 0usize;
+    let mut casual_dog_casual_hits = 0usize;
+    let mut polite_self_bonus_sum = 0i32;
+    let mut polite_cross_bonus_sum = 0i32;
+    let mut casual_self_bonus_sum = 0i32;
+    let mut casual_cross_bonus_sum = 0i32;
+
+    for probe in probes {
+        let pa = polite_pet.talk_to_pet(probe, None);
+        let pb = casual_pet.talk_to_pet(probe, None);
+        assert!(pa.all_ch24_stable && pb.all_ch24_stable);
+
+        let a_last = pa.utterance.split_whitespace().last().unwrap_or("");
+        let b_last = pb.utterance.split_whitespace().last().unwrap_or("");
+        if polite_markers.contains(&a_last) {
+            polite_dog_polite_hits += 1;
+        }
+        if casual_markers.contains(&a_last) {
+            polite_dog_casual_hits += 1;
+        }
+        if polite_markers.contains(&b_last) {
+            casual_dog_polite_hits += 1;
+        }
+        if casual_markers.contains(&b_last) {
+            casual_dog_casual_hits += 1;
+        }
+
+        let a_ids: Vec<u32> = pa
+            .utterance
+            .split_whitespace()
+            .map(LanguageChannel::token_u32_id)
+            .collect();
+        let b_ids: Vec<u32> = pb
+            .utterance
+            .split_whitespace()
+            .map(LanguageChannel::token_u32_id)
+            .collect();
+
+        polite_self_bonus_sum += polite_pet.cortex.lang.owner_style.owner_style_bonus_q8(&a_ids);
+        polite_cross_bonus_sum += casual_pet.cortex.lang.owner_style.owner_style_bonus_q8(&a_ids);
+        casual_self_bonus_sum += casual_pet.cortex.lang.owner_style.owner_style_bonus_q8(&b_ids);
+        casual_cross_bonus_sum += polite_pet.cortex.lang.owner_style.owner_style_bonus_q8(&b_ids);
+    }
+
+    assert!(
+        polite_dog_polite_hits > polite_dog_casual_hits
+            && polite_dog_polite_hits > casual_dog_polite_hits,
+        "polite owner's pet must shift toward polite endings (polite_dog: polite={polite_dog_polite_hits}, casual={polite_dog_casual_hits}; casual_dog: polite={casual_dog_polite_hits}, casual={casual_dog_casual_hits})"
+    );
+    assert!(
+        casual_dog_casual_hits > casual_dog_polite_hits
+            && casual_dog_casual_hits > polite_dog_casual_hits,
+        "casual owner's pet must shift toward casual endings (casual_dog: casual={casual_dog_casual_hits}, polite={casual_dog_polite_hits}; polite_dog: polite={polite_dog_polite_hits}, casual={polite_dog_casual_hits})"
+    );
+    assert!(
+        polite_self_bonus_sum > polite_cross_bonus_sum
+            && casual_self_bonus_sum > casual_cross_bonus_sum,
+        "each pet's utterances must resonate significantly more with its own owner's style profile"
+    );
+
+    // 4. Verify OwnerStyleProfile survives full JSON export/import round-trip cleanly!
+    let json = serde_json::to_string(&polite_pet).expect("serialize pet with OwnerStyleProfile");
+    let restored: PetCognitiveKernel =
+        serde_json::from_str(&json).expect("deserialize pet with OwnerStyleProfile");
+    assert_eq!(
+        polite_pet.cortex.lang.owner_style,
+        restored.cortex.lang.owner_style
+    );
+    assert!(restored.verify_ch24());
+}

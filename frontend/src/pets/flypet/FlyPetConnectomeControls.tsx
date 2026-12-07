@@ -105,10 +105,9 @@ export function FlyPetConnectomeControls({
   const [geneticsOpen, setGeneticsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [stage5Unlocked, setStage5Unlocked] = useState(false);
-  const [langMode, setLangMode] = useState<LanguageMode>(defaultLangMode);
+  const langMode: LanguageMode = defaultLangMode === 'broca' ? 'broca' : 'pure';
   const [chatInput, setChatInput] = useState('');
   const [replyText, setReplyText] = useState<string | null>(null);
-  const [replySource, setReplySource] = useState<'pure' | 'broca-llm' | 'broca-local' | null>(null);
   const [translating, setTranslating] = useState(false);
   const [clickerNotice, setClickerNotice] = useState<{ kind: 'reward' | 'correct'; label: string } | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
@@ -124,7 +123,6 @@ export function FlyPetConnectomeControls({
   useEffect(() => {
     setCortexMem(loadPetCortexMemory(islandId, petId));
     setReplyText(null);
-    setReplySource(null);
     setClickerNotice(null);
     setSaveNotice(null);
     setLastBreed(null);
@@ -422,8 +420,8 @@ export function FlyPetConnectomeControls({
       })
         .then((res) => {
           if (!res) return;
-          setReplyText(res.reply.text);
-          setReplySource(res.reply.source);
+          const nextText = res.reply.text.trim();
+          setReplyText(nextText ? nextText : null);
           setCortexMem({ ...res.memory });
         })
         .finally(() => {
@@ -669,14 +667,9 @@ export function FlyPetConnectomeControls({
       Math.max((cortexSummary?.max_peer_bond_q8 ?? 0) / 256, snap?.peer_bond ?? 0) * 100,
     );
     const liveBrocaUtterance =
-      replyText ?? (cortexSummary?.last_utterance?.trim() ? cortexSummary.last_utterance.trim() : null);
-    const liveBrocaTag = replyText
-      ? replySource === 'broca-llm'
-        ? '원격 LLM'
-        : replySource === 'broca-local'
-          ? '로컬 자연어'
-          : '브로카 v0.7'
-      : '자율 발화';
+      (replyText && replyText.trim()) ||
+      (cortexSummary?.last_utterance?.trim() ? cortexSummary.last_utterance.trim() : null);
+    const liveBrocaTag = replyText && replyText.trim() ? '브로카 v0.8.1' : '자율 발화';
 
     return (
       <div className="flypet-embed is-full" data-flypet-key={`${islandId}.${petId}`} data-flypet-full>
@@ -894,7 +887,6 @@ export function FlyPetConnectomeControls({
                     className={h.consolidated ? 'flypet-habit-badge is-consolidated' : 'flypet-habit-badge'}
                     data-motor-habit
                   >
-                    {h.consolidated ? '★ ' : ''}
                     {formatMotorComboKo(h.locomotion, h.posture, h.head_vocal)}
                   </span>
                 ))}
@@ -906,21 +898,11 @@ export function FlyPetConnectomeControls({
               <div className="flypet-seg" role="group" aria-label="언어 출력 모드">
                 <button
                   type="button"
-                  className={langMode === 'pure' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                  aria-pressed={langMode === 'pure'}
+                  className="mg-btn is-small is-active"
+                  aria-pressed="true"
                   data-lang-mode="pure"
-                  onClick={() => setLangMode('pure')}
                 >
-                  순수 뇌
-                </button>
-                <button
-                  type="button"
-                  className={langMode === 'broca' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                  aria-pressed={langMode === 'broca'}
-                  data-lang-mode="broca"
-                  onClick={() => setLangMode('broca')}
-                >
-                  로컬 자연어
+                  브로카 뇌
                 </button>
               </div>
               {isOwner && (
@@ -933,7 +915,6 @@ export function FlyPetConnectomeControls({
                   onClick={() => {
                     const next = !stage5Unlocked;
                     setStage5Unlocked(next);
-                    if (next) setLangMode('broca');
                     ensureReadyAndRun(() => {
                       flyPetManager.unlockStage5(islandId, petId, next);
                     });
@@ -999,7 +980,7 @@ export function FlyPetConnectomeControls({
                 )}
                 {cortexMem.facts.slice(-4).map((f) => (
                   <span key={`${f.subject}:${f.relation}`} className="flypet-fact-tag">
-                    {f.subject === '좋아하는것' ? `♥ ${f.object}` : `${f.subject}=${f.object}`}
+                    {f.subject === '좋아하는것' ? `선호: ${f.object}` : `${f.subject}=${f.object}`}
                   </span>
                 ))}
                 {snap?.vocab?.slice(0, 4).map((v) => (
@@ -1119,7 +1100,6 @@ export function FlyPetConnectomeControls({
                 onClick={() => {
                   const next = !stage5Unlocked;
                   setStage5Unlocked(next);
-                  if (next) setLangMode('broca');
                   ensureReadyAndRun(() => {
                     flyPetManager.unlockStage5(islandId, petId, next);
                   });
@@ -1380,7 +1360,6 @@ export function FlyPetConnectomeControls({
                 className={h.consolidated ? 'flypet-habit-badge is-consolidated' : 'flypet-habit-badge'}
                 data-motor-habit
               >
-                {h.consolidated ? '★ ' : ''}
                 {formatMotorComboKo(h.locomotion, h.posture, h.head_vocal)}
               </span>
             ))}
@@ -1411,21 +1390,11 @@ export function FlyPetConnectomeControls({
           <div className="flypet-seg" role="group" aria-label="언어 출력 모드">
             <button
               type="button"
-              className={langMode === 'pure' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-              aria-pressed={langMode === 'pure'}
+              className="mg-btn is-small is-active"
+              aria-pressed="true"
               data-lang-mode="pure"
-              onClick={() => setLangMode('pure')}
             >
-              순수 뇌
-            </button>
-            <button
-              type="button"
-              className={langMode === 'broca' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-              aria-pressed={langMode === 'broca'}
-              data-lang-mode="broca"
-              onClick={() => setLangMode('broca')}
-            >
-              로컬 자연어
+              브로카 뇌
             </button>
           </div>
         )}
@@ -1434,15 +1403,7 @@ export function FlyPetConnectomeControls({
       {replyText && (
         <div className="flypet-speech-bubble" role="status" data-flypet-speech>
           <span>{replyText}</span>
-          {!plain && (
-            <span className="flypet-speech-tag">
-              {replySource === 'broca-llm'
-                ? '원격 LLM'
-                : replySource === 'broca-local'
-                  ? '로컬 자연어'
-                  : '순수 뇌'}
-            </span>
-          )}
+          {!plain && <span className="flypet-speech-tag">브로카 v0.8.1</span>}
         </div>
       )}
 

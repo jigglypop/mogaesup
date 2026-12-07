@@ -657,18 +657,18 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
     expect(stage3Llm.source).toBe('broca-llm');
     expect(inspectFetch).toHaveBeenCalledTimes(1);
 
-    // 3. Embedded UI: chat input, Pure/Local Natural Language toggle, speech bubble, BrainOverlay stage/episodes/vocab
+    // 3. Embedded UI: chat input, unified Broca Brain mode, speech bubble, BrainOverlay stage/episodes/vocab
     const view = await mount(
       <FlyPetConnectomeControls islandId="lang-island" petId="pet-lang" breed="시바견" userId="u-owner" />,
     );
     const input = view.container.querySelector<HTMLInputElement>('.flypet-chat-input')!;
     const sendBtn = view.container.querySelector<HTMLButtonElement>('[data-flypet-chat-send]')!;
     const pureBtn = view.container.querySelector<HTMLButtonElement>('[data-lang-mode="pure"]')!;
-    const brocaBtn = view.container.querySelector<HTMLButtonElement>('[data-lang-mode="broca"]')!;
-    expect(pureBtn.textContent?.trim()).toBe('순수 뇌');
-    expect(brocaBtn.textContent?.trim()).toBe('로컬 자연어');
+    expect(pureBtn.textContent?.trim()).toBe('브로카 뇌');
     expect(pureBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(brocaBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(view.container.querySelector('[data-lang-mode="broca"]')).toBeNull();
+    // Speech bubble stays hidden until WASM Broca produces real emergent speech
+    expect(view.container.querySelector('[data-flypet-speech]')).toBeNull();
 
     // Teach "맘마" through FlyPetManager and verify BrainOverlay renders vocab, stage badge & episode tag
     await act(async () => {
@@ -696,7 +696,9 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     const speechEl = view.container.querySelector('[data-flypet-speech]');
-    expect(speechEl?.textContent).toContain('맘마');
+    expect(speechEl).not.toBeNull();
+    expect(speechEl?.textContent).toContain('브로카 v0.8.1');
+    expect(speechEl?.textContent).not.toContain('로컬 자연어');
 
     const toggle = view.container.querySelector<HTMLButtonElement>('.flypet-xray-toggle')!;
     await act(async () => toggle.click());
@@ -1252,15 +1254,13 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
     expect(explicitFetcher).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Interactive UI in `로컬 자연어` mode also triggers 0 network requests
+    // Interactive UI runs exclusively on WASM `gear-cortex` v0.8.1 Broca with 0 network requests & 0 template buttons
     const view = await mount(
       <FlyPetConnectomeControls islandId="local-v2" petId="pet-local" breed="시바견" userId="u-owner" />,
     );
-    const brocaBtn = view.container.querySelector<HTMLButtonElement>('[data-lang-mode="broca"]')!;
     const pureBtn = view.container.querySelector<HTMLButtonElement>('[data-lang-mode="pure"]')!;
-    expect(pureBtn.textContent?.trim()).toBe('순수 뇌');
-    expect(brocaBtn.textContent?.trim()).toBe('로컬 자연어');
-    await act(async () => brocaBtn.click());
+    expect(pureBtn.textContent?.trim()).toBe('브로카 뇌');
+    expect(view.container.querySelector('[data-lang-mode="broca"]')).toBeNull();
     const chatInput = view.container.querySelector<HTMLInputElement>('.flypet-chat-input')!;
     const sendBtn = view.container.querySelector<HTMLButtonElement>('[data-flypet-chat-send]')!;
     await typeInput(chatInput, '내일 산책 가자');
@@ -1270,7 +1270,9 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
     });
     expect(fetchSpy).not.toHaveBeenCalled();
     const bubble = view.container.querySelector('[data-flypet-speech]');
-    expect(bubble?.textContent).toContain('로컬 자연어');
+    expect(bubble).not.toBeNull();
+    expect(bubble?.textContent).toContain('브로카 v0.8.1');
+    expect(bubble?.textContent).not.toContain('로컬 자연어');
     await view.unmount();
 
     // 3. Five consecutive identical turns produce 5 distinct utterances with ZERO metric/AI-cliché leaks
@@ -2087,7 +2089,7 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
     expect(classifyUtteranceIntent('내 이름은 동현이야').kind).toBe('owner_name_teach');
     expect(classifyUtteranceIntent('사과는 과일이야').kind).toBe('fact_teach');
 
-    // 3. Responsive "맘마" cue (empty bowl vs filled bowl) + fact learning/recall via converseWithIslandPet
+    // 3. Responsive "맘마" cue + pure `gear-cortex` v0.8.1 Broca emergent replies (ZERO hardcoded templates!)
     flyPetManager.acquire('cortex-island', 'pet-1', { preset: 'dog', displayName: '소금' });
     flyPetManager.step('cortex-island', 'pet-1', { dt: 0.05, ownerX: 0, ownerY: 0, userIdHash: 1 });
     flyPetManager.setHunger('cortex-island', 'pet-1', 0.08); // low hunger initially
@@ -2103,13 +2105,17 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
       userId: 'u-1',
     });
     expect(emptyFoodRes?.intent.kind).toBe('food');
-    expect(emptyFoodRes?.reply.text).toContain('맘마');
-    expect(emptyFoodRes?.reply.text).toContain('비어');
+    expect(emptyFoodRes?.cortexTalk).not.toBeNull();
+    expect(emptyFoodRes?.cortexTalk?.all_ch24_stable).toBe(true);
+    // Exact 1:1 single-path match: UI reply MUST equal WASM Broca emergent utterance (zero template wrapping!)
+    expect(emptyFoodRes?.reply.text).toBe(emptyFoodRes?.cortexTalk?.utterance.trim());
+    expect(emptyFoodRes?.reply.text.length).toBeGreaterThan(0);
+    expect(emptyFoodRes?.reply.text).not.toContain('밥 채우기 눌러');
     const cueAfterEmpty = flyPetManager.getFoodCueState('cortex-island', 'pet-1');
     expect(cueAfterEmpty.fillSeq).toBeGreaterThanOrEqual(1);
     expect(cueAfterEmpty.cueActive).toBe(true);
 
-    // Fill bowl preserving coords & say "맘마 먹자!" -> boosts appetite & joyfully announces eating!
+    // Fill bowl preserving coords & say "맘마 먹자!" -> boosts appetite & emits pure WASM Broca utterance!
     flyPetManager.fillFoodBowlPreservingCoords('cortex-island', 'pet-1', 1.0, { stimulateAppetite: true });
     const fullFoodRes = await converseWithIslandPet({
       islandId: 'cortex-island',
@@ -2121,11 +2127,11 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
       isOwner: true,
       userId: 'u-1',
     });
-    expect(fullFoodRes?.reply.text).toContain('맘마');
+    expect(fullFoodRes?.reply.text).toBe(fullFoodRes?.cortexTalk?.utterance.trim());
     expect(fullFoodRes?.snapshot?.hunger).toBeGreaterThanOrEqual(0.24);
     expect(fullFoodRes?.snapshot?.food_amount).toBeGreaterThan(0.5);
 
-    // Teach multi-clause owner name & rich factual association in UNRESTRICTED PURE-BRAIN mode, then verify full recall
+    // Multi-clause teaching stores ownerName & facts in 6-prime torus memory while replying strictly via WASM Broca
     const multiLearn = await converseWithIslandPet({
       islandId: 'cortex-island',
       petId: 'pet-1',
@@ -2137,51 +2143,43 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
       userId: 'u-1',
     });
     expect(multiLearn?.reply.source).toBe('pure');
-    expect(multiLearn?.reply.text).toContain('동현');
-    expect(multiLearn?.reply.text).toContain('빨갛고 달콤한 가을 과일');
-    expect(multiLearn?.reply.text.length).toBeGreaterThan(35);
+    expect(multiLearn?.reply.text).toBe(multiLearn?.cortexTalk?.utterance.trim());
+    expect(multiLearn?.memory.ownerName).toBe('동현');
+    expect(multiLearn?.memory.facts.some((f) => f.subject === '사과' && f.object.includes('가을 과일'))).toBe(true);
+    expect(multiLearn?.cortexTalk?.all_ch24_stable).toBe(true);
 
-    const recallOwner = await converseWithIslandPet({
-      islandId: 'cortex-island',
-      petId: 'pet-1',
-      species: 'dog',
-      petName: '소금',
-      utterance: '내 이름이 뭐야?',
-      langMode: 'pure',
-      isOwner: true,
-      userId: 'u-1',
-    });
-    expect(recallOwner?.reply.source).toBe('pure');
-    expect(recallOwner?.reply.text).toContain('동현');
+    // Clearing speech hides the bubble cleanly (returns null, zero residual template!)
+    flyPetManager.setSpeech('cortex-island', 'pet-1', '', 'broca', 0);
+    expect(flyPetManager.getSpeech('cortex-island', 'pet-1')).toBeNull();
 
-    const recallFact = await converseWithIslandPet({
-      islandId: 'cortex-island',
-      petId: 'pet-1',
-      species: 'dog',
-      petName: '소금',
-      utterance: '사과가 뭐야?',
-      langMode: 'pure',
-      isOwner: true,
-      userId: 'u-1',
-    });
-    expect(recallFact?.reply.source).toBe('pure');
-    expect(recallFact?.reply.text).toContain('사과는 빨갛고 달콤한 가을 과일');
-
-    // Pure-brain neuro-introspection explains why it won't eat when bladder is high!
-    flyPetManager.setBladder('cortex-island', 'pet-1', 0.82);
-    const whyReply = await converseWithIslandPet({
-      islandId: 'cortex-island',
-      petId: 'pet-1',
-      species: 'dog',
-      petName: '소금',
-      utterance: '지금 왜 밥 안 먹어?',
-      langMode: 'pure',
-      isOwner: true,
-      userId: 'u-1',
-    });
-    expect(whyReply?.reply.source).toBe('pure');
-    expect(whyReply?.reply.text).toContain('배변');
-    expect(whyReply?.reply.text).not.toContain('초파리');
+    // Real-time owner style learning persists through WASM cortex JSON export/import round-trip!
+    for (const line of [
+      '오늘 기분이 좋아요',
+      '같이 산책 가요',
+      '강아지 공놀이 해요',
+      '물놀이 정말 재미있어요',
+    ]) {
+      const turn = await converseWithIslandPet({
+        islandId: 'cortex-island',
+        petId: 'pet-1',
+        species: 'dog',
+        petName: '소금',
+        utterance: line,
+        langMode: 'pure',
+        isOwner: true,
+        userId: 'u-1',
+      });
+      expect(turn?.cortexTalk?.all_ch24_stable).toBe(true);
+      expect(turn?.reply.text).toBe(turn?.cortexTalk?.utterance.trim());
+    }
+    flyPetManager.flushSave('cortex-island', 'pet-1');
+    const persistedCortexJson = window.localStorage.getItem('mogaesup.flypet.cortex2.v1.cortex-island.pet-1');
+    expect(persistedCortexJson).not.toBeNull();
+    const persistedCortex = JSON.parse(persistedCortexJson!) as {
+      cortex?: { lang?: { owner_style?: { owner_turns_seen?: number; owner_eos_endings?: Record<string, number> } } };
+    };
+    expect(persistedCortex.cortex?.lang?.owner_style?.owner_turns_seen).toBeGreaterThanOrEqual(4);
+    expect(Object.keys(persistedCortex.cortex?.lang?.owner_style?.owner_eos_endings ?? {}).length).toBeGreaterThan(0);
 
     // 4. Dogs-only extensible multi-pet catalog (19 shipped dog breeds + custom .glb registration + multi-dog roster)
     const builtin = getPetCatalog();

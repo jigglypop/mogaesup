@@ -1,3 +1,5 @@
+import '../../pets/flypet/flypet.css';
+
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 import { useFrame } from '@react-three/fiber';
@@ -6,6 +8,7 @@ import {
   CanvasTexture,
   DoubleSide,
   Group,
+  LinearFilter,
   Mesh,
   MeshBasicMaterial,
   RingGeometry,
@@ -13,6 +16,7 @@ import {
   SphereGeometry,
   Sprite,
   SpriteMaterial,
+  Vector3,
 } from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 
@@ -171,74 +175,124 @@ const HEART_GEO = new SphereGeometry(0.042, 10, 8);
 const HEART_MAT = new MeshBasicMaterial({ color: '#f472b6', transparent: true, opacity: 0.9 });
 const HEART_ACCENT_MAT = new MeshBasicMaterial({ color: '#fb7185', transparent: true, opacity: 0.9 });
 
-/** Minimal glass-style speech pill texture for vocalization / learned-word / pure-brain speech over the 3D pet. */
-function makeBubbleMaterial(text: string, accent: string, wide = false): SpriteMaterial | null {
+/**
+ * High-DPI (3x) fallback canvas speech bubble texture used only when no DOM overlay `layer` is provided.
+ * Displays strictly emergent `gear-cortex` Broca speech with high-contrast typography and a clean speech tail.
+ */
+function makeBubbleMaterial(text: string): { mat: SpriteMaterial; width: number; height: number } | null {
   if (typeof document === 'undefined') return null;
-  const multiLine = wide && text.length > 22;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
   const canvas = document.createElement('canvas');
-  canvas.width = multiLine ? 480 : wide ? 360 : 160;
-  canvas.height = multiLine ? 124 : wide ? 72 : 64;
+  const maxWidth = 960;
+  const padX = 54;
+  const padY = 34;
+  const tailH = 26;
+  const fontSize = 44;
+  const lineHeight = 60;
+  const fontSpec = `600 ${fontSize}px Pretendard, "Noto Sans KR", system-ui, -apple-system, sans-serif`;
+
+  const measureCtx = canvas.getContext('2d');
+  if (!measureCtx) return null;
+  measureCtx.font = fontSpec;
+
+  const maxLinePx = maxWidth - padX * 2 - 24;
+  const words = trimmed.split(/\s+/);
+  const lines: string[] = [];
+  let cur = '';
+  for (const word of words) {
+    const cand = cur ? `${cur} ${word}` : word;
+    if (measureCtx.measureText(cand).width <= maxLinePx || !cur) {
+      cur = cand;
+    } else {
+      lines.push(cur);
+      cur = word;
+      if (lines.length === 2) break;
+    }
+  }
+  if (cur && lines.length < 3) lines.push(cur);
+  const displayLines = lines.slice(0, 3);
+  if (displayLines.join(' ').length + 2 < trimmed.length) {
+    const last = displayLines[displayLines.length - 1] ?? '';
+    displayLines[displayLines.length - 1] = `${last.slice(0, Math.max(1, last.length - 1))}…`;
+  }
+
+  let widest = 160;
+  for (const line of displayLines) {
+    widest = Math.max(widest, measureCtx.measureText(line).width);
+  }
+  const boxW = Math.min(maxWidth - 24, Math.max(260, Math.ceil(widest + padX * 2)));
+  const boxH = Math.ceil(displayLines.length * lineHeight + padY * 2);
+  canvas.width = boxW + 24;
+  canvas.height = boxH + tailH + 24;
+
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 4;
-  const r = multiLine ? 22 : wide ? 26 : 24;
-  const x = 10;
+
+  const x = 12;
   const y = 10;
-  const w = canvas.width - 20;
-  const h = canvas.height - 20;
+  const r = 34;
+  const tailMid = x + boxW / 2;
+  const tailHalf = 18;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(15, 23, 42, 0.22)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 6;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.strokeStyle = 'rgba(24, 24, 27, 0.22)';
+  ctx.lineWidth = 4;
+
   ctx.beginPath();
   ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x + boxW - r, y);
+  ctx.quadraticCurveTo(x + boxW, y, x + boxW, y + r);
+  ctx.lineTo(x + boxW, y + boxH - r);
+  ctx.quadraticCurveTo(x + boxW, y + boxH, x + boxW - r, y + boxH);
+  ctx.lineTo(tailMid + tailHalf, y + boxH);
+  ctx.lineTo(tailMid, y + boxH + tailH);
+  ctx.lineTo(tailMid - tailHalf, y + boxH);
+  ctx.lineTo(x + r, y + boxH);
+  ctx.quadraticCurveTo(x, y + boxH, x, y + boxH - r);
   ctx.lineTo(x, y + r);
   ctx.quadraticCurveTo(x, y, x + r, y);
   ctx.closePath();
   ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(24, 24, 27, 0.22)';
+  ctx.lineWidth = 4;
   ctx.stroke();
-  ctx.fillStyle = '#1d1830';
+
+  ctx.fillStyle = '#18181b';
+  ctx.font = fontSpec;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  if (multiLine) {
-    ctx.font = '700 20px sans-serif';
-    const maxCharsPerLine = 24;
-    const words = text.split(/\s+/);
-    const lines: string[] = [];
-    let cur = '';
-    for (const word of words) {
-      const candidate = cur ? `${cur} ${word}` : word;
-      if (candidate.length <= maxCharsPerLine) {
-        cur = candidate;
-      } else {
-        if (cur) lines.push(cur);
-        cur = word;
-        if (lines.length === 2) break;
-      }
-    }
-    if (cur && lines.length < 3) lines.push(cur);
-    const displayLines = lines.slice(0, 3);
-    if (text.length > displayLines.join(' ').length + 2) {
-      const last = displayLines[displayLines.length - 1] ?? '';
-      displayLines[displayLines.length - 1] = `${last.slice(0, maxCharsPerLine - 1)}…`;
-    }
-    const lineHeight = 27;
-    const startY = canvas.height / 2 - ((displayLines.length - 1) * lineHeight) / 2;
-    displayLines.forEach((line, idx) => {
-      ctx.fillText(line, canvas.width / 2, startY + idx * lineHeight, w - 24);
-    });
-  } else {
-    ctx.font = wide ? '700 21px sans-serif' : '700 26px sans-serif';
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1, w - 22);
-  }
+  const startY = y + boxH / 2 - ((displayLines.length - 1) * lineHeight) / 2;
+  displayLines.forEach((line, idx) => {
+    ctx.fillText(line, x + boxW / 2, startY + idx * lineHeight, boxW - padX);
+  });
+
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
-  return new SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
+  texture.minFilter = LinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+
+  const worldW = (canvas.width / 340) * 1.0;
+  const worldH = (canvas.height / 340) * 1.0;
+  return {
+    mat: new SpriteMaterial({
+      map: texture,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    }),
+    width: worldW,
+    height: worldH,
+  };
 }
 
 const DROP_GEO = new SphereGeometry(0.036, 10, 8);
@@ -844,8 +898,15 @@ export type PeerGardenPet = NonNullable<HomeCare['pet']> & {
   primarchId?: PrimarchId;
 };
 
+interface PetBubbleScreenPos {
+  x: number;
+  y: number;
+  visible: boolean;
+  idx: number;
+}
+
 /**
- * The island's adopted pet driven by `flypet-wasm` (FlyWire v783 352-neuron connectome).
+ * The island's adopted pet driven by `flypet-wasm` (FlyWire v783 352-neuron connectome + gear-cortex v0.8.1).
  * Falls back safely to the lightweight front-lawn patrol during initial WASM loading or on error.
  */
 function RoamingPet({
@@ -859,6 +920,9 @@ function RoamingPet({
   petPosRef,
   worldPositionsRef,
   worldPeersRef,
+  bubbleScreenRef,
+  layer,
+  petIndex = 0,
   islandBallRef,
   propPulseRef,
   waterActivityRef,
@@ -876,6 +940,9 @@ function RoamingPet({
   petPosRef?: RefObject<readonly [number, number] | null>;
   worldPositionsRef: RefObject<Map<string, readonly [number, number]>>;
   worldPeersRef: RefObject<Map<string, PeerWorldEntry>>;
+  bubbleScreenRef: RefObject<Map<string, PetBubbleScreenPos>>;
+  layer?: RefObject<HTMLDivElement | null>;
+  petIndex?: number;
   islandBallRef: RefObject<IslandBallState>;
   propPulseRef: RefObject<number[]>;
   waterActivityRef: RefObject<{ level: number; x: number; z: number }>;
@@ -975,41 +1042,51 @@ function RoamingPet({
     };
   }, [islandId, pet.id, pet.breed, pet.name, preset, primarchId, spawnSpot, still]);
 
-  const vocalMat = useMemo(
-    () => makeBubbleMaterial(species.vocalText, '#c23a33'),
-    [species.vocalText],
-  );
-  const sleepMat = useMemo(() => makeBubbleMaterial('Zzz', '#6a4de0'), []);
-  const eatMat = useMemo(
-    () =>
-      makeBubbleMaterial(
-        species.rigType === 'avian' ? '콕콕' : '냠냠',
-        '#13764f',
-      ),
-    [species.rigType],
-  );
-  const alertMat = useMemo(
-    () => makeBubbleMaterial(preset === 'cat' ? '화장실!' : '산책!', '#c23a33'),
-    [preset],
-  );
-  const toyMat = useMemo(() => makeBubbleMaterial('물었다!', '#d97706'), []);
-  const dartMat = useMemo(() => makeBubbleMaterial('깜짝!', '#c23a33'), []);
-  const dynamicBubbleRef = useRef<{ key: string; mat: SpriteMaterial | null; wide: boolean }>({
+  const bubbleDomRef = useRef<{ root: HTMLDivElement; text: HTMLSpanElement } | null>(null);
+  const bubbleProjectVec = useMemo(() => new Vector3(), []);
+
+  // Mount crisp high-DPI DOM speech bubble into the stage overlay layer when available.
+  useEffect(() => {
+    const host = layer?.current;
+    if (!host || typeof document === 'undefined') {
+      bubbleDomRef.current = null;
+      return undefined;
+    }
+    const root = document.createElement('div');
+    root.className = 'mg-pet-bubble';
+    root.dataset['petBubble'] = pet.id;
+    root.hidden = true;
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'mg-pet-bubble-body';
+    const textEl = document.createElement('span');
+    textEl.className = 'mg-pet-bubble-text';
+    bodyEl.appendChild(textEl);
+    const tailEl = document.createElement('span');
+    tailEl.className = 'mg-pet-bubble-tail';
+    tailEl.setAttribute('aria-hidden', 'true');
+    root.append(bodyEl, tailEl);
+    host.appendChild(root);
+    bubbleDomRef.current = { root, text: textEl };
+    return () => {
+      bubbleScreenRef.current?.delete(pet.id);
+      root.remove();
+      bubbleDomRef.current = null;
+    };
+  }, [layer, pet.id, bubbleScreenRef]);
+
+  const dynamicBubbleRef = useRef<{ key: string; mat: SpriteMaterial | null; width: number; height: number }>({
     key: '',
     mat: null,
-    wide: false,
+    width: 1.6,
+    height: 0.56,
   });
   useEffect(
     () => () => {
-      for (const mat of [vocalMat, sleepMat, eatMat, alertMat, toyMat, dartMat]) {
-        mat?.map?.dispose();
-        mat?.dispose();
-      }
       dynamicBubbleRef.current.mat?.map?.dispose();
       dynamicBubbleRef.current.mat?.dispose();
-      dynamicBubbleRef.current = { key: '', mat: null, wide: false };
+      dynamicBubbleRef.current = { key: '', mat: null, width: 1.6, height: 0.56 };
     },
-    [vocalMat, sleepMat, eatMat, alertMat, toyMat, dartMat],
+    [],
   );
 
   // The breed's own model file, else its species': jointed by the standard bones, so the six motions and the
@@ -1194,7 +1271,7 @@ function RoamingPet({
     return [PET_SPOT[0], PET_SPOT[2]] as const;
   };
 
-  useFrame(({ clock }, elapsed) => {
+  useFrame(({ camera, size, clock }, elapsed) => {
     const group = holder.current;
     const inner = body.current;
     if (!group || !inner) return;
@@ -1205,6 +1282,7 @@ function RoamingPet({
       inner.rotation.set(0, 0, 0);
       inner.scale.setScalar(1);
       if (bubble.current) bubble.current.visible = false;
+      if (bubbleDomRef.current) bubbleDomRef.current.root.hidden = true;
       if (hearts.current) hearts.current.visible = false;
       if (splashDrops.current) splashDrops.current.visible = false;
       if (scentMotes.current) scentMotes.current.visible = false;
@@ -1234,7 +1312,6 @@ function RoamingPet({
     // a pet just fed or patted, as a share of its height.
     let signals: PetMotionSignals = PATROL;
     let hop = 0;
-    let bubbleMode: 'none' | 'vocal' | 'sleep' | 'eat' | 'alert' | 'toy' | 'dart' = 'none';
 
     const canUseWasm = wasmBound.current && flyPetManager.has(islandId, pet.id);
     const prevSnap = canUseWasm ? flyPetManager.getSnapshot(islandId, pet.id) : null;
@@ -1287,9 +1364,6 @@ function RoamingPet({
       state.recall = 0;
       state.celebrate = Math.max(state.celebrate, 1.25);
       state.wait = 1.8;
-      if (canUseWasm && !flyPetManager.getSpeech(islandId, pet.id)) {
-        flyPetManager.setSpeech(islandId, pet.id, species.vocalText, 'pure', 2200);
-      }
     }
 
     // -----------------------------------------------------------------------
@@ -1697,20 +1771,6 @@ function RoamingPet({
       poseRef.current = pose;
 
       signals = liveSnap;
-      // What is said over its head. How its body moves is the motion layer's (`petMotion.ts`), from the same snapshot.
-      if (snap.is_sleeping) {
-        bubbleMode = 'sleep';
-      } else if (snap.is_darting) {
-        bubbleMode = 'dart';
-      } else if (snap.sez_active) {
-        bubbleMode = 'eat';
-      } else if (snap.gaze_alert_target && snap.gaze_alert_target !== 'none') {
-        bubbleMode = 'alert';
-      } else if (snap.vocal_active) {
-        bubbleMode = 'vocal';
-      } else if (snap.holding_toy) {
-        bubbleMode = 'toy';
-      }
 
       if (state.celebrate > 0 && !snap.is_sleeping) {
         hop = (Math.abs(Math.sin(state.celebrate * Math.PI * 2.5)) * 0.18) / targetHeight;
@@ -1933,59 +1993,82 @@ function RoamingPet({
       }
     }
 
+    // Display ONLY live emergent `gear-cortex` WASM Broca utterances; hide cleanly when empty or uninitialized.
+    const liveSpeech = canUseWasm ? flyPetManager.getSpeech(islandId, pet.id) : null;
+    const speechText = liveSpeech?.text.trim() ?? '';
+    const domBubble = bubbleDomRef.current;
     const sprite = bubble.current;
-    if (sprite) {
-      const liveSpeech = canUseWasm ? flyPetManager.getSpeech(islandId, pet.id) : null;
-      const dynamicText =
-        liveSpeech?.text ??
-        (bubbleMode === 'vocal' && snap?.utterance_hint ? snap.utterance_hint : null);
 
-      let activeMat: SpriteMaterial | null = null;
-      let wideBubble = false;
+    if (domBubble) {
+      if (sprite) sprite.visible = false;
+      if (!speechText) {
+        if (!domBubble.root.hidden) domBubble.root.hidden = true;
+        bubbleScreenRef.current?.set(pet.id, { x: 0, y: 0, visible: false, idx: petIndex });
+      } else {
+        const bob = Math.sin(t * 2.4 + petIndex) * 0.03;
+        bubbleProjectVec.set(state.x, state.altitudeY + targetHeight + 0.58 + bob, state.z);
+        bubbleProjectVec.project(camera);
+        if (bubbleProjectVec.z > 1) {
+          domBubble.root.hidden = true;
+          bubbleScreenRef.current?.set(pet.id, { x: 0, y: 0, visible: false, idx: petIndex });
+        } else {
+          const sx = (bubbleProjectVec.x * 0.5 + 0.5) * size.width;
+          let sy = (-bubbleProjectVec.y * 0.5 + 0.5) * size.height;
 
-      if (dynamicText) {
-        const accent = liveSpeech?.mode === 'broca' ? '#6a4de0' : '#c23a33';
-        wideBubble = dynamicText.length > 6;
-        const cacheKey = `${accent}:${wideBubble ? 'w' : 's'}:${dynamicText}`;
-        if (dynamicBubbleRef.current.key !== cacheKey) {
+          // Stagger nearby dogs' bubbles vertically in screen space so multiple dogs never overlap.
+          const others = bubbleScreenRef.current;
+          if (others) {
+            for (const [otherId, other] of others) {
+              if (otherId === pet.id || !other.visible || other.idx >= petIndex) continue;
+              if (Math.abs(sx - other.x) < 228 && Math.abs(sy - other.y) < 72) {
+                sy = Math.min(sy, other.y - 76);
+              }
+            }
+            sy = Math.max(64, sy);
+            others.set(pet.id, { x: sx, y: sy, visible: true, idx: petIndex });
+          }
+
+          if (domBubble.text.textContent !== speechText) {
+            domBubble.text.textContent = speechText;
+          }
+          domBubble.root.hidden = false;
+          domBubble.root.style.zIndex = String(isActive ? 34 : 20 + petIndex);
+          domBubble.root.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -100%)`;
+        }
+      }
+    } else if (sprite) {
+      if (speechText) {
+        if (dynamicBubbleRef.current.key !== speechText) {
           dynamicBubbleRef.current.mat?.map?.dispose();
           dynamicBubbleRef.current.mat?.dispose();
+          const built = makeBubbleMaterial(speechText);
           dynamicBubbleRef.current = {
-            key: cacheKey,
-            mat: makeBubbleMaterial(dynamicText, accent, wideBubble),
-            wide: wideBubble,
+            key: speechText,
+            mat: built?.mat ?? null,
+            width: built?.width ?? 1.6,
+            height: built?.height ?? 0.56,
           };
         }
-        activeMat = dynamicBubbleRef.current.mat;
-      } else {
-        activeMat =
-          bubbleMode === 'dart'
-            ? dartMat
-            : bubbleMode === 'eat'
-              ? eatMat
-              : bubbleMode === 'alert'
-                ? alertMat
-                : bubbleMode === 'toy'
-                  ? toyMat
-                  : bubbleMode === 'vocal'
-                    ? vocalMat
-                    : bubbleMode === 'sleep'
-                      ? sleepMat
-                      : null;
-      }
-
-      if (activeMat) {
-        if (sprite.material !== activeMat) sprite.material = activeMat;
-        const multiLineBubble = Boolean(dynamicText && wideBubble && dynamicText.length > 22);
-        sprite.scale.set(
-          multiLineBubble ? 1.72 : wideBubble ? 1.48 : 0.72,
-          multiLineBubble ? 0.45 : wideBubble ? 0.32 : 0.29,
-          1,
-        );
-        sprite.visible = true;
-        const speedBob = bubbleMode === 'sleep' ? 1.8 : 6;
-        const baseBubbleY = targetHeight + 0.32;
-        sprite.position.y = baseBubbleY + Math.sin(t * speedBob) * 0.04;
+        const activeMat = dynamicBubbleRef.current.mat;
+        if (activeMat) {
+          if (sprite.material !== activeMat) sprite.material = activeMat;
+          sprite.scale.set(dynamicBubbleRef.current.width, dynamicBubbleRef.current.height, 1);
+          sprite.renderOrder = isActive ? 34 : 20 + petIndex;
+          sprite.visible = true;
+          let nearbyStagger = 0;
+          if (petIndex > 0) {
+            for (const [otherId, otherPos] of worldPositionsRef.current) {
+              if (otherId === pet.id) continue;
+              if (Math.hypot(otherPos[0] - state.x, otherPos[1] - state.z) < 2.4) {
+                nearbyStagger = 0.52 * (petIndex % 3 || 1);
+                break;
+              }
+            }
+          }
+          sprite.position.y = targetHeight + 0.62 + nearbyStagger + Math.sin(t * 2.4 + petIndex) * 0.03;
+        } else {
+          sprite.visible = false;
+        }
       } else {
         sprite.visible = false;
       }
@@ -2057,6 +2140,7 @@ export function CareGarden({
   viewerId = null,
   targetRef,
   petPosRef,
+  layer,
   mountedPets,
   activePetId,
   peerPets,
@@ -2067,6 +2151,8 @@ export function CareGarden({
   viewerId?: string | null;
   targetRef?: RefObject<WalkerControl | null>;
   petPosRef?: RefObject<readonly [number, number] | null>;
+  /** Shared screen-space DOM overlay layer over the 3D stage for crisp retina pet speech bubbles. */
+  layer?: RefObject<HTMLDivElement | null>;
   /** Full island multi-pet roster (primary + any additional mounted pets); defaults to `[care.pet]`. */
   mountedPets?: ReadonlyArray<PeerGardenPet>;
   /** Currently selected pet ID (receives FoodBowl / PeePad & camera focus). */
@@ -2078,6 +2164,7 @@ export function CareGarden({
   const userIdHash = hashUserId(viewerId);
   const worldPositionsRef = useRef<Map<string, readonly [number, number]>>(new Map());
   const worldPeersRef = useRef<Map<string, PeerWorldEntry>>(new Map());
+  const bubbleScreenRef = useRef<Map<string, PetBubbleScreenPos>>(new Map());
   const islandBallRef = useRef<IslandBallState>(createInitialBallState());
   const propPulseRef = useRef<number[]>([0, 0, 0]);
   const waterActivityRef = useRef<{ level: number; x: number; z: number }>({
@@ -2124,6 +2211,9 @@ export function CareGarden({
               petPosRef={petPosRef}
               worldPositionsRef={worldPositionsRef}
               worldPeersRef={worldPeersRef}
+              bubbleScreenRef={bubbleScreenRef}
+              layer={layer}
+              petIndex={idx}
               islandBallRef={islandBallRef}
               propPulseRef={propPulseRef}
               waterActivityRef={waterActivityRef}
