@@ -30,7 +30,7 @@ use gear_cortex::gear::{
     CH24_TORUS_L1_CAP, NUM_PRIMES, PRIMES, TORUS_DIM,
 };
 use gear_cortex::hippocampus::HippocampusCa3;
-use gear_cortex::lang::{attach_korean_particle, CausalLink, CompositionalDecoder};
+use gear_cortex::lang::{attach_korean_particle, CausalLink, CompositionalDecoder, LanguageChannel};
 use gear_cortex::math_port::{parse_poly, Rational, SymbolicMathPort};
 use gear_cortex::physics_port::{
     eval_dim_expr, DimVec, PhysicsPort, SymplecticOscillator, SymplecticState,
@@ -1481,4 +1481,224 @@ fn autonomous_conjecture_prover_to_cerebellum_and_broca() {
     assert!(spoken.all_ch24_stable);
     assert_eq!(spoken.strategy.selected, CognitiveStrategy::BrocaSpeak);
     assert!(spoken.broca_utterance.as_deref().is_some_and(|s| !s.is_empty()));
+}
+
+#[test]
+fn broca_dual_reward_fluency_and_grammar_emergence() {
+    let mut brain = GearCortex::new(707_001);
+
+    // 1. Ground Wernicke on the 50-sentence Korean syntax corpus + automatic sleep consolidation.
+    let ground = brain.ground_korean_syntax();
+    assert!(ground.all_ch24_stable);
+    assert!(ground.sentences_ingested >= 40);
+    assert!(ground.bigrams_learned > 50);
+    assert!(ground.trigrams_learned > 50);
+    assert!(ground.engrams_encoded >= 40);
+
+    // 2. Direct Wernicke syntactic fluency audit (`score_syntactic_fluency_q8(&[u32])`):
+    //    natural particle+predicate Korean >> telegraphic noun list >> consecutive repetition!
+    let ids_of = |s: &str| -> Vec<u32> {
+        s.split_whitespace()
+            .map(LanguageChannel::token_u32_id)
+            .collect()
+    };
+    let fluent_score = brain
+        .lang
+        .score_syntactic_fluency_q8(&ids_of("달 의 인력 으로 파도 가 발생한다"));
+    let compound_score = brain
+        .lang
+        .score_syntactic_fluency_q8(&ids_of("외력 이 없기 때문에 운동량 은 보존된다"));
+    let telegraphic_score = brain
+        .lang
+        .score_syntactic_fluency_q8(&ids_of("달 인력 파도 발생"));
+    let dup_score = brain.lang.score_syntactic_fluency_q8(&ids_of("달 달"));
+
+    assert!(
+        fluent_score >= 190,
+        "fluent Korean must score high on Wernicke fluency: {fluent_score}"
+    );
+    assert!(
+        compound_score >= 190,
+        "compound causal Korean must score high on Wernicke fluency: {compound_score}"
+    );
+    assert!(
+        fluent_score > telegraphic_score + 100,
+        "fluent ({fluent_score}) must dramatically beat telegraphic ({telegraphic_score})"
+    );
+    assert!(
+        dup_score <= 32,
+        "consecutive repetition '달 달' must score very low: {dup_score}"
+    );
+
+    // 3. Dual-Reward babbling (`/babble 64`) raises BOTH fidelity_q8 AND fluency_q8,
+    //    increases particle+predicate grammar ratio, and populates 2nd-order trigram synapses!
+    let rep = brain.babble_train(64);
+    assert!(rep.all_ch24_stable);
+    assert!(
+        rep.late_avg_fidelity_q8 > rep.early_avg_fidelity_q8,
+        "fidelity must climb from early to late: {rep:?}"
+    );
+    assert!(
+        rep.late_avg_fluency_q8 > rep.early_avg_fluency_q8,
+        "Wernicke syntactic fluency must climb from early to late: {rep:?}"
+    );
+    assert!(
+        rep.late_grammar_ratio_pct > rep.early_grammar_ratio_pct,
+        "particle+predicate grammatical ratio must increase significantly: {rep:?}"
+    );
+    assert!(
+        rep.late_grammar_ratio_pct >= 75,
+        "late particle+predicate ratio should reach >= 75%: {rep:?}"
+    );
+    assert!(
+        brain
+            .broca
+            .motor_syntax_synapses
+            .iter()
+            .any(|s| s.prev2_token_id != 0 && s.weight_q8 > 0),
+        "2nd-order trigram Broca motor-syntax synapses must emerge during Dual-Reward babbling"
+    );
+    assert!(!rep.early_sample_utterance.is_empty());
+    assert!(!rep.sample_utterance.is_empty());
+}
+
+#[test]
+fn broca_self_repair_and_talk_loop() {
+    // 1. Verify Self-Repair triggers cleanly when an untrained Broca cortex first attempts `/talk`.
+    let mut fresh = GearCortex::new(707_002);
+    assert!(fresh.ground_korean_syntax().all_ch24_stable);
+    let repaired_turn = fresh.talk("외력이 없으면 운동량은 어떻게 돼?");
+    assert!(repaired_turn.all_ch24_stable);
+    assert!(!repaired_turn.utterance.is_empty());
+    assert!(
+        repaired_turn.self_repaired || repaired_turn.passed,
+        "untrained Broca /talk must either pass or engage Self-Repair: {repaired_turn:?}"
+    );
+    if repaired_turn.self_repaired {
+        assert!(fresh.broca.total_self_repairs >= 1);
+    }
+
+    // 2. Train Broca via Dual-Reward babbling & verify 3 conversational `/talk` turns end-to-end.
+    let mut brain = GearCortex::new(707_003);
+    assert!(brain.ground_korean_syntax().all_ch24_stable);
+    let b = brain.babble_train(64);
+    assert!(b.all_ch24_stable);
+    assert!(brain.sleep_consolidate(16).all_ch24_stable);
+
+    let t1 = brain.talk("달의 인력으로 파도가 왜 발생해?");
+    assert!(t1.all_ch24_stable);
+    assert!(!t1.utterance.is_empty());
+    assert!(t1.fidelity_q8 >= 128, "t1 fidelity too low: {t1:?}");
+    assert!(t1.fluency_q8 >= 128, "t1 fluency too low: {t1:?}");
+    assert!(t1.passed, "t1 should pass Dual-Reward self-listening: {t1:?}");
+
+    let t2 = brain.talk("외력이 없으면 운동량은 어떻게 돼?");
+    assert!(t2.all_ch24_stable);
+    assert!(!t2.utterance.is_empty());
+    assert!(t2.clauses_planned >= 2, "compound causal thought should plan 2 clauses: {t2:?}");
+    assert!(t2.fidelity_q8 >= 128, "t2 fidelity too low: {t2:?}");
+    assert!(t2.fluency_q8 >= 128, "t2 fluency too low: {t2:?}");
+
+    let t3 = brain.talk("HOMOLOGY: torus");
+    assert!(t3.all_ch24_stable);
+    assert!(t3.cycle.verified, "PhD homology verification must pass inside /talk: {t3:?}");
+    assert!(!t3.utterance.is_empty());
+    assert!(t3.fluency_q8 >= 100, "t3 Broca fluency must be grounded: {t3:?}");
+    assert!(brain.basal_ganglia.strategy_counts[CognitiveStrategy::BrocaSpeak.index()] >= 3);
+}
+
+#[test]
+fn v07_serde_backward_compat() {
+    // 1. Legacy v0.1 JSON (6-prime TorusCoord, no v0.2–v0.7 fields) restores cleanly.
+    let v01_json = r#"{
+        "cortex": {"tick": 12},
+        "lang": {
+            "lexicon": {
+                "1": {
+                    "hash": 1,
+                    "text": "사과",
+                    "coord": {"phases": [1, 2, 3, 4, 5, 6]},
+                    "count": 3,
+                    "familiarity": 128,
+                    "consolidated": true
+                }
+            }
+        }
+    }"#;
+    let from_v01 = GearCortex::from_json(v01_json).expect("v0.1 JSON compat");
+    assert_eq!(from_v01.cortex.tick, 12);
+    assert_eq!(from_v01.lang.vocab_size(), 1);
+    assert!(from_v01.broca.verify_ch24());
+    assert!(from_v01.lang.verify_ch24());
+    assert!(from_v01.stats().all_ch24_stable);
+
+    // 2. Legacy v0.2 JSON (8-prime TorusCoord, no v0.5–v0.7 fields) restores cleanly.
+    let v02_json = r#"{
+        "cortex": {"tick": 202},
+        "lang": {
+            "lexicon": {
+                "2": {
+                    "hash": 2,
+                    "text": "파도",
+                    "coord": {"phases": [1, 2, 3, 4, 5, 6, 7, 8]},
+                    "count": 2,
+                    "familiarity": 200,
+                    "consolidated": false
+                }
+            }
+        }
+    }"#;
+    let from_v02 = GearCortex::from_json(v02_json).expect("v0.2 JSON compat");
+    assert_eq!(from_v02.cortex.tick, 202);
+    assert!(from_v02.broca.verify_ch24());
+    assert!(from_v02.lang.verify_ch24());
+    assert!(from_v02.stats().all_ch24_stable);
+
+    // 3. Legacy v0.6 JSON (has `broca.motor_syntax_synapses` WITHOUT `prev2_token_id`,
+    //    `total_self_repairs`, `last_fluency_q8`, and `lang` WITHOUT `word_bigrams`/`word_trigrams`).
+    let v06_json = r#"{
+        "cortex": {"tick": 606},
+        "lang": {"utterances_seen": 9},
+        "broca": {
+            "motor_syntax_synapses": [
+                {
+                    "residual_hash": 12345,
+                    "prev_token_id": 111,
+                    "next_token_id": 222,
+                    "weight_q8": 200,
+                    "hits": 4,
+                    "consolidated": true
+                }
+            ],
+            "total_utterances": 7,
+            "total_self_listens": 7,
+            "passed_self_listens": 6,
+            "last_fidelity_q8": 210,
+            "last_utterance": "사과 과일"
+        }
+    }"#;
+    let from_v06 = GearCortex::from_json(v06_json).expect("v0.6 JSON compat");
+    assert_eq!(from_v06.cortex.tick, 606);
+    assert_eq!(from_v06.broca.motor_syntax_synapses.len(), 1);
+    assert_eq!(from_v06.broca.motor_syntax_synapses[0].prev2_token_id, 0);
+    assert_eq!(from_v06.broca.motor_syntax_synapses[0].weight_q8, 200);
+    assert_eq!(from_v06.broca.total_self_repairs, 0);
+    assert_eq!(from_v06.broca.last_fluency_q8, 0);
+    assert!(from_v06.lang.word_bigrams.is_empty());
+    assert!(from_v06.broca.verify_ch24());
+    assert!(from_v06.lang.verify_ch24());
+    assert!(from_v06.stats().all_ch24_stable);
+
+    // 3. Full v0.7 round-trip preserves 2nd-order Broca synapses & Wernicke fluency n-grams identically!
+    let mut brain = GearCortex::new(707_004);
+    brain.ground_korean_syntax();
+    brain.babble_train(24);
+    brain.sleep_consolidate(8);
+    let json = brain.to_json().expect("serialize v0.7 GearCortex");
+    let restored = GearCortex::from_json(&json).expect("deserialize v0.7 GearCortex");
+    assert_eq!(brain, restored);
+    assert_eq!(restored.lang.word_bigrams.len(), brain.lang.word_bigrams.len());
+    assert_eq!(restored.lang.word_trigrams.len(), brain.lang.word_trigrams.len());
+    assert!(restored.broca.verify_ch24());
+    assert!(restored.lang.verify_ch24());
 }

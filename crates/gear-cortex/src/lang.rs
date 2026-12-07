@@ -9,6 +9,23 @@ use crate::gear::{fnv1a_64, Gear16, MultiEpgTorus, SplitMix64, SvoTriple, TorusC
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Boundary token ID (BOS / EOS) used by Wernicke n-gram transition tables (`0` is never a real token).
+pub const WERNICKE_BOUNDARY_ID: u32 = 0;
+
+/// Ch24 saturation cap for Wernicke n-gram transition counters (prevents unbounded growth over 10k+ ticks).
+pub const WERNICKE_NGRAM_COUNT_MAX: u32 = 4096;
+
+/// Deterministic non-zero 32-bit Wernicke token ID derived from a 64-bit token hash.
+#[inline]
+pub const fn token_id_from_hash(hash: u64) -> u32 {
+    let folded = ((hash >> 32) ^ hash) as u32;
+    if folded == 0 {
+        1
+    } else {
+        folded
+    }
+}
+
 /// Lexical concept stored in the L2 vocabulary table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -55,6 +72,17 @@ pub struct LanguageChannel {
     pub lexicon: BTreeMap<u64, LexemeEntry>,
     /// Recent character/syllable bigram frequencies for unsupervised boundary surprise.
     pub char_bigrams: BTreeMap<u64, u32>,
+    /// Learned Wernicke token bigram transition counts `((prev_u32 << 32) | cur_u32) -> count`
+    /// (includes `BOS -> first` and `last -> EOS` with `WERNICKE_BOUNDARY_ID = 0`).
+    pub word_bigrams: BTreeMap<u64, u32>,
+    /// Learned Wernicke token trigram transition counts `hash(prev2, prev, cur) -> count`.
+    pub word_trigrams: BTreeMap<u64, u32>,
+    /// Total outgoing transition count observed per `prev_u32` (including `0` for BOS).
+    pub token_out_totals: BTreeMap<u32, u32>,
+    /// Total syntax corpus occurrences observed per `token_u32`.
+    pub token_freq_u32: BTreeMap<u32, u32>,
+    /// Total syntax sentences observed by Wernicke fluency tables.
+    pub syntax_sentences_seen: u32,
     /// Last focused concept hash for conversational continuity.
     pub last_topic_hash: u64,
     /// Total utterances processed.
@@ -78,7 +106,386 @@ impl LanguageChannel {
             .map(|e| std::mem::size_of::<LexemeEntry>() + e.text.capacity() + 32)
             .sum();
         let bg_bytes = self.char_bigrams.len() * 32;
-        std::mem::size_of::<Self>() + lex_bytes + bg_bytes
+        let syn_bytes = (self.word_bigrams.len() + self.word_trigrams.len()) * 32
+            + (self.token_out_totals.len() + self.token_freq_u32.len()) * 24;
+        std::mem::size_of::<Self>() + lex_bytes + bg_bytes + syn_bytes
+    }
+
+    /// Deterministic non-zero 32-bit Wernicke token ID for a token string.
+    #[inline]
+    pub fn token_u32_id(token: &str) -> u32 {
+        token_id_from_hash(Self::token_hash(token))
+    }
+
+    /// Packed 64-bit key for a Wernicke token bigram `(prev -> cur)`.
+    #[inline]
+    pub const fn word_bigram_key(prev: u32, cur: u32) -> u64 {
+        ((prev as u64) << 32) | (cur as u64)
+    }
+
+    /// Deterministic 64-bit FNV-1a key for a Wernicke token trigram `(prev2, prev -> cur)`.
+    pub fn word_trigram_key(prev2: u32, prev: u32, cur: u32) -> u64 {
+        let mut bytes = [0u8; 12];
+        bytes[0..4].copy_from_slice(&prev2.to_le_bytes());
+        bytes[4..8].copy_from_slice(&prev.to_le_bytes());
+        bytes[8..12].copy_from_slice(&cur.to_le_bytes());
+        fnv1a_64(&bytes)
+    }
+
+    /// Record a sequence of 32-bit Wernicke token IDs into bigram, trigram, BOS, and EOS
+    /// transition frequency tables (Ch24-capped, zero floats).
+    pub fn observe_syntax_tokens(&mut self, tokens: &[u32]) {
+        if tokens.is_empty() {
+            return;
+        }
+        self.syntax_sentences_seen = self
+            .syntax_sentences_seen
+            .saturating_add(1)
+            .min(WERNICKE_NGRAM_COUNT_MAX);
+
+        let mut prev2 = WERNICKE_BOUNDARY_ID;
+        let mut prev = WERNICKE_BOUNDARY_ID;
+        for &tok in tokens {
+            if tok == WERNICKE_BOUNDARY_ID {
+                continue;
+            }
+            let f = self.token_freq_u32.entry(tok).or_insert(0);
+            *f = f.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+
+            let bg_k = Self::word_bigram_key(prev, tok);
+            let bg = self.word_bigrams.entry(bg_k).or_insert(0);
+            *bg = bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+
+            let tg_k = Self::word_trigram_key(prev2, prev, tok);
+            let tg = self.word_trigrams.entry(tg_k).or_insert(0);
+            *tg = tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+
+            let out_tot = self.token_out_totals.entry(prev).or_insert(0);
+            *out_tot = out_tot.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+
+            prev2 = prev;
+            prev = tok;
+        }
+
+        // Record sentence-ending EOS transition `(prev2, prev -> EOS)`.
+        if prev != WERNICKE_BOUNDARY_ID {
+            let eos_bg_k = Self::word_bigram_key(prev, WERNICKE_BOUNDARY_ID);
+            let eos_bg = self.word_bigrams.entry(eos_bg_k).or_insert(0);
+            *eos_bg = eos_bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+
+            let eos_tg_k = Self::word_trigram_key(prev2, prev, WERNICKE_BOUNDARY_ID);
+            let eos_tg = self.word_trigrams.entry(eos_tg_k).or_insert(0);
+            *eos_tg = eos_tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+
+            let out_tot = self.token_out_totals.entry(prev).or_insert(0);
+            *out_tot = out_tot.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+        }
+    }
+
+    /// Ingest a Korean syntax-grounding sentence preserving space-separated particles,
+    /// connectives, and verb endings as first-class vocabulary & Wernicke transition tokens.
+    pub fn ingest_syntax_sentence(
+        &mut self,
+        cortex: &mut PredictiveCortex,
+        sentence: &str,
+    ) -> Vec<u64> {
+        let tokens: Vec<String> = sentence
+            .split(|c: char| c.is_whitespace() || is_delimiter(c))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
+        if tokens.is_empty() {
+            return Vec::new();
+        }
+        self.utterances_seen = self.utterances_seen.saturating_add(1);
+
+        let mut hashes = Vec::with_capacity(tokens.len());
+        let mut u32_ids = Vec::with_capacity(tokens.len());
+        let mut prev_hash: Option<u64> = None;
+        let mut prev_content: Option<u64> = None;
+
+        for tok in &tokens {
+            let h = Self::token_hash(tok);
+            let id32 = token_id_from_hash(h);
+            let coord = TorusCoord::from_hash(h);
+            hashes.push(h);
+            u32_ids.push(id32);
+
+            match self.lexicon.get_mut(&h) {
+                Some(entry) => {
+                    entry.count = entry.count.saturating_add(1);
+                    entry.familiarity = entry
+                        .familiarity
+                        .sat_add(Gear16::from_raw(48))
+                        .clamp(Gear16::ZERO, Gear16::ONE);
+                }
+                None => {
+                    self.lexicon.insert(
+                        h,
+                        LexemeEntry {
+                            hash: h,
+                            text: tok.clone(),
+                            coord,
+                            count: 1,
+                            familiarity: Gear16::from_raw(64),
+                            consolidated: false,
+                        },
+                    );
+                }
+            }
+
+            if let Some(ph) = prev_hash {
+                let delta = TorusCoord::from_hash(ph).diff(coord);
+                cortex.synapses.update_weight(
+                    LayerId::L2Concept,
+                    ph,
+                    h,
+                    delta,
+                    Gear16::from_raw(72),
+                    true,
+                );
+                cortex.record_trace_step(LayerId::L2Concept, ph, h, delta, Gear16::HALF);
+            }
+
+            if !is_connector_word(tok) {
+                if let Some(pc) = prev_content {
+                    if pc != h {
+                        let delta = TorusCoord::from_hash(pc).diff(coord);
+                        cortex.synapses.update_weight(
+                            LayerId::L3Relation,
+                            pc,
+                            h,
+                            delta,
+                            Gear16::from_raw(84),
+                            true,
+                        );
+                        cortex.record_trace_step(LayerId::L3Relation, pc, h, delta, Gear16::ONE);
+                    }
+                }
+                prev_content = Some(h);
+            }
+
+            let torus = MultiEpgTorus::encode_coord(coord, Gear16::ONE);
+            cortex.step_closed_loop_ex(&torus, h, Some(h), None, false);
+            prev_hash = Some(h);
+        }
+
+        self.observe_syntax_tokens(&u32_ids);
+        let tag = format!("syntax:{}", tokens[0]);
+        cortex.apply_delayed_reward(Gear16::from_raw(144), Gear16::ZERO, Some(&tag));
+        hashes
+    }
+
+    /// Pure-integer Q8.8 (`0..=256`) local transition fluency score for `(prev2, prev -> next)`
+    /// based purely on Wernicke's learned corpus bigrams, trigrams, and EOS transitions.
+    pub fn score_transition_q8(&self, prev2: u32, prev: u32, next: u32) -> i32 {
+        if prev != WERNICKE_BOUNDARY_ID && prev == next {
+            // Immediate identical-token repetition (e.g. "달 달") is maximally surprising.
+            return 0;
+        }
+        let bg = self
+            .word_bigrams
+            .get(&Self::word_bigram_key(prev, next))
+            .copied()
+            .unwrap_or(0);
+        let tg = self
+            .word_trigrams
+            .get(&Self::word_trigram_key(prev2, prev, next))
+            .copied()
+            .unwrap_or(0);
+        let out_tot = self.token_out_totals.get(&prev).copied().unwrap_or(0);
+
+        let bg_score = if bg > 0 && out_tot > 0 {
+            let cond = (((bg as i64) * 256) / (out_tot as i64)).min(256) as i32;
+            let support = (120 + (bg.min(8) as i32) * 10).min(200);
+            ((support * 2 + cond) / 3).clamp(104, 212)
+        } else {
+            0
+        };
+
+        let tg_bonus = if tg > 0 {
+            (40 + (tg.min(6) as i32) * 4).min(64)
+        } else {
+            0
+        };
+
+        (bg_score + tg_bonus).clamp(0, 256)
+    }
+
+    /// Pure-integer Wernicke Syntactic Fluency Scorer (`0..=256` in Q8.8).
+    ///
+    /// Evaluates how naturally `tokens` conforms to Wernicke's corpus-learned Korean
+    /// token bigram, 2nd-order trigram, BOS, and EOS transition distribution — with zero
+    /// hardcoded grammar rules or templates:
+    /// - Consecutive duplicates (e.g. `"달 달"`) suffer severe transition surprise + penalty.
+    /// - Telegraphic noun lists without learned connecting/ending transitions yield low fluency.
+    /// - Natural particle/connective/predicate sequences matching learned transitions score high.
+    pub fn score_syntactic_fluency_q8(&self, tokens: &[u32]) -> i32 {
+        if tokens.is_empty() || self.word_bigrams.is_empty() {
+            return 0;
+        }
+        let mut weighted_sum: i64 = 0;
+        let mut weight_total: i64 = 0;
+        let mut consecutive_dups: i32 = 0;
+        let mut total_repeats: i32 = 0;
+        let mut attested_internal: usize = 0;
+        let mut prev2 = WERNICKE_BOUNDARY_ID;
+        let mut prev = WERNICKE_BOUNDARY_ID;
+
+        for (idx, &tok) in tokens.iter().enumerate() {
+            if idx > 0 && tok == prev {
+                consecutive_dups += 1;
+            }
+            if idx > 1 && tokens[..idx].contains(&tok) {
+                total_repeats += 1;
+            }
+            let step_q8 = self.score_transition_q8(prev2, prev, tok);
+            let w: i64 = if idx == 0 { 1 } else { 2 };
+            if idx > 0 && step_q8 > 0 {
+                attested_internal += 1;
+            }
+            weighted_sum += (step_q8 as i64) * w;
+            weight_total += w;
+            prev2 = prev;
+            prev = tok;
+        }
+
+        // Evaluate natural sentence ending `(prev2, prev -> EOS)` (weight 2).
+        let eos_q8 = self.score_transition_q8(prev2, prev, WERNICKE_BOUNDARY_ID);
+        weighted_sum += (eos_q8 as i64) * 2;
+        weight_total += 2;
+
+        let mut score = if weight_total > 0 {
+            (weighted_sum / weight_total) as i32
+        } else {
+            0
+        };
+
+        // Repetition penalties driven by local predictability anomalies.
+        score -= consecutive_dups * 72;
+        score -= (total_repeats.saturating_sub(1)) * 20;
+
+        // If a multi-token sequence has zero corpus-attested internal transitions and zero
+        // sentence-final EOS attestation (flat ungrammatical noun list), cap fluency cleanly.
+        if tokens.len() >= 3 && attested_internal == 0 && eos_q8 == 0 {
+            score = score.min(36);
+        }
+
+        score.clamp(0, 256)
+    }
+
+    /// Convenience adapter evaluating Wernicke syntactic fluency on 64-bit token hashes.
+    pub fn score_syntactic_fluency_hashes_q8(&self, token_hashes: &[u64]) -> i32 {
+        let ids: Vec<u32> = token_hashes
+            .iter()
+            .filter(|&&h| h != 0)
+            .map(|&h| token_id_from_hash(h))
+            .collect();
+        self.score_syntactic_fluency_q8(&ids)
+    }
+
+    /// Check whether `token_hash` has been observed closing a sentence (`token -> EOS`) in corpus.
+    pub fn is_corpus_eos_token(&self, token_hash: u64) -> bool {
+        if token_hash == 0 {
+            return false;
+        }
+        let id = token_id_from_hash(token_hash);
+        self.word_bigrams
+            .get(&Self::word_bigram_key(id, WERNICKE_BOUNDARY_ID))
+            .copied()
+            .unwrap_or(0)
+            > 0
+    }
+
+    /// Resolve a 32-bit Wernicke token ID back to its 64-bit lexicon hash (if present).
+    pub fn hash_for_u32(&self, id: u32) -> Option<u64> {
+        if id == WERNICKE_BOUNDARY_ID {
+            return Some(0);
+        }
+        self.lexicon
+            .keys()
+            .copied()
+            .find(|&h| token_id_from_hash(h) == id)
+    }
+
+    /// Return corpus-learned next-token continuations `(next_hash, score_q8)` leaving `(prev2, prev)`,
+    /// sorted by descending Wernicke fluency score (purely data-driven, zero hardcoded rules).
+    pub fn predicted_continuations(&self, prev2: u32, prev: u32) -> Vec<(u64, i32)> {
+        let lo = (prev as u64) << 32;
+        let hi = lo | 0xFFFF_FFFF;
+        let mut out = Vec::new();
+        for (&k, &cnt) in self.word_bigrams.range(lo..=hi) {
+            if cnt == 0 {
+                continue;
+            }
+            let next_id = (k & 0xFFFF_FFFF) as u32;
+            let score = self.score_transition_q8(prev2, prev, next_id);
+            if score > 0 {
+                if let Some(h) = self.hash_for_u32(next_id) {
+                    out.push((h, score));
+                }
+            }
+        }
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
+    /// Extract grounded lexicon token hashes matching raw or particle-stripped substrings of `text`
+    /// (supports attached Korean queries like `"달의 인력으로 파도가 왜 발생해?"`).
+    pub fn extract_matching_lexemes(&self, text: &str) -> Vec<u64> {
+        let mut out = Vec::new();
+        for raw in text.split(|c: char| c.is_whitespace() || is_delimiter(c)) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let h_raw = Self::token_hash(trimmed);
+            if self.lexicon.contains_key(&h_raw) && !out.contains(&h_raw) {
+                out.push(h_raw);
+                continue;
+            }
+            let norm = normalize_korean_particle(trimmed);
+            let h_norm = Self::token_hash(&norm);
+            if self.lexicon.contains_key(&h_norm) && !out.contains(&h_norm) {
+                out.push(h_norm);
+                continue;
+            }
+            // Strip 1-2 char trailing Korean surface case markers to match grounded stems (e.g. "달의" -> "달").
+            let chars: Vec<char> = trimmed.chars().collect();
+            for cut in [2usize, 1usize] {
+                if chars.len() > cut {
+                    let stem: String = chars[..chars.len() - cut].iter().collect();
+                    let h_stem = Self::token_hash(&stem);
+                    if self.lexicon.contains_key(&h_stem) && !out.contains(&h_stem) {
+                        out.push(h_stem);
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Verify all Wernicke transition counters remain within Ch24 saturation bounds.
+    pub fn verify_ch24(&self) -> bool {
+        self.syntax_sentences_seen <= WERNICKE_NGRAM_COUNT_MAX
+            && self
+                .word_bigrams
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .word_trigrams
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .token_out_totals
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .token_freq_u32
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
     }
 
     /// Read-only next-token prediction error (integer surprise / log2-perplexity proxy in Q8.8)
@@ -222,6 +629,9 @@ impl LanguageChannel {
             cortex.step_closed_loop_ex(&torus, h, Some(h), None, false);
             prev_hash = Some(h);
         }
+
+        let u32_ids: Vec<u32> = tokens.iter().map(|t| Self::token_u32_id(t)).collect();
+        self.observe_syntax_tokens(&u32_ids);
 
         // Apply chunk-level local PAM proportional to prediction matches & content richness.
         let pam_raw = if pred_hits > 0 {
@@ -445,6 +855,12 @@ impl LanguageChannel {
             token_hashes.push(h);
         }
 
+        let u32_ids: Vec<u32> = token_hashes
+            .iter()
+            .map(|&h| token_id_from_hash(h))
+            .collect();
+        self.observe_syntax_tokens(&u32_ids);
+
         // Bind relational structure in L3 when a statement contains >= 2 content tokens
         // (e.g. "사과 는 과일" -> L3(사과 -> 과일), "A is B" -> L3(A -> B), or first -> last).
         if token_hashes.len() >= 2 {
@@ -659,7 +1075,30 @@ fn is_delimiter(ch: char) -> bool {
 fn is_connector_word(word: &str) -> bool {
     matches!(
         word.to_lowercase().as_str(),
-        "은" | "는" | "이" | "가" | "을" | "를" | "와" | "과" | "의" | "이다" | "is" | "are" | "a" | "the" | "to"
+        "은" | "는"
+            | "이"
+            | "가"
+            | "을"
+            | "를"
+            | "와"
+            | "과"
+            | "의"
+            | "로"
+            | "으로"
+            | "에"
+            | "에서"
+            | "에서는"
+            | "이다"
+            | "때문에"
+            | "따라서"
+            | "이므로"
+            | "이면"
+            | "그리고"
+            | "is"
+            | "are"
+            | "a"
+            | "the"
+            | "to"
     )
 }
 

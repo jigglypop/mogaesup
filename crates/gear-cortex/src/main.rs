@@ -1,8 +1,9 @@
-//! Interactive CLI shell for `gear-cortex` v0.6 (`cargo run -p gear-cortex`).
+//! Interactive CLI shell for `gear-cortex` v0.7 (`cargo run -p gear-cortex`).
 
 #![forbid(unsafe_code)]
 
 use gear_cortex::basal_ganglia::CognitiveStrategy;
+use gear_cortex::broca::BROCA_MAX_SYNAPSES;
 use gear_cortex::cerebellum::domain_tag_label;
 use gear_cortex::cortex::{LayerId, MAX_L4_BRANCHES, MAX_L4_DEPTH};
 use gear_cortex::gear::{format_q8, torus_lcm, NUM_PRIMES, TORUS_DIM};
@@ -20,12 +21,12 @@ fn main() {
     let mut stdout = io::stdout();
 
     println!(
-        "=== gear-cortex v0.6 (Gear16 / Ch24 통합 인지 커널: 브로카·박사급 수학/물리·자율추측/Lean4·시상·해마CA3·소뇌·기저핵 | {}소수 {}빈, LCM={}) ===",
+        "=== gear-cortex v0.7 (Gear16 / Ch24 통합 인지 커널: 2계층 브로카·베르니케 유창성·/ground·/talk·박사급 수학/물리·자율추측/Lean4 | {}소수 {}빈, LCM={}) ===",
         NUM_PRIMES,
         TORUS_DIM,
         torus_lcm()
     );
-    println!("명령: 일반 대화 | /cycle <입력> | /brain | /babble [N] | /referential [N] | /speak | /advmath <식> | /advphys <식> | /conjecture [N] | /math <문제> | /physics <공식> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
+    println!("명령: 일반 대화 | /ground | /talk <문장> | /babble [N] | /referential [N] | /speak | /cycle <입력> | /brain | /advmath <식> | /advphys <식> | /conjecture [N] | /math <문제> | /physics <공식> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
 
     let mut line = String::new();
     loop {
@@ -66,13 +67,77 @@ fn main() {
             continue;
         }
 
+        if trimmed == "/ground" {
+            let rep = brain.ground_korean_syntax();
+            println!("{}", rep.format_summary());
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/talk") {
+            let prompt = rest.trim();
+            if prompt.is_empty() {
+                println!("사용법: /talk <문장>");
+                println!("  예: /talk 달의 인력으로 파도가 왜 발생해?");
+                println!("  예: /talk 외력이 없으면 운동량은 어떻게 돼?");
+                println!("  예: /talk HOMOLOGY: torus");
+                continue;
+            }
+            let rep = brain.talk(prompt);
+            println!(
+                "=== [대화형 브로카 폐루프 (/talk)] 입력=\"{}\" (도메인={}, 전략={}, 절={}) ===",
+                rep.user_input,
+                domain_tag_label(rep.cycle.domain_tag),
+                rep.cycle.strategy.selected.label(),
+                rep.clauses_planned
+            );
+            println!(
+                "  ① [브로카 응답]        \"{}\" (복원도={}/256, 유창성={}/256, 보상={})",
+                rep.utterance,
+                rep.fidelity_q8,
+                rep.fluency_q8,
+                format_q8(rep.net_reward_q8)
+            );
+            if rep.self_repaired {
+                println!(
+                    "  ② [자기수정(Repair)]   발동=true | 초안=\"{}\" (복원도={}, 유창성={}) -> 수정=\"{}\" (복원도={}, 유창성={})",
+                    rep.initial_utterance,
+                    rep.initial_fidelity_q8,
+                    rep.initial_fluency_q8,
+                    rep.utterance,
+                    rep.fidelity_q8,
+                    rep.fluency_q8
+                );
+            } else {
+                println!(
+                    "  ② [자가청취 검증]      자기수정=false | 통과={} | PAM={} | PPL1={} | Ch24={}",
+                    rep.passed,
+                    format_q8(rep.pam_q8),
+                    format_q8(rep.ppl1_q8),
+                    if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+                );
+            }
+            if rep.self_repaired {
+                println!(
+                    "  ③ [인지/안정성]        통과={} | PAM={} | PPL1={} | Ch24={}",
+                    rep.passed,
+                    format_q8(rep.pam_q8),
+                    format_q8(rep.ppl1_q8),
+                    if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+                );
+            }
+            if !rep.cycle.answer.is_empty() && rep.cycle.verified {
+                println!("  └ [인지 검증 근거]     {}", rep.cycle.answer);
+            }
+            continue;
+        }
+
         if let Some(rest) = trimmed.strip_prefix("/babble") {
             let rounds = rest
                 .trim()
                 .parse::<u32>()
                 .ok()
                 .filter(|&r| r > 0)
-                .unwrap_or(24);
+                .unwrap_or(64);
             let rep = brain.babble_train(rounds);
             println!("{}", rep.format_summary());
             continue;
@@ -102,9 +167,10 @@ fn main() {
             println!("  ① [Thalamus 라우팅]    {}", rep.routing.format_summary());
             println!("  ② [BasalGanglia 전략]  {}", rep.strategy.format_summary());
             println!(
-                "  ③ [Broca 자가청취]     발화=\"{}\" | 복원도={}/256 | PAM={} | PPL1={} | Ch24={}",
+                "  ③ [Broca 자가청취]     발화=\"{}\" | 복원도={}/256 | 유창성={}/256 | PAM={} | PPL1={} | Ch24={}",
                 rep.broca_utterance.as_deref().unwrap_or(&rep.answer),
                 rep.broca_fidelity_q8.unwrap_or(0),
+                brain.broca.last_fluency_q8,
                 format_q8(rep.pam_q8),
                 format_q8(rep.ppl1_q8),
                 if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
@@ -191,7 +257,7 @@ fn main() {
             }
             let rep = brain.cognitive_cycle(rest);
             println!(
-                "=== [통합 인지 사이클 v0.6] 입력=\"{}\" (도메인={}) ===",
+                "=== [통합 인지 사이클 v0.7] 입력=\"{}\" (도메인={}) ===",
                 rep.input,
                 domain_tag_label(rep.domain_tag)
             );
@@ -580,9 +646,11 @@ fn parse_ingest_args(rest: &str) -> (&str, usize) {
 fn print_help() {
     println!("사용 가능한 명령:");
     println!("  <문장>                    : 실시간 어휘·관계 학습, 토러스 회상 및 Epistemic Hunger 옹알이");
-    println!("  /cycle <입력>             : v0.6 통합 인지 사이클 (Thalamus -> Hippocampus CA3 -> Cerebellum -> BasalGanglia -> Broca/Ports)");
-    println!("  /brain                    : v0.6 5대 회로(시상, 해마 CA3, 소뇌, 기저핵 Go/No-Go, 브로카 영역) 요약 출력");
-    println!("  /babble [rounds]          : 브로카 궁상속 자가 청취(Arcuate Fasciculus) 옹알이 수렴 훈련");
+    println!("  /ground                   : 50문장 한국어 구문 접지 코퍼스 학습 + CA3 인코딩 + 자동 수면 압축");
+    println!("  /talk <문장>              : 인지 사이클 + 2계층 순수 브로카 응답 + 자가청취·자기수정(Self-Repair) 대화 폐루프");
+    println!("  /cycle <입력>             : v0.7 통합 인지 사이클 (Thalamus -> Hippocampus CA3 -> Cerebellum -> BasalGanglia -> Broca/Ports)");
+    println!("  /brain                    : v0.7 5대 회로(시상, 해마 CA3, 소뇌, 기저핵 Go/No-Go, 2계층 브로카) 요약 출력");
+    println!("  /babble [rounds]          : 브로카 이중 보상(복원도+유창성) 자가 청취 옹알이 훈련 및 전/후 발화 비교");
     println!("  /referential [rounds]     : 2-피질 의사소통 게임 (화자 Broca 1D 발화 -> 청자 Wernicke 목표 식별)");
     println!("  /speak                    : BasalGanglia::BrocaSpeak 직결로 현재 L4 생각/정리를 브로카 1D 토큰 열로 발화");
     println!("  /advmath <식>             : 박사급 수학 포트 (HOMOLOGY:/SNF:, LINALG:, GROEBNER:)");
@@ -605,7 +673,7 @@ fn print_help() {
 }
 
 fn print_brain_circuits(brain: &GearCortex) {
-    println!("=== gear-cortex v0.6 통합 인지 회로 상태 (/brain) ===");
+    println!("=== gear-cortex v0.7 통합 인지 회로 상태 (/brain) ===");
     let th = &brain.thalamus;
     let gains: Vec<String> = CognitiveChannel::ALL
         .iter()
@@ -679,14 +747,24 @@ fn print_brain_circuits(brain: &GearCortex) {
 
     let br = &brain.broca;
     println!(
-        "  [5. Broca Area]     구문시냅스={}/2048 (영구고정={}) | 발화={}회 | 자가청취통과={}/{} | 최근복원도={}/256 | Ch24={}",
+        "  [5. Broca Area]     2차구문시냅스={}/{} (영구고정={}) | 발화={}회 | 자가청취통과={}/{} | 자기수정={}회 | 복원도={}/256 | 유창성={}/256 | Ch24={}",
         br.motor_syntax_synapses.len(),
+        BROCA_MAX_SYNAPSES,
         br.consolidated_count(),
         br.total_utterances,
         br.passed_self_listens,
         br.total_self_listens,
+        br.total_self_repairs,
         br.last_fidelity_q8,
+        br.last_fluency_q8,
         if br.verify_ch24() { "STABLE" } else { "UNSTABLE" }
+    );
+    println!(
+        "    └ 베르니케 구문 전이: 문장={} | 바이그램={} | 트라이그램={} | Ch24={}",
+        brain.lang.syntax_sentences_seen,
+        brain.lang.word_bigrams.len(),
+        brain.lang.word_trigrams.len(),
+        if brain.lang.verify_ch24() { "STABLE" } else { "UNSTABLE" }
     );
     if !br.last_utterance.is_empty() {
         println!("    └ 최근 창발 발화: \"{}\"", br.last_utterance);

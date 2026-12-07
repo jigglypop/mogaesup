@@ -43,8 +43,10 @@ use crate::basal_ganglia::{
 };
 use crate::broca::{
     babble_train as run_babble_train, ensure_korean_grounding,
-    run_referential_game as execute_referential_game, wernicke_encode_words, BabbleTrainReport,
-    BrocaArea, ReferentialReport, SelfListenOutcome, BROCA_DEFAULT_MAX_LEN,
+    ground_korean_syntax as run_ground_korean_syntax,
+    run_referential_game as execute_referential_game, talk_with_broca, wernicke_encode_words,
+    BabbleTrainReport, BrocaArea, GroundSyntaxReport, ReferentialReport, SelfListenOutcome,
+    TalkReport, BROCA_DEFAULT_MAX_LEN,
 };
 use crate::cerebellum::{
     domain_tag_label, CerebellumCompiler, DOMAIN_BROCA, DOMAIN_LANG, DOMAIN_LOGIC, DOMAIN_MATH,
@@ -326,6 +328,18 @@ impl GearCortex {
             .saturating_add(self.broca.approx_memory_bytes())
     }
 
+    /// Ground Wernicke's Korean syntax transitions (50-sentence science/math/everyday corpus)
+    /// + Hippocampus CA3 declarative engrams + automatic Sleep Consolidation (`/ground`).
+    pub fn ground_korean_syntax(&mut self) -> GroundSyntaxReport {
+        run_ground_korean_syntax(self)
+    }
+
+    /// Conversational Broca Closed Loop (`/talk <문장>`):
+    /// `cognitive_cycle` -> 2-tier Broca utterance -> Dual-Reward self-listening -> 1x Self-Repair.
+    pub fn talk(&mut self, user_input: &str) -> TalkReport {
+        talk_with_broca(self, user_input)
+    }
+
     /// Train the emergent Broca area via Arcuate Fasciculus self-listening babbling (`/babble`).
     pub fn babble_train(&mut self, rounds: u32) -> BabbleTrainReport {
         run_babble_train(self, rounds)
@@ -337,7 +351,7 @@ impl GearCortex {
     }
 
     /// Verbalize the active L4 cortical thought (or latest verified theorem) via emergent Broca
-    /// serialization + Arcuate Fasciculus self-listening, feeding `PAM`/`PPL1` back to
+    /// serialization + Dual-Reward Arcuate Fasciculus self-listening, feeding `PAM`/`PPL1` back to
     /// `Thalamus` (`Broca` channel) and `BasalGanglia` (`BrocaSpeak`).
     pub fn speak_thought(&mut self) -> SelfListenOutcome {
         let targets = ensure_korean_grounding(self);
@@ -347,19 +361,19 @@ impl GearCortex {
                 .conclusion
                 .split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | '(' | ')' | '[' | ']'))
                 .filter(|s| !s.is_empty())
-                .take(4)
+                .take(6)
                 .collect();
             if !words.is_empty() {
                 wernicke_encode_words(&words)
             } else if l4_torus.energy_sq() > 0 {
                 l4_torus
             } else {
-                targets[0].2.clone()
+                targets[0].2.combined_torus.clone()
             }
         } else if l4_torus.energy_sq() > 0 {
             l4_torus
         } else {
-            targets[0].2.clone()
+            targets[0].2.combined_torus.clone()
         };
 
         let target_coord = target_torus.dominant_coord();
@@ -695,11 +709,11 @@ impl GearCortex {
                 }
             }
             CognitiveStrategy::BrocaSpeak => {
-                // Direct connection to emergent BrocaArea::emit_sequence + Arcuate self_listen_step!
+                // Direct connection to emergent 2-tier BrocaArea + Dual-Reward Arcuate self_listen_step!
                 let targets = ensure_korean_grounding(self);
-                let target_torus = if matches!(dispatch, CycleDispatch::ExplainLast) {
+                let plan = if matches!(dispatch, CycleDispatch::ExplainLast) {
                     if let Some(tree) = &self.last_reasoning_tree {
-                        tree.bound_torus.clone()
+                        BrocaArea::plan_clauses(None, &tree.bound_torus, BROCA_DEFAULT_MAX_LEN)
                     } else {
                         targets[0].2.clone()
                     }
@@ -710,24 +724,26 @@ impl GearCortex {
                             c.is_whitespace() || matches!(c, ',' | '.' | '(' | ')' | '[' | ']')
                         })
                         .filter(|s| !s.is_empty())
-                        .take(4)
+                        .take(6)
                         .collect();
                     if !words.is_empty() {
-                        wernicke_encode_words(&words)
+                        BrocaArea::plan_clauses_from_words(&words)
                     } else {
                         targets[0].2.clone()
                     }
                 } else if self.cortex.layer(LayerId::L4Goal).state.energy_sq() > 0 {
-                    self.cortex.layer(LayerId::L4Goal).state.clone()
+                    BrocaArea::plan_clauses(
+                        None,
+                        &self.cortex.layer(LayerId::L4Goal).state,
+                        BROCA_DEFAULT_MAX_LEN,
+                    )
                 } else {
                     targets[0].2.clone()
                 };
-                let target_coord = target_torus.dominant_coord();
                 self.cortex.tick = self.cortex.tick.saturating_add(1);
                 let tick = self.cortex.tick;
-                let utt = self.broca.emit_sequence_with_torus(
-                    &target_coord,
-                    &target_torus,
+                let utt = self.broca.emit_clause_plan(
+                    &plan,
                     &self.lang,
                     Some(&self.cortex.synapses),
                     &mut self.rng,
@@ -736,11 +752,12 @@ impl GearCortex {
                     16,
                     BROCA_DEFAULT_MAX_LEN,
                 );
-                let sl = self.broca.self_listen_step(
-                    &target_torus,
+                let sl = self.broca.self_listen_step_with_complexity(
+                    &plan.combined_torus,
                     utt,
                     &self.lang,
                     &mut self.cortex,
+                    plan.target_complexity,
                 );
                 broca_utterance = Some(sl.utterance.text.clone());
                 broca_fidelity_q8 = Some(sl.fidelity_q8);
@@ -757,19 +774,19 @@ impl GearCortex {
                     if let Some(exp) = self.explain_last() {
                         explanation = Some(exp.paragraph.clone());
                         answer = format!(
-                            "[브로카 발화: \"{}\" (복원도={}/256)] {}",
-                            sl.utterance.text, sl.fidelity_q8, exp.paragraph
+                            "[브로카 발화: \"{}\" (복원도={}/256, 유창성={}/256)] {}",
+                            sl.utterance.text, sl.fidelity_q8, sl.fluency_q8, exp.paragraph
                         );
                     } else {
                         answer = format!(
-                            "[브로카 발화 | 복원도={}/256] {}",
-                            sl.fidelity_q8, sl.utterance.text
+                            "[브로카 발화 | 복원도={}/256, 유창성={}/256] {}",
+                            sl.fidelity_q8, sl.fluency_q8, sl.utterance.text
                         );
                     }
                 } else {
                     answer = format!(
-                        "[브로카 발화 | 복원도={}/256] {}",
-                        sl.fidelity_q8, sl.utterance.text
+                        "[브로카 발화 | 복원도={}/256, 유창성={}/256] {}",
+                        sl.fidelity_q8, sl.fluency_q8, sl.utterance.text
                     );
                 }
                 summary_for_ca3 = format!("[Broca] {}", sl.utterance.text);
@@ -845,6 +862,7 @@ impl GearCortex {
 
         let all_ch24_stable = self.cortex.layers.iter().all(|l| l.state.verify_ch24_invariants().stable)
             && self.cortex.divergence_count == 0
+            && self.lang.verify_ch24()
             && routing.ch24_stable
             && self.thalamus.verify_ch24()
             && self.hippocampus_ca3.verify_ch24()

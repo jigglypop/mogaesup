@@ -484,6 +484,30 @@ pub fn merge_cortex(target: &mut GearCortex, other: &GearCortex) -> MergeReport 
         }
     }
 
+    // Merge Wernicke syntax bigram/trigram transition statistics under Ch24 saturation bounds.
+    let ngram_cap = crate::lang::WERNICKE_NGRAM_COUNT_MAX;
+    for (&k, &c) in &other.lang.word_bigrams {
+        let slot = target.lang.word_bigrams.entry(k).or_insert(0);
+        *slot = slot.saturating_add(c).min(ngram_cap);
+    }
+    for (&k, &c) in &other.lang.word_trigrams {
+        let slot = target.lang.word_trigrams.entry(k).or_insert(0);
+        *slot = slot.saturating_add(c).min(ngram_cap);
+    }
+    for (&k, &c) in &other.lang.token_out_totals {
+        let slot = target.lang.token_out_totals.entry(k).or_insert(0);
+        *slot = slot.saturating_add(c).min(ngram_cap);
+    }
+    for (&k, &c) in &other.lang.token_freq_u32 {
+        let slot = target.lang.token_freq_u32.entry(k).or_insert(0);
+        *slot = slot.saturating_add(c).min(ngram_cap);
+    }
+    target.lang.syntax_sentences_seen = target
+        .lang
+        .syntax_sentences_seen
+        .saturating_add(other.lang.syntax_sentences_seen)
+        .min(ngram_cap);
+
     // Merge consolidated reusable proof lemmas from donor without duplicates.
     for lemma in &other.cortex.lemmas {
         if let Some(existing) = target
@@ -511,11 +535,12 @@ pub fn merge_cortex(target: &mut GearCortex, other: &GearCortex) -> MergeReport 
         }
     }
 
-    // Merge consolidated Broca motor-syntax synapses from donor cleanly under Ch24 bounds.
+    // Merge consolidated 2nd-order Broca motor-syntax synapses from donor cleanly under Ch24 bounds.
     for syn in &other.broca.motor_syntax_synapses {
         if syn.consolidated {
-            target.broca.update_synapse(
+            target.broca.update_synapse_trigram(
                 syn.residual_hash,
+                syn.prev2_token_id,
                 syn.prev_token_id,
                 syn.next_token_id,
                 (syn.weight_q8 as i32) / 2,
@@ -537,6 +562,7 @@ pub fn merge_cortex(target: &mut GearCortex, other: &GearCortex) -> MergeReport 
         .iter()
         .all(|l| l.state.verify_ch24_invariants().stable)
         && target.cortex.divergence_count == 0
+        && target.lang.verify_ch24()
         && target.thalamus.verify_ch24()
         && target.hippocampus_ca3.verify_ch24()
         && target.cerebellum.verify_ch24()
