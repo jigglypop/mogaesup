@@ -62,10 +62,14 @@ use crate::cortex::{
 use crate::gear::{Gear16, MultiEpgTorus, SplitMix64, TorusCoord};
 use crate::hippocampus::HippocampusCa3;
 use crate::ingest::{
+    distill_snapshot as run_distill_snapshot,
+    export_distilled_snapshot_file as run_export_distilled_snapshot_file,
     ingest_corpus_file as run_ingest_corpus_file,
     ingest_corpus_stream as run_ingest_corpus_stream,
-    ingest_parallel_file as run_ingest_parallel_file, CorpusFileIngestReport, IngestReport,
-    ParallelIngestReport,
+    ingest_dialogue_pairs_file as run_ingest_dialogue_pairs_file,
+    ingest_dialogue_pairs_slice as run_ingest_dialogue_pairs_slice,
+    ingest_parallel_file as run_ingest_parallel_file, CorpusFileIngestReport,
+    DialogueIngestReport, DistillReport, IngestReport, ParallelIngestReport,
 };
 use crate::lang::{
     CompositionalDecoder, ExplanationReport, LangResponse, LanguageChannel, ParallelPairReport,
@@ -416,6 +420,49 @@ impl GearCortex {
         max_lines: Option<usize>,
     ) -> Result<CorpusFileIngestReport, String> {
         run_ingest_corpus_file(self, path.as_ref(), lang, max_lines)
+    }
+
+    /// Stream a tab-separated colloquial dialogue file (`Q<TAB>A`) in `lang` (`Ko` or `En`),
+    /// learning colloquial Wernicke transitions, L3 Q->A associative synapses, and salient CA3
+    /// `[Dialogue]` engrams with automatic lightweight Sleep Consolidation every 1,000 pairs.
+    pub fn ingest_dialogue_pairs_file(
+        &mut self,
+        path: impl AsRef<Path>,
+        lang: LangTag,
+        max_lines: Option<usize>,
+    ) -> Result<DialogueIngestReport, String> {
+        run_ingest_dialogue_pairs_file(self, path.as_ref(), lang, max_lines)
+    }
+
+    /// In-memory colloquial `(Q, A)` dialogue turn ingestion helper.
+    pub fn ingest_dialogue_pairs_slice(
+        &mut self,
+        pairs: &[(&str, &str)],
+        lang: LangTag,
+    ) -> DialogueIngestReport {
+        run_ingest_dialogue_pairs_slice(self, pairs, lang)
+    }
+
+    /// Compress and distill this trained kernel into a compact, Ch24-stable snapshot retaining
+    /// top high-frequency colloquial vocabulary, Wernicke transitions, L2/L3/Broca synapses, and
+    /// concise CA3 dialogue engrams.
+    pub fn distill_snapshot(&self, max_vocab: usize, max_synapses: usize) -> (Self, DistillReport) {
+        run_distill_snapshot(self, max_vocab, max_synapses)
+    }
+
+    /// Distill this trained kernel and write its compact JSON snapshot directly to `path`.
+    pub fn export_distilled_snapshot_file(
+        &self,
+        path: impl AsRef<Path>,
+        max_vocab: usize,
+        max_synapses: usize,
+    ) -> Result<DistillReport, String> {
+        run_export_distilled_snapshot_file(self, path.as_ref(), max_vocab, max_synapses)
+    }
+
+    /// Serialize entire cognitive kernel state to compact JSON (zero whitespace overhead).
+    pub fn to_compact_json(&self) -> Result<String, serde_json::Error> {
+        serde_json::to_string(self)
     }
 
     /// Train the emergent Broca area via Arcuate Fasciculus self-listening babbling (`/babble`).

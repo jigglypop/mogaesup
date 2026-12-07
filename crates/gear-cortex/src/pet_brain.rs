@@ -16,12 +16,13 @@
 
 use crate::basal_ganglia::CognitiveStrategy;
 use crate::broca::{
-    BrocaArea, ClausePlan, BROCA_SELF_REPAIR_ANCHOR_Q8, BROCA_SELF_REPAIR_FIDELITY_Q8,
-    BROCA_SELF_REPAIR_FLUENCY_Q8, BROCA_TARGET_LEN_MAX, BROCA_TARGET_LEN_MIN,
+    BrocaArea, ClausePlan, BROCA_EOS_TOKEN_ID, BROCA_SELF_REPAIR_ANCHOR_Q8,
+    BROCA_SELF_REPAIR_FIDELITY_Q8, BROCA_SELF_REPAIR_FLUENCY_Q8, BROCA_TARGET_LEN_MAX,
+    BROCA_TARGET_LEN_MIN,
 };
 use crate::cortex::LayerId;
-use crate::gear::{fnv1a_64, Gear16, TorusCoord, NUM_PRIMES};
-use crate::lang::LanguageChannel;
+use crate::gear::{fnv1a_64, Gear16, SplitMix64, TorusCoord, NUM_PRIMES};
+use crate::lang::{token_id_from_hash, LanguageChannel, WERNICKE_BOUNDARY_ID};
 use crate::thalamus::{CognitiveChannel, THALAMUS_CHANNELS};
 use crate::tokenizer::LangTag;
 use crate::GearCortex;
@@ -310,6 +311,10 @@ pub struct PetCognitiveKernel {
     pub last_broca_fluency_q8: i32,
     pub last_broca_repaired: bool,
     pub grounded: bool,
+    /// True when booted from a real distilled colloquial dialogue snapshot (`Chatbot_data` + `DailyDialog`),
+    /// driving autonomous environmental speech strictly from raw sensory concept cues + learned
+    /// colloquial Wernicke/Broca transitions (never hardcoded literary `~다` sentences).
+    pub colloquial_base: bool,
 }
 
 impl Default for PetCognitiveKernel {
@@ -338,7 +343,189 @@ impl PetCognitiveKernel {
             last_broca_fluency_q8: 0,
             last_broca_repaired: false,
             grounded: false,
+            colloquial_base: false,
         }
+    }
+
+    /// Boot an embodied pet cognitive kernel directly from a pre-trained distilled colloquial
+    /// [`GearCortex`] snapshot (trained on real public KO/EN colloquial dialogue corpora).
+    /// Registers only bare 3D island sensory concept nouns on the torus if absent (zero bookish
+    /// seed sentences), so all autonomous & conversational utterances emerge purely from learned
+    /// colloquial transitions + live 3D affordances + real-time `OwnerStyleProfile` adaptation.
+    pub fn from_distilled_cortex(mut cortex: GearCortex, seed: u64) -> Self {
+        cortex.rng = SplitMix64::new(seed);
+        // Ensure bare 3D island sensory concepts have torus entries without injecting any prose template.
+        for concept in [
+            "공",
+            "물",
+            "풀",
+            "친구",
+            "산책",
+            "나뭇가지",
+            "방석",
+            "통나무",
+            "맘마",
+            "밥",
+            "주인",
+            "냄새",
+            "시원",
+            "기분",
+            "같이",
+            "놀자",
+            "쉬",
+        ] {
+            let h = LanguageChannel::token_hash(concept);
+            cortex
+                .lang
+                .lexicon
+                .entry(h)
+                .or_insert_with(|| crate::lang::LexemeEntry {
+                    hash: h,
+                    text: concept.to_string(),
+                    coord: TorusCoord::from_hash(h),
+                    count: 2,
+                    familiarity: Gear16::HALF,
+                    consolidated: true,
+                    lang_tag: LangTag::Ko,
+                });
+        }
+        cortex.lang.rebuild_u32_index();
+        cortex.cortex.synapses.rebuild_index();
+        cortex.broca.rebuild_index();
+        let mut kernel = Self {
+            cortex,
+            peer_bonds: Vec::new(),
+            drives_q8: [128, 136, 112, 48],
+            action_go_q8: [160, 168, 152, 156, 156, 160, 136, 144],
+            action_nogo_q8: [48; PET_NUM_ACTIONS],
+            active_action: PetBehaviorAction::RoamExplore,
+            action_ticks: 0,
+            speak_cooldown_ticks: 0,
+            step_count: 0,
+            total_experiences: 0,
+            total_broca_emissions: 0,
+            last_broca_utterance: String::new(),
+            last_broca_fidelity_q8: 0,
+            last_broca_fluency_q8: 0,
+            last_broca_repaired: false,
+            grounded: true,
+            colloquial_base: true,
+        };
+        kernel.clamp_ch24();
+        kernel
+    }
+
+    /// Deserialize a distilled colloquial [`GearCortex`] JSON snapshot and boot a pet kernel on it.
+    pub fn from_distilled_json(json: &str, seed: u64) -> Result<Self, String> {
+        let cortex = GearCortex::from_json(json)
+            .map_err(|e| format!("failed to parse distilled colloquial cortex json: {e}"))?;
+        Ok(Self::from_distilled_cortex(cortex, seed))
+    }
+
+    /// Compose an emergent colloquial [`ClausePlan`] from bare 3D sensory concept cues by
+    /// following learned L3 colloquial associates + Wernicke colloquial transitions/endings +
+    /// real-time `OwnerStyleProfile` (zero literary `~다` sentences!).
+    fn build_colloquial_env_plan(&self, concept_cues: &[&str]) -> ClausePlan {
+        let mut words: Vec<String> = Vec::with_capacity(7);
+        for &cue in concept_cues {
+            if !cue.is_empty() && !words.iter().any(|w| w == cue) {
+                words.push(cue.to_string());
+            }
+        }
+
+        // Pull 1–2 resonant L3 colloquial associates and Wernicke continuations in Korean.
+        for &cue in concept_cues.iter().take(2) {
+            let ch = LanguageChannel::token_hash(cue);
+            let p1 = token_id_from_hash(ch);
+            for (nh, _) in self
+                .cortex
+                .lang
+                .predicted_continuations_for_lang(WERNICKE_BOUNDARY_ID, p1, LangTag::Ko)
+                .into_iter()
+                .take(2)
+            {
+                if nh != BROCA_EOS_TOKEN_ID {
+                    if let Some(nt) = self.cortex.lang.text_of(nh) {
+                        if !words.iter().any(|w| w == nt) && words.len() < 6 {
+                            words.push(nt.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            for edge in self
+                .cortex
+                .cortex
+                .synapses
+                .outgoing_sorted(LayerId::L3Relation, ch)
+                .into_iter()
+                .take(2)
+            {
+                if let Some(entry) = self.cortex.lang.lexicon.get(&edge.dst_key) {
+                    if entry.lang_tag == LangTag::Ko
+                        && !words.iter().any(|w| w == &entry.text)
+                        && words.len() < 6
+                    {
+                        words.push(entry.text.clone());
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Attach a statistically learned colloquial EOS ending (preferring owner's learned style
+        // once OwnerStyleProfile activates, otherwise the strongest colloquial corpus EOS ending).
+        if words.len() < 7 {
+            let ending_opt: Option<String> = if self.cortex.lang.owner_style.adaptation_gain_q8() > 0
+            {
+                self.cortex
+                    .lang
+                    .owner_style
+                    .top_owner_eos_tokens(3)
+                    .into_iter()
+                    .find_map(|(id32, _)| {
+                        let h = self.cortex.lang.hash_for_u32(id32)?;
+                        let txt = self.cortex.lang.text_of(h)?;
+                        if !words.iter().any(|w| w == txt) {
+                            Some(txt.to_string())
+                        } else {
+                            None
+                        }
+                    })
+            } else {
+                None
+            }
+            .or_else(|| {
+                let last_u32 = words
+                    .last()
+                    .map(|w| token_id_from_hash(LanguageChannel::token_hash(w)))
+                    .unwrap_or(WERNICKE_BOUNDARY_ID);
+                self.cortex
+                    .lang
+                    .predicted_continuations_for_lang(WERNICKE_BOUNDARY_ID, last_u32, LangTag::Ko)
+                    .into_iter()
+                    .find_map(|(h, _)| {
+                        if h != BROCA_EOS_TOKEN_ID
+                            && self
+                                .cortex
+                                .lang
+                                .is_corpus_eos_token_for_lang(h, LangTag::Ko)
+                        {
+                            let txt = self.cortex.lang.text_of(h)?;
+                            if !words.iter().any(|w| w == txt) {
+                                return Some(txt.to_string());
+                            }
+                        }
+                        None
+                    })
+            });
+            if let Some(end_tok) = ending_opt {
+                words.push(end_tok);
+            }
+        }
+
+        let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+        BrocaArea::plan_clauses_from_words_for_lang(&refs, &self.cortex.lang, LangTag::Ko)
     }
 
     /// Create a pet cognitive kernel with lightweight Korean pet-syntax grounding + budgeted
@@ -763,6 +950,7 @@ impl PetCognitiveKernel {
         let mut pam_q8 = 0i32;
         let ppl1_q8 = 0i32;
         let mut experience_cue: Option<&'static str> = None;
+        let mut colloquial_cues: Option<&'static [&'static str]> = None;
 
         // Per-peer social bonding update whenever near or interacting with a peer dog.
         let mut peer_bond_q8 = existing_bond;
@@ -782,51 +970,81 @@ impl PetCognitiveKernel {
             let bond_gain = if sensors.peer_interaction { 14 } else { 6 };
             peer_bond_q8 = self.record_peer_bond_event(sensors.peer_id_hash, bond_gain, social_kind);
             pam_q8 = pam_q8.max(176);
-            experience_cue = Some(match social_kind {
-                2 => "친구 강아지 와 나란히 쉬어서 포근하다",
-                1 if sensors.ball_dist_q8 <= 1024 => "친구 와 공 을 같이 쫓아갔다",
-                1 if peer_bond_q8 >= 128 => "친해진 강아지 를 반갑게 따라갔다",
-                1 => "친구 강아지 와 같이 뛰어서 즐겁다",
-                _ => "친구 와 냄새 를 맡으며 인사 했다",
+            colloquial_cues = Some(match social_kind {
+                2 => &["친구", "같이", "쉬"],
+                1 if sensors.ball_dist_q8 <= 1024 => &["친구", "공", "같이"],
+                1 => &["친구", "같이", "놀자"],
+                _ => &["친구", "냄새", "기분"],
             });
+            if !self.colloquial_base {
+                experience_cue = Some(match social_kind {
+                    2 => "친구 강아지 와 나란히 쉬어서 포근하다",
+                    1 if sensors.ball_dist_q8 <= 1024 => "친구 와 공 을 같이 쫓아갔다",
+                    1 if peer_bond_q8 >= 128 => "친해진 강아지 를 반갑게 따라갔다",
+                    1 => "친구 강아지 와 같이 뛰어서 즐겁다",
+                    _ => "친구 와 냄새 를 맡으며 인사 했다",
+                });
+            }
         }
 
         if sensors.ball_interaction || (selected == PetBehaviorAction::BallPlay && sensors.ball_dist_q8 <= 512) {
             pam_q8 = pam_q8.max(196);
-            experience_cue = Some(if sensors.ball_speed_q8 >= 192 {
-                "공 이 데굴 굴러가서 바로 쫓아갔다"
-            } else {
-                "공 을 굴려서 정말 즐겁다"
-            });
+            colloquial_cues = Some(&["공", "같이", "놀자"]);
+            if !self.colloquial_base {
+                experience_cue = Some(if sensors.ball_speed_q8 >= 192 {
+                    "공 이 데굴 굴러가서 바로 쫓아갔다"
+                } else {
+                    "공 을 굴려서 정말 즐겁다"
+                });
+            }
         } else if sensors.prop_interaction || (selected == PetBehaviorAction::PropPlay && sensors.prop_dist_q8 <= 512) {
             pam_q8 = pam_q8.max(168);
-            experience_cue = Some(match sensors.prop_kind {
-                1 => "나뭇가지 를 물고 신나게 뛰었다",
-                2 => "방석 위 에서 포근하게 쉬었다",
-                _ => "통나무 주변 을 빙글 돌며 놀았다",
+            colloquial_cues = Some(match sensors.prop_kind {
+                1 => &["나뭇가지", "같이", "놀자"],
+                2 => &["방석", "쉬"],
+                _ => &["통나무", "산책", "기분"],
             });
+            if !self.colloquial_base {
+                experience_cue = Some(match sensors.prop_kind {
+                    1 => "나뭇가지 를 물고 신나게 뛰었다",
+                    2 => "방석 위 에서 포근하게 쉬었다",
+                    _ => "통나무 주변 을 빙글 돌며 놀았다",
+                });
+            }
         } else if sensors.in_water {
             pam_q8 = pam_q8.max(184);
-            experience_cue = Some(if self.step_count.is_multiple_of(2) {
-                "물가 가 시원해서 첨벙 첨벙 놀았다"
-            } else {
-                "얕은 물 에서 발 을 첨벙 거렸다"
-            });
+            colloquial_cues = Some(&["물", "시원", "기분"]);
+            if !self.colloquial_base {
+                experience_cue = Some(if self.step_count.is_multiple_of(2) {
+                    "물가 가 시원해서 첨벙 첨벙 놀았다"
+                } else {
+                    "얕은 물 에서 발 을 첨벙 거렸다"
+                });
+            }
         } else if sensors.in_grass {
             pam_q8 = pam_q8.max(172);
-            experience_cue = Some(if self.step_count.is_multiple_of(2) {
-                "풀숲 에서 풀 냄새 를 킁킁 맡았다"
-            } else {
-                "잔디 위 에서 데굴 데굴 뒹굴었다"
-            });
+            colloquial_cues = Some(&["풀", "냄새", "산책"]);
+            if !self.colloquial_base {
+                experience_cue = Some(if self.step_count.is_multiple_of(2) {
+                    "풀숲 에서 풀 냄새 를 킁킁 맡았다"
+                } else {
+                    "잔디 위 에서 데굴 데굴 뒹굴었다"
+                });
+            }
         } else if action_changed && selected == PetBehaviorAction::RoamExplore && sensors.novelty_q8 >= 128 {
             pam_q8 = pam_q8.max(128);
-            experience_cue = Some("새로운 길 을 천천히 산책 했다");
+            colloquial_cues = Some(&["산책", "기분"]);
+            if !self.colloquial_base {
+                experience_cue = Some("새로운 길 을 천천히 산책 했다");
+            }
         } else if selected == PetBehaviorAction::Rest && self.action_ticks == 2 {
             // Offline rest consolidation: replay CA3 episodes into Cerebellum intuitive habits!
             self.cortex.sleep_consolidate(4);
             pam_q8 = pam_q8.max(136);
-            experience_cue = Some("방석 위 에서 포근하게 쉬었다");
+            colloquial_cues = Some(&["방석", "쉬"]);
+            if !self.colloquial_base {
+                experience_cue = Some("방석 위 에서 포근하게 쉬었다");
+            }
         }
 
         if let Some(exp_text) = experience_cue {
@@ -842,6 +1060,22 @@ impl PetCognitiveKernel {
                 &cue_coords,
                 format!("[Syntax] {exp_text}"),
                 (pam_q8 + 32).clamp(96, 256),
+                true,
+                tick,
+            );
+            self.total_experiences = self.total_experiences.saturating_add(1);
+        } else if let Some(cues) = colloquial_cues {
+            let cue_coords: Vec<TorusCoord> = cues
+                .iter()
+                .map(|w| TorusCoord::from_hash(LanguageChannel::token_hash(w)))
+                .collect();
+            let plan = self.build_colloquial_env_plan(cues);
+            let tick = self.cortex.cortex.tick;
+            self.cortex.hippocampus_ca3.encode_oneshot_with_cues(
+                &plan.combined_torus.dominant_coord(),
+                &cue_coords,
+                format!("[Env] {}", cues.join(" ")),
+                (pam_q8 + 24).clamp(96, 240),
                 true,
                 tick,
             );
@@ -890,21 +1124,34 @@ impl PetCognitiveKernel {
         let should_speak = allow_speak
             && self.speak_cooldown_ticks == 0
             && (selected == PetBehaviorAction::BrocaSpeak
-                || (experience_cue.is_some() && (action_changed || pam_q8 >= 176)));
+                || ((experience_cue.is_some() || colloquial_cues.is_some())
+                    && (action_changed || pam_q8 >= 176)));
 
         if should_speak {
-            let thought_seed = experience_cue.unwrap_or(match selected {
-                PetBehaviorAction::BallPlay => "공 을 굴려서 정말 즐겁다",
-                PetBehaviorAction::PropPlay => "나뭇가지 를 물고 신나게 뛰었다",
-                PetBehaviorAction::WaterPlay => "물가 가 시원해서 첨벙 첨벙 놀았다",
-                PetBehaviorAction::GrassSniff => "풀숲 에서 풀 냄새 를 킁킁 맡았다",
-                PetBehaviorAction::SocialBond => "친구 강아지 와 같이 뛰어서 즐겁다",
-                PetBehaviorAction::Rest => "방석 위 에서 포근하게 쉬었다",
-                _ => "새로운 길 을 천천히 산책 했다",
-            });
-            let words: Vec<&str> = thought_seed.split_whitespace().collect();
-            let plan =
-                BrocaArea::plan_clauses_from_words_for_lang(&words, &self.cortex.lang, LangTag::Ko);
+            let plan = if self.colloquial_base {
+                let default_cues: &[&str] = match selected {
+                    PetBehaviorAction::BallPlay => &["공", "같이", "놀자"],
+                    PetBehaviorAction::PropPlay => &["나뭇가지", "같이", "놀자"],
+                    PetBehaviorAction::WaterPlay => &["물", "시원", "기분"],
+                    PetBehaviorAction::GrassSniff => &["풀", "냄새", "산책"],
+                    PetBehaviorAction::SocialBond => &["친구", "같이", "놀자"],
+                    PetBehaviorAction::Rest => &["방석", "쉬"],
+                    _ => &["산책", "기분"],
+                };
+                self.build_colloquial_env_plan(colloquial_cues.unwrap_or(default_cues))
+            } else {
+                let thought_seed = experience_cue.unwrap_or(match selected {
+                    PetBehaviorAction::BallPlay => "공 을 굴려서 정말 즐겁다",
+                    PetBehaviorAction::PropPlay => "나뭇가지 를 물고 신나게 뛰었다",
+                    PetBehaviorAction::WaterPlay => "물가 가 시원해서 첨벙 첨벙 놀았다",
+                    PetBehaviorAction::GrassSniff => "풀숲 에서 풀 냄새 를 킁킁 맡았다",
+                    PetBehaviorAction::SocialBond => "친구 강아지 와 같이 뛰어서 즐겁다",
+                    PetBehaviorAction::Rest => "방석 위 에서 포근하게 쉬었다",
+                    _ => "새로운 길 을 천천히 산책 했다",
+                });
+                let words: Vec<&str> = thought_seed.split_whitespace().collect();
+                BrocaArea::plan_clauses_from_words_for_lang(&words, &self.cortex.lang, LangTag::Ko)
+            };
             let (utt_text, fid, flu, repaired, sl_pam, sl_ppl1) = self.emit_thought_via_broca(&plan);
             if !utt_text.is_empty() {
                 broca_utterance = Some(utt_text.clone());

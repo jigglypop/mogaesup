@@ -3143,13 +3143,26 @@ pub fn babble_train_for_lang(
     ensure_lang_syntax_ready(brain, lang);
     let effective_rounds = rounds.max(8);
 
-    // Collect grounded target clauses in `lang` from CA3 `[Parallel]` / `[Syntax]` engrams first.
+    // Collect grounded target clauses in `lang` from CA3 `[Dialogue]`, `[Parallel]`, and `[Syntax]` engrams first.
+    let dialogue_prefix = match lang {
+        LangTag::En => "[Dialogue:EN] ",
+        LangTag::Ko | LangTag::Mixed => "[Dialogue:KO] ",
+    };
     let mut targets: Vec<(String, ClausePlan)> = Vec::new();
     for engram in brain.hippocampus_ca3.engrams.iter().rev() {
-        if targets.len() >= 10 {
+        if targets.len() >= 14 {
             break;
         }
-        if let Some(body) = engram.payload_summary.strip_prefix("[Parallel] ") {
+        if let Some(body) = engram.payload_summary.strip_prefix(dialogue_prefix) {
+            if let Some((_q_s, a_s)) = body.split_once(" ||| ") {
+                let tok = brain.lang.tokenizer.tokenize_readonly(a_s.trim(), Some(lang));
+                if tok.tokens.len() >= 3 && tok.tokens.len() <= 12 {
+                    let refs: Vec<&str> = tok.tokens.iter().map(|s| s.as_str()).collect();
+                    let plan = BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, lang);
+                    targets.push((tok.tokens.join(" "), plan));
+                }
+            }
+        } else if let Some(body) = engram.payload_summary.strip_prefix("[Parallel] ") {
             if let Some((ko_s, en_s)) = body.split_once(" ||| ") {
                 let raw = match lang {
                     LangTag::En => en_s.trim(),
@@ -3719,8 +3732,64 @@ fn build_cross_lingual_plan(
         .max(128);
     let min_hits_needed: usize = if src_content_ranked.len() >= 3 { 2 } else { 1 };
 
-    let mut best_engram: Option<(Vec<String>, i32, usize)> = None;
+    let dialogue_prefix = match target_lang {
+        LangTag::En => "[Dialogue:EN] ",
+        LangTag::Ko | LangTag::Mixed => "[Dialogue:KO] ",
+    };
+    let is_same_lang_chat = src_tok.lang == target_lang || src_tok.lang == LangTag::Mixed;
+
+    // `(target_words, score, core_hits, is_dialogue_response)`
+    let mut best_engram: Option<(Vec<String>, i32, usize, bool)> = None;
     for engram in &brain.hippocampus_ca3.engrams {
+        if is_same_lang_chat {
+            if let Some(body) = engram.payload_summary.strip_prefix(dialogue_prefix) {
+                let Some((q_s, a_s)) = body.split_once(" ||| ") else {
+                    continue;
+                };
+                let q_toks = brain
+                    .lang
+                    .tokenizer
+                    .tokenize_readonly(q_s.trim(), Some(target_lang));
+                let a_toks = brain
+                    .lang
+                    .tokenizer
+                    .tokenize_readonly(a_s.trim(), Some(target_lang));
+                if a_toks.tokens.is_empty() {
+                    continue;
+                }
+                let mut score = 0i32;
+                let mut matched_idf = 0i32;
+                let mut core_hits = 0usize;
+                let mut seen_matched: Vec<u64> = Vec::new();
+                for t in &q_toks.tokens {
+                    let h = LanguageChannel::token_hash(t);
+                    if seen_matched.contains(&h) || BilingualTokenizer::is_function_word(t) {
+                        continue;
+                    }
+                    if let Some(&(_, s_idf)) = src_content_ranked.iter().find(|&&(sh, _)| sh == h) {
+                        score += 144 + s_idf / 2;
+                        matched_idf += s_idf.max(128);
+                        core_hits += 1;
+                        seen_matched.push(h);
+                    }
+                }
+                if core_hits == 0 || matched_idf * 3 < total_src_idf {
+                    continue;
+                }
+                let concise_bonus = if a_toks.tokens.len() <= 10 { 84 } else { 0 };
+                let multi_hit_bonus = if core_hits >= 2 {
+                    160 * (core_hits as i32 - 1)
+                } else {
+                    0
+                };
+                let torus_sim = coord_cosine_sim_q8(&src_coord, &engram.source_coord).max(0) / 3;
+                let total = score + concise_bonus + multi_hit_bonus + torus_sim;
+                if best_engram.as_ref().is_none_or(|(_, bs, _, _)| total > *bs) {
+                    best_engram = Some((a_toks.tokens.clone(), total, core_hits, true));
+                }
+                continue;
+            }
+        }
         if let Some(body) = engram.payload_summary.strip_prefix("[Parallel] ") {
             let Some((ko_s, en_s)) = body.split_once(" ||| ") else {
                 continue;
@@ -3762,8 +3831,8 @@ fn build_cross_lingual_plan(
             let multi_hit_bonus = if core_hits >= 2 { 144 * (core_hits as i32 - 1) } else { 0 };
             let torus_sim = coord_cosine_sim_q8(&src_coord, &engram.source_coord).max(0) / 3;
             let total = score + concise_bonus + multi_hit_bonus + torus_sim;
-            if best_engram.as_ref().is_none_or(|(_, bs, _)| total > *bs) {
-                best_engram = Some((target_toks.clone(), total, core_hits));
+            if best_engram.as_ref().is_none_or(|(_, bs, _, _)| total > *bs) {
+                best_engram = Some((target_toks.clone(), total, core_hits, false));
             }
         } else if target_lang == LangTag::Ko {
             if let Some(body) = engram.payload_summary.strip_prefix("[Syntax] ") {
@@ -3788,17 +3857,22 @@ fn build_cross_lingual_plan(
                 if core_hits >= min_hits_needed && matched_idf * 2 >= total_src_idf {
                     let torus_sim = coord_cosine_sim_q8(&src_coord, &engram.source_coord).max(0) / 4;
                     let total = overlap + torus_sim;
-                    if best_engram.as_ref().is_none_or(|(_, bs, _)| total > *bs) {
-                        best_engram = Some((words, total, core_hits));
+                    if best_engram.as_ref().is_none_or(|(_, bs, _, _)| total > *bs) {
+                        best_engram = Some((words, total, core_hits, false));
                     }
                 }
             }
         }
     }
 
-    if let Some((words, _, core_hits)) = best_engram {
+    if let Some((words, _, core_hits, is_dialogue)) = best_engram {
         let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
         let mut plan = BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, target_lang);
+        if is_dialogue {
+            // Colloquial dialogue response: keep the natural response's own high-IDF anchors
+            // so Broca responds conversationally instead of forcing input words back into the reply.
+            return plan;
+        }
         if core_hits < 2 {
             // Single-word CA3 hit: reinforce input/projected anchors so topic cannot drift!
             lock_plan_anchors(&mut plan, &target_anchors, &brain.lang);
@@ -3821,11 +3895,53 @@ fn build_cross_lingual_plan(
     }
 
     // 2. Compositional target-language plan directly from locked high-IDF anchor tokens
+    //    + L3 Q->A colloquial dialogue associates (when chatting in same language)
     //    + fluent Wernicke `target_lang` syntactic particles/continuations (zero templates!).
     let mut target_words: Vec<String> = Vec::new();
+    let mut response_anchors = target_anchors.clone();
+    if is_same_lang_chat {
+        // Pull strong L3 Q->A colloquial associative concepts learned from dialogue turns.
+        for &th in projected_target_hashes.iter().take(2) {
+            for edge in brain
+                .cortex
+                .synapses
+                .outgoing_sorted(LayerId::L3Relation, th)
+                .into_iter()
+                .take(2)
+            {
+                if let Some(entry) = brain.lang.lexicon.get(&edge.dst_key) {
+                    if (target_lang == LangTag::Mixed || entry.lang_tag == target_lang)
+                        && !BilingualTokenizer::is_function_word(&entry.text)
+                        && !target_words.iter().any(|w| w == &entry.text)
+                    {
+                        target_words.push(entry.text.clone());
+                        let r_idf = brain.lang.token_hash_idf_q8(entry.hash, target_lang);
+                        response_anchors.push_dedup(entry.hash, r_idf.max(200));
+                        let p1 = token_id_from_hash(entry.hash);
+                        for (nh, _) in brain
+                            .lang
+                            .predicted_continuations_for_lang(WERNICKE_BOUNDARY_ID, p1, target_lang)
+                            .into_iter()
+                            .take(2)
+                        {
+                            if nh != BROCA_EOS_TOKEN_ID {
+                                if let Some(nt) = brain.lang.text_of(nh) {
+                                    if !target_words.iter().any(|w| w == nt) && target_words.len() < 7
+                                    {
+                                        target_words.push(nt.to_string());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     for (idx, &th) in projected_target_hashes.iter().take(4).enumerate() {
         if let Some(txt) = brain.lang.text_of(th) {
-            if !target_words.iter().any(|w| w == txt) {
+            if !target_words.iter().any(|w| w == txt) && target_words.len() < 7 {
                 target_words.push(txt.to_string());
             }
             // Pull 1 natural syntactic particle/continuation from Wernicke `target_lang` bigrams
@@ -3871,7 +3987,7 @@ fn build_cross_lingual_plan(
     if target_words.len() >= 2 {
         let refs: Vec<&str> = target_words.iter().map(|s| s.as_str()).collect();
         let mut plan = BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, target_lang);
-        lock_plan_anchors(&mut plan, &target_anchors, &brain.lang);
+        lock_plan_anchors(&mut plan, &response_anchors, &brain.lang);
         return plan;
     }
 
@@ -3887,23 +4003,48 @@ fn build_cross_lingual_plan(
 }
 
 /// Construct an internal 1-or-2 clause [`ClausePlan`] purely as 12-prime torus representations
-/// from Hippocampus CA3 recall, Wernicke L3 associations, and verified cognitive-cycle output.
+/// from Hippocampus CA3 recall (`[Dialogue]` / `[Syntax]`), Wernicke L3 associations, and verified
+/// cognitive-cycle output (automatically respecting English when trained on bilingual dialogue).
 fn build_internal_thought_plan(
     brain: &GearCortex,
     user_input: &str,
     cycle: &CognitiveCycleReport,
 ) -> ClausePlan {
-    // Extract grounded content lexemes from user query (primary) and verified symbolic answers (secondary).
-    let user_cues: Vec<u64> = brain
+    let detected = BilingualTokenizer::detect_lang(user_input);
+    let active_lang = if detected == LangTag::En && brain.lang.en_syntax_sentences_seen > 0 {
+        LangTag::En
+    } else {
+        LangTag::Ko
+    };
+    let dialogue_prefix = match active_lang {
+        LangTag::En => "[Dialogue:EN] ",
+        LangTag::Ko | LangTag::Mixed => "[Dialogue:KO] ",
+    };
+
+    // Extract grounded content lexemes from tokenized user query + lexicon matches.
+    let tok_user = brain
         .lang
-        .extract_matching_lexemes(user_input)
-        .into_iter()
-        .filter(|&h| {
-            brain.lang.text_of(h).is_some_and(|t| {
+        .tokenizer
+        .tokenize_readonly(user_input, Some(active_lang));
+    let mut user_cues: Vec<u64> = Vec::new();
+    for t in &tok_user.tokens {
+        if is_function_particle(t) || BilingualTokenizer::is_function_word(t) {
+            continue;
+        }
+        let h = LanguageChannel::token_hash(t);
+        if brain.lang.lexicon.contains_key(&h) && !user_cues.contains(&h) {
+            user_cues.push(h);
+        }
+    }
+    for h in brain.lang.extract_matching_lexemes(user_input) {
+        if !user_cues.contains(&h)
+            && brain.lang.text_of(h).is_some_and(|t| {
                 !is_function_particle(t) && !BilingualTokenizer::is_function_word(t)
             })
-        })
-        .collect();
+        {
+            user_cues.push(h);
+        }
+    }
     let answer_cues: Vec<u64> = if cycle.verified
         && !cycle.answer.starts_with("[해마 CA3 회상")
         && !cycle.answer.starts_with("[회상]")
@@ -3923,52 +4064,132 @@ fn build_internal_thought_plan(
         Vec::new()
     };
 
-    // 1. Search Hippocampus CA3 grounded `[Syntax]` engrams prioritizing IDF-weighted user query overlap!
+    // 1. Search Hippocampus CA3 `[Dialogue]` (Q -> A response) and `[Syntax]` engrams by IDF-weighted overlap.
     let mut best_engram_words: Option<(Vec<String>, i32)> = None;
+    let mut fallback_dialogue: Option<(Vec<String>, i32)> = None;
     for engram in &brain.hippocampus_ca3.engrams {
-        let Some(body) = engram.payload_summary.strip_prefix("[Syntax] ") else {
-            continue;
-        };
-        let words: Vec<String> = body.split_whitespace().map(|s| s.to_string()).collect();
-        if words.is_empty() {
-            continue;
-        }
-        let mut overlap = 0i32;
-        for w in &words {
-            if is_function_particle(w) || BilingualTokenizer::is_function_word(w) {
+        if let Some(body) = engram.payload_summary.strip_prefix(dialogue_prefix) {
+            let Some((q_s, a_s)) = body.split_once(" ||| ") else {
+                continue;
+            };
+            let q_toks = brain
+                .lang
+                .tokenizer
+                .tokenize_readonly(q_s.trim(), Some(active_lang));
+            let a_toks = brain
+                .lang
+                .tokenizer
+                .tokenize_readonly(a_s.trim(), Some(active_lang));
+            if a_toks.tokens.is_empty() {
                 continue;
             }
-            let wh = LanguageChannel::token_hash(w);
-            let idf = brain.lang.token_hash_idf_q8(wh, LangTag::Ko);
-            if user_cues.contains(&wh) {
-                overlap += 128 + idf / 2;
-            } else if answer_cues.contains(&wh) {
-                overlap += 48 + idf / 4;
+            let torus_sim = coord_cosine_sim_q8(&cycle.input_coord, &engram.source_coord).max(0);
+            let fb_score = torus_sim + engram.salience_q8 / 2;
+            if fallback_dialogue.as_ref().is_none_or(|&(_, bs)| fb_score > bs) {
+                fallback_dialogue = Some((a_toks.tokens.clone(), fb_score));
             }
-        }
-        if overlap == 0 {
+            let mut overlap = 0i32;
+            for w in &q_toks.tokens {
+                if is_function_particle(w) || BilingualTokenizer::is_function_word(w) {
+                    continue;
+                }
+                let wh = LanguageChannel::token_hash(w);
+                let idf = brain.lang.token_hash_idf_q8(wh, active_lang);
+                if user_cues.contains(&wh) {
+                    overlap += 144 + idf / 2;
+                } else if answer_cues.contains(&wh) {
+                    overlap += 48 + idf / 4;
+                }
+            }
+            if overlap == 0 {
+                continue;
+            }
+            let score = overlap + torus_sim / 3;
+            if best_engram_words.as_ref().is_none_or(|&(_, bs)| score > bs) {
+                best_engram_words = Some((a_toks.tokens, score));
+            }
             continue;
         }
-        let torus_sim = coord_cosine_sim_q8(&cycle.input_coord, &engram.source_coord).max(0) / 4;
-        let score = overlap + torus_sim;
-        if best_engram_words.as_ref().is_none_or(|&(_, bs)| score > bs) {
-            best_engram_words = Some((words, score));
+        if active_lang == LangTag::Ko {
+            let Some(body) = engram.payload_summary.strip_prefix("[Syntax] ") else {
+                continue;
+            };
+            let words: Vec<String> = body.split_whitespace().map(|s| s.to_string()).collect();
+            if words.is_empty() {
+                continue;
+            }
+            let mut overlap = 0i32;
+            for w in &words {
+                if is_function_particle(w) || BilingualTokenizer::is_function_word(w) {
+                    continue;
+                }
+                let wh = LanguageChannel::token_hash(w);
+                let idf = brain.lang.token_hash_idf_q8(wh, LangTag::Ko);
+                if user_cues.contains(&wh) {
+                    overlap += 128 + idf / 2;
+                } else if answer_cues.contains(&wh) {
+                    overlap += 48 + idf / 4;
+                }
+            }
+            if overlap == 0 {
+                continue;
+            }
+            let torus_sim = coord_cosine_sim_q8(&cycle.input_coord, &engram.source_coord).max(0) / 4;
+            let score = overlap + torus_sim;
+            if best_engram_words.as_ref().is_none_or(|&(_, bs)| score > bs) {
+                best_engram_words = Some((words, score));
+            }
         }
     }
 
     if let Some((words, _)) = best_engram_words {
         let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
-        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, LangTag::Ko);
+        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, active_lang);
     }
 
-    // 2. Otherwise assemble a thought torus by following Wernicke L3/L2 associative hops from cue lexemes.
+    // 2. Assemble a thought torus by following L3 Q->A colloquial links + Wernicke continuations.
     let mut chain_words: Vec<String> = Vec::new();
     for &h in user_cues.iter().chain(answer_cues.iter()).take(2) {
+        // First pull learned L3 Q->A colloquial response words in `active_lang`.
+        for edge in brain
+            .cortex
+            .synapses
+            .outgoing_sorted(LayerId::L3Relation, h)
+            .into_iter()
+            .take(3)
+        {
+            if let Some(entry) = brain.lang.lexicon.get(&edge.dst_key) {
+                if (active_lang == LangTag::Mixed || entry.lang_tag == active_lang)
+                    && !chain_words.iter().any(|w| w == &entry.text)
+                {
+                    chain_words.push(entry.text.clone());
+                    let p1 = token_id_from_hash(entry.hash);
+                    for (nh, _) in brain
+                        .lang
+                        .predicted_continuations_for_lang(WERNICKE_BOUNDARY_ID, p1, active_lang)
+                        .into_iter()
+                        .take(2)
+                    {
+                        if nh != BROCA_EOS_TOKEN_ID {
+                            if let Some(nt) = brain.lang.text_of(nh) {
+                                if !chain_words.iter().any(|w| w == nt) && chain_words.len() < 7 {
+                                    chain_words.push(nt.to_string());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if chain_words.len() >= 6 {
+                break;
+            }
+        }
         if let Some(txt) = brain.lang.text_of(h) {
-            if !chain_words.iter().any(|w| w == txt) {
+            if !chain_words.iter().any(|w| w == txt) && chain_words.len() < 7 {
                 chain_words.push(txt.to_string());
             }
-            for assoc in brain.lang.recall_associates(&brain.cortex, txt, 4) {
+            for assoc in brain.lang.recall_associates(&brain.cortex, txt, 3) {
                 if chain_words.len() >= 7 {
                     break;
                 }
@@ -3981,10 +4202,10 @@ fn build_internal_thought_plan(
 
     if chain_words.len() >= 3 {
         let refs: Vec<&str> = chain_words.iter().map(|s| s.as_str()).collect();
-        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, LangTag::Ko);
+        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, active_lang);
     }
 
-    // 3. Fallback: encode verified ReasoningTree or active L4 Goal torus directly into a ClausePlan.
+    // 3. Fallback: prefer verified ReasoningTree or resonant learned `[Dialogue]` engram before defaults.
     if let Some(tree) = &brain.last_reasoning_tree {
         let prem_words: Vec<&str> = tree
             .premise
@@ -4013,8 +4234,16 @@ fn build_internal_thought_plan(
         }
     }
 
-    let fallback_words: Vec<&str> = DEFAULT_KOREAN_GROUNDING[0].split_whitespace().collect();
-    BrocaArea::plan_clauses_from_words_for_lang(&fallback_words, &brain.lang, LangTag::Ko)
+    if let Some((words, _)) = fallback_dialogue {
+        let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, active_lang);
+    }
+
+    let fallback_words: Vec<&str> = match active_lang {
+        LangTag::En => DEFAULT_ENGLISH_GROUNDING[0].split_whitespace().collect(),
+        LangTag::Ko | LangTag::Mixed => DEFAULT_KOREAN_GROUNDING[0].split_whitespace().collect(),
+    };
+    BrocaArea::plan_clauses_from_words_for_lang(&fallback_words, &brain.lang, active_lang)
 }
 
 impl BabbleTrainReport {

@@ -11,7 +11,23 @@ use std::sync::OnceLock;
 use gear_cortex::pet_brain::{
     PetCognitionDecision, PetCognitiveKernel, PetCortexSummary, PetEnvSensors, PetTalkOutcome,
 };
+use gear_cortex::GearCortex;
 use serde::{Deserialize, Serialize};
+
+/// Real KO/EN colloquial dialogue brain distilled from `songys/Chatbot_data` + `DailyDialog`
+/// via `gear-cortex` `/ingest-dialogue` -> `/babble` -> `/export-distilled`, parsed once per
+/// WASM module via `OnceLock` and cloned per island pet for instant cold boot.
+const DISTILLED_COLLOQUIAL_CORTEX_JSON: &str =
+    include_str!("../assets/colloquial_distilled.json");
+
+static DISTILLED_COLLOQUIAL_BASE: OnceLock<GearCortex> = OnceLock::new();
+
+fn distilled_colloquial_base() -> &'static GearCortex {
+    DISTILLED_COLLOQUIAL_BASE.get_or_init(|| {
+        GearCortex::from_json(DISTILLED_COLLOQUIAL_CORTEX_JSON)
+            .unwrap_or_else(|_| GearCortex::new(0x4745_4152_0008))
+    })
+}
 
 use crate::connectome_data::{
     MASK_KC_APP, MASK_KC_AVD, N_UNITS, PN_KC_COL_IDX, PN_KC_NNZ, PN_KC_ROW_PTR, PN_KC_VAL,
@@ -5091,12 +5107,13 @@ impl FlyPetCore {
         .to_string()
     }
 
-    /// Ensure the embedded `gear-cortex` v0.7 pet cognitive kernel is initialized and lightly
-    /// grounded on pet-life Korean syntax (budgeted 16-round Broca warm-up).
+    /// Ensure the embedded `gear-cortex` v0.8.1 pet cognitive kernel is initialized from the
+    /// distilled KO/EN colloquial dialogue snapshot (parsed once via `OnceLock`, zero bookish seeds).
     pub fn ensure_pet_cortex(&mut self) -> &mut PetCognitiveKernel {
         let seed = self.pet_cortex_seed;
-        self.pet_cortex
-            .get_or_insert_with(|| PetCognitiveKernel::new_grounded(seed))
+        self.pet_cortex.get_or_insert_with(|| {
+            PetCognitiveKernel::from_distilled_cortex(distilled_colloquial_base().clone(), seed)
+        })
     }
 
     /// Step the embedded `gear-cortex` v0.7 cognitive kernel using live 3D island affordance

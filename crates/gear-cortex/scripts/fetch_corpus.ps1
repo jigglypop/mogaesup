@@ -1,17 +1,25 @@
 ﻿<#
 .SYNOPSIS
   Download and clean open-license Korean-English parallel corpora (OPUS Tatoeba v2023-04-12 &
-  ManyThings/Tatoeba CC-BY-2.0, with optional OPUS TED2020 supplement) into `crates/gear-cortex/data/`.
+  ManyThings/Tatoeba CC-BY-2.0, with optional OPUS TED2020 supplement) AND open-license
+  Korean/English colloquial dialogue corpora (songys/Chatbot_data MIT + DailyDialog) into
+  `crates/gear-cortex/data/`.
 
 .DESCRIPTION
-  Outputs UTF-8 (no BOM) files ready for `gear-cortex` v0.8.1 CLI:
-    - data/tatoeba_ko_en.tsv  : clean, concise Tatoeba `ko<TAB>en` grounding pairs (priority syntax)
-    - data/kor_eng.tsv        : `ko<TAB>en` deduplicated parallel pairs (Tatoeba first + filtered concise TED2020)
-    - data/ko_sentences.txt   : monolingual Korean sentences (1 per line)
-    - data/en_sentences.txt   : monolingual English sentences (1 per line)
+  Outputs UTF-8 (no BOM) files ready for `gear-cortex` v0.8.1+ CLI:
+    - data/tatoeba_ko_en.tsv      : clean, concise Tatoeba `ko<TAB>en` grounding pairs
+    - data/kor_eng.tsv            : `ko<TAB>en` deduplicated parallel pairs
+    - data/ko_sentences.txt       : monolingual Korean sentences (1 per line)
+    - data/en_sentences.txt       : monolingual English sentences (1 per line)
+    - data/ko_colloquial.txt      : cleaned Korean colloquial dialogue utterances (<= 16 tokens)
+    - data/ko_dialogue_pairs.tsv  : cleaned Korean `Q<TAB>A` colloquial dialogue pairs
+    - data/en_colloquial.txt      : cleaned English colloquial dialogue utterances (<= 16 tokens)
+    - data/en_dialogue_pairs.tsv  : cleaned English `Q<TAB>A` colloquial dialogue pairs
 #>
 param(
     [int]$MaxPairs = 25000,
+    [int]$MaxColloquialUtterances = 20000,
+    [int]$MaxDialoguePairs = 20000,
     [switch]$IncludeTed,
     [switch]$ForceDownload
 )
@@ -28,6 +36,8 @@ New-Item -ItemType Directory -Force -Path $RawDir | Out-Null
 $TatoebaUrl = 'https://object.pouta.csc.fi/OPUS-Tatoeba/v2023-04-12/moses/en-ko.txt.zip'
 $ManyThingsUrl = 'https://www.manythings.org/anki/kor-eng.zip'
 $TedUrl = 'https://object.pouta.csc.fi/OPUS-TED2020/v1/moses/en-ko.txt.zip'
+$KoChatbotUrl = 'https://raw.githubusercontent.com/songys/Chatbot_data/master/ChatbotData.csv'
+$EnDailyDialogUrl = 'https://huggingface.co/datasets/roskoN/dailydialog/resolve/main/train.zip'
 
 $seen = New-Object 'System.Collections.Generic.HashSet[string]'
 $tatoebaPairs = New-Object 'System.Collections.Generic.List[string]'
@@ -196,13 +206,163 @@ $enPath = Join-Path $DataDir 'en_sentences.txt'
 
 $tatoebaBytes = (Get-Item $tatoebaPath).Length
 $tsvBytes = (Get-Item $tsvPath).Length
+
+# ============================================================================
+# 4. Public Korean & English Colloquial Dialogue Corpora (Chatbot_data + DailyDialog)
+# ============================================================================
+$koColloquialSeen = New-Object 'System.Collections.Generic.HashSet[string]'
+$koColloquialList = New-Object 'System.Collections.Generic.List[string]'
+$koPairSeen = New-Object 'System.Collections.Generic.HashSet[string]'
+$koPairList = New-Object 'System.Collections.Generic.List[string]'
+
+$enColloquialSeen = New-Object 'System.Collections.Generic.HashSet[string]'
+$enColloquialList = New-Object 'System.Collections.Generic.List[string]'
+$enPairSeen = New-Object 'System.Collections.Generic.HashSet[string]'
+$enPairList = New-Object 'System.Collections.Generic.List[string]'
+
+$reBadChars = [regex]'[\p{Cc}\[\]{}<>|\\/*_`~^#@$%=+]'
+$reMultiPunct = [regex]'([!?.,])\1{1,}'
+$reEnContraction = [regex]"([A-Za-z])\s*['\u2019\u2018]\s*([A-Za-z])"
+$reSpaceBeforePunct = [regex]'\s+([,.!?])'
+$reMissingSpaceAfterDot = [regex]'([A-Za-z])\.([A-Za-z])'
+$reUrl = [regex]'(?i)(https?://|www\.)'
+
+function Clean-KoColloquial([string]$raw) {
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    $s = $raw.Trim().Trim('"').Replace("`t", ' ')
+    if ($reUrl.IsMatch($s)) { return $null }
+    $s = $reBadChars.Replace($s, ' ')
+    $s = $reMultiPunct.Replace($s, '$1')
+    $s = $reSpaces.Replace($s, ' ').Trim()
+    if ($s.Length -lt 2 -or $s.Length -gt 90) { return $null }
+    if (-not $reHangul.IsMatch($s)) { return $null }
+    $toks = $s.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+    if ($toks.Length -lt 1 -or $toks.Length -gt 16) { return $null }
+    return $s
+}
+
+function Clean-EnColloquial([string]$raw) {
+    if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+    $s = $raw.Trim().Replace([char]0x2019, "'").Replace([char]0x2018, "'").Replace([char]0x201C, '"').Replace([char]0x201D, '"').Replace([char]0x3002, '.').Replace("`t", ' ')
+    if ($reUrl.IsMatch($s)) { return $null }
+    $s = $reEnContraction.Replace($s, '$1''$2')
+    $s = $reMissingSpaceAfterDot.Replace($s, '$1. $2')
+    $s = $reSpaceBeforePunct.Replace($s, '$1')
+    $s = $reBadChars.Replace($s, ' ')
+    $s = $reMultiPunct.Replace($s, '$1')
+    $s = $reSpaces.Replace($s, ' ').Trim()
+    if ($s.Length -lt 3 -or $s.Length -gt 110) { return $null }
+    if (-not $reLatin.IsMatch($s)) { return $null }
+    if ($reHangul.IsMatch($s)) { return $null }
+    $toks = $s.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+    if ($toks.Length -lt 2 -or $toks.Length -gt 16) { return $null }
+    return $s
+}
+
+# 4a. Korean Colloquial Dialogue: songys/Chatbot_data (MIT License, Q/A everyday Korean pairs)
+$koCsv = Join-Path $RawDir 'ko_chatbot_data.csv'
+Write-Host "[4/5] Loading Korean colloquial dialogue corpus (songys/Chatbot_data)..."
+try {
+    if ($ForceDownload -or -not (Test-Path $koCsv)) {
+        & curl.exe -fsSL --retry 2 --max-time 60 -o $koCsv $KoChatbotUrl
+    }
+    if (Test-Path $koCsv) {
+        $rows = Import-Csv -Path $koCsv -Encoding UTF8
+        foreach ($row in $rows) {
+            $q = Clean-KoColloquial $row.Q
+            $a = Clean-KoColloquial $row.A
+            if ($q -and $koColloquialList.Count -lt $MaxColloquialUtterances -and $koColloquialSeen.Add($q)) {
+                $koColloquialList.Add($q)
+            }
+            if ($a -and $koColloquialList.Count -lt $MaxColloquialUtterances -and $koColloquialSeen.Add($a)) {
+                $koColloquialList.Add($a)
+            }
+            if ($q -and $a -and $koPairList.Count -lt $MaxDialoguePairs) {
+                $pk = "$q`t$a"
+                if ($koPairSeen.Add($pk)) {
+                    $koPairList.Add($pk)
+                }
+            }
+        }
+        Write-Host "  -> KO colloquial utterances: $($koColloquialList.Count) | Q/A pairs: $($koPairList.Count)"
+    }
+} catch {
+    Write-Warning "Korean colloquial corpus download skipped: $($_.Exception.Message)"
+}
+
+# 4b. English Colloquial Dialogue: DailyDialog (IJCNLP open multi-turn everyday conversations)
+$enDdZip = Join-Path $RawDir 'en_dailydialog_train.zip'
+$enDdExtract = Join-Path $RawDir 'en_dailydialog'
+Write-Host "[5/5] Loading English colloquial dialogue corpus (DailyDialog)..."
+try {
+    if ($ForceDownload -or -not (Test-Path $enDdZip)) {
+        & curl.exe -fsSL --retry 2 --max-time 90 -o $enDdZip $EnDailyDialogUrl
+    }
+    if (Test-Path $enDdZip) {
+        if ($ForceDownload -or -not (Test-Path $enDdExtract)) {
+            if (Test-Path $enDdExtract) { Remove-Item -Recurse -Force $enDdExtract }
+            Expand-Archive -Path $enDdZip -DestinationPath $enDdExtract -Force
+        }
+        $ddFile = Get-ChildItem -Recurse -Path $enDdExtract -Filter 'dialogues_train.txt' | Select-Object -First 1
+        if ($ddFile) {
+            $reader = [System.IO.StreamReader]::new($ddFile.FullName, [System.Text.Encoding]::UTF8)
+            try {
+                while ($enColloquialList.Count -lt $MaxColloquialUtterances -or $enPairList.Count -lt $MaxDialoguePairs) {
+                    $line = $reader.ReadLine()
+                    if ($null -eq $line) { break }
+                    $rawTurns = $line -split '__eou__'
+                    $prevClean = $null
+                    foreach ($rt in $rawTurns) {
+                        $c = Clean-EnColloquial $rt
+                        if ($c) {
+                            if ($enColloquialList.Count -lt $MaxColloquialUtterances -and $enColloquialSeen.Add($c)) {
+                                $enColloquialList.Add($c)
+                            }
+                            if ($prevClean -and $prevClean -ne $c -and $enPairList.Count -lt $MaxDialoguePairs) {
+                                $pk = "$prevClean`t$c"
+                                if ($enPairSeen.Add($pk)) {
+                                    $enPairList.Add($pk)
+                                }
+                            }
+                        }
+                        $prevClean = $c
+                    }
+                }
+            } finally {
+                $reader.Dispose()
+            }
+            Write-Host "  -> EN colloquial utterances: $($enColloquialList.Count) | Q/A pairs: $($enPairList.Count)"
+        }
+    }
+} catch {
+    Write-Warning "English colloquial corpus download skipped: $($_.Exception.Message)"
+}
+
+$koColloquialPath = Join-Path $DataDir 'ko_colloquial.txt'
+$koPairsPath = Join-Path $DataDir 'ko_dialogue_pairs.tsv'
+$enColloquialPath = Join-Path $DataDir 'en_colloquial.txt'
+$enPairsPath = Join-Path $DataDir 'en_dialogue_pairs.tsv'
+
+[System.IO.File]::WriteAllLines($koColloquialPath, $koColloquialList, $utf8NoBom)
+[System.IO.File]::WriteAllLines($koPairsPath, $koPairList, $utf8NoBom)
+[System.IO.File]::WriteAllLines($enColloquialPath, $enColloquialList, $utf8NoBom)
+[System.IO.File]::WriteAllLines($enPairsPath, $enPairList, $utf8NoBom)
+
 Write-Host ""
 Write-Host "=== Corpus Ready ==="
 Write-Host "  TAT : $tatoebaPath ($($tatoebaPairs.Count) pairs, $tatoebaBytes B)"
 Write-Host "  TSV : $tsvPath ($($pairs.Count) pairs, $tsvBytes B)"
 Write-Host "  KO  : $koPath ($($koLines.Count) lines)"
 Write-Host "  EN  : $enPath ($($enLines.Count) lines)"
-Write-Host "  Sample Tatoeba pairs:"
-for ($i = 0; $i -lt [Math]::Min(5, $tatoebaPairs.Count); $i++) {
-    Write-Host "    [$($i + 1)] $($tatoebaPairs[$i])"
+Write-Host "  KO-COLLOQ : $koColloquialPath ($($koColloquialList.Count) utterances)"
+Write-Host "  KO-PAIRS  : $koPairsPath ($($koPairList.Count) Q/A pairs)"
+Write-Host "  EN-COLLOQ : $enColloquialPath ($($enColloquialList.Count) utterances)"
+Write-Host "  EN-PAIRS  : $enPairsPath ($($enPairList.Count) Q/A pairs)"
+Write-Host "  Sample KO dialogue pairs:"
+for ($i = 0; $i -lt [Math]::Min(5, $koPairList.Count); $i++) {
+    Write-Host "    [$($i + 1)] $($koPairList[$i])"
+}
+Write-Host "  Sample EN dialogue pairs:"
+for ($i = 0; $i -lt [Math]::Min(5, $enPairList.Count); $i++) {
+    Write-Host "    [$($i + 1)] $($enPairList[$i])"
 }

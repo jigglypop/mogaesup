@@ -2491,4 +2491,57 @@ mod tests {
         assert!(legacy_restored.motor_habits.is_empty());
         assert!(legacy_restored.motor_synapses.is_empty());
     }
+
+    #[test]
+    fn test_distilled_colloquial_pet_cortex_boot_speech_and_owner_style() {
+        let start = std::time::Instant::now();
+        let mut dog = FlyPetCore::new(PetParams::dog(), 8081);
+        let kernel = dog.ensure_pet_cortex();
+        let boot_ms = start.elapsed().as_millis();
+        assert!(kernel.colloquial_base, "flypet-wasm must boot from distilled colloquial brain");
+        assert!(kernel.verify_ch24(), "distilled colloquial pet cortex must be Ch24 STABLE");
+        assert!(
+            kernel.cortex.lang.vocab_size() >= 300,
+            "distilled colloquial brain should carry rich KO/EN vocab"
+        );
+        assert!(
+            boot_ms < 500,
+            "cold boot from embedded distilled colloquial snapshot took {boot_ms} ms"
+        );
+
+        // Autonomous 3D island affordance speech (ball & water) emerges purely from colloquial base
+        let ball_dec = dog
+            .step_pet_env_json(
+                r#"{"ball_dist":0.35,"ball_speed":2.8,"ball_interaction":true,"allow_speak":true}"#,
+            )
+            .expect("ball env step");
+        assert!(ball_dec.all_ch24_stable);
+        assert!(
+            ball_dec.broca_utterance.as_deref().is_some_and(|s| !s.trim().is_empty()),
+            "ball play must emit colloquial Broca speech: {ball_dec:?}"
+        );
+
+        // Conversational KO & EN talk + real-time OwnerStyleProfile accumulation
+        let ko_out = dog.cortex_talk("오늘 기분이 어때?");
+        assert!(ko_out.all_ch24_stable && !ko_out.utterance.trim().is_empty());
+        let en_out = dog.cortex_talk("Let's go for a walk together");
+        assert!(en_out.all_ch24_stable && !en_out.utterance.trim().is_empty());
+
+        for line in [
+            "우리 같이 공놀이 해요",
+            "물놀이 정말 좋아요",
+            "산책 같이 가요",
+            "기분이 너무 좋아요",
+        ] {
+            let r = dog.cortex_talk(line);
+            assert!(r.all_ch24_stable && !r.utterance.trim().is_empty());
+        }
+        let exported = dog.export_cortex_json();
+        assert!(exported.contains("\"colloquial_base\":true"));
+        assert!(exported.contains("\"owner_turns_seen\""));
+
+        let mut dog2 = FlyPetCore::new(PetParams::dog(), 8082);
+        dog2.import_cortex_json(&exported).expect("reimport cortex json");
+        assert!(dog2.ensure_pet_cortex().verify_ch24());
+    }
 }

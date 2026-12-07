@@ -27,7 +27,7 @@ fn main() {
         TORUS_DIM,
         torus_lcm()
     );
-    println!("명령: 일반 대화 | /ingest-parallel <tsv> [N] | /ingest-corpus <ko|en> <txt> [N] | /talk-ko <문장> | /talk-en <sentence> | /translate <ko|en> <문장> | /ground | /talk <문장> | /babble [N] [ko|en|both] | /referential [N] | /speak | /cycle <입력> | /brain | /advmath | /advphys | /conjecture | /math | /physics | /explain | /ingest | /verify | /merge | /puzzle | /sleep | /stats | /calc | /save | /load | /help | /quit");
+    println!("명령: 일반 대화 | /ingest-dialogue <ko|en> <tsv> [N] | /export-distilled <json> [max_vocab] [max_syn] | /ingest-parallel <tsv> [N] | /ingest-corpus <ko|en> <txt> [N] | /talk-ko <문장> | /talk-en <sentence> | /translate <ko|en> <문장> | /ground | /talk <문장> | /babble [N] [ko|en|both] | /referential [N] | /speak | /cycle <입력> | /brain | /advmath | /advphys | /conjecture | /math | /physics | /explain | /ingest | /verify | /merge | /puzzle | /sleep | /stats | /calc | /save | /load | /help | /quit");
 
     let mut line = String::new();
     loop {
@@ -474,6 +474,51 @@ fn main() {
             continue;
         }
 
+        if let Some(rest) = trimmed.strip_prefix("/ingest-dialogue") {
+            let rest = rest.trim();
+            let Some((lang_tok, file_rest)) = rest.split_once(char::is_whitespace) else {
+                println!("사용법: /ingest-dialogue <ko|en> <tsv_파일경로> [최대줄수]");
+                println!("  예: /ingest-dialogue ko crates/gear-cortex/data/ko_dialogue_pairs.tsv 12000");
+                continue;
+            };
+            let Some(lang) = LangTag::parse_str(lang_tok) else {
+                println!("[대화 인제스트 오류] 언어는 ko 또는 en 이어야 합니다: {lang_tok}");
+                continue;
+            };
+            let (path_str, max_lines) = parse_optional_limit_args(file_rest.trim());
+            if path_str.is_empty() {
+                println!("사용법: /ingest-dialogue <ko|en> <tsv_파일경로> [최대줄수]");
+                continue;
+            }
+            match brain.ingest_dialogue_pairs_file(path_str, lang, max_lines) {
+                Ok(report) => println!("{}", report.format_summary()),
+                Err(err) => println!("[대화 인제스트 실패] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/export-distilled") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /export-distilled <출력_json_경로> [max_vocab(기본 800)] [max_synapses(기본 1200)]");
+                println!("  예: /export-distilled crates/flypet-wasm/assets/colloquial_distilled.json 700 900");
+                continue;
+            }
+            let (path_str, max_vocab, max_synapses) = parse_distill_args(rest);
+            if path_str.is_empty() {
+                println!("사용법: /export-distilled <출력_json_경로> [max_vocab] [max_synapses]");
+                continue;
+            }
+            match brain.export_distilled_snapshot_file(path_str, max_vocab, max_synapses) {
+                Ok(report) => {
+                    println!("{}", report.format_summary());
+                    println!("  └ 저장 경로: {path_str}");
+                }
+                Err(err) => println!("[증류 스냅샷 저장 실패] {err}"),
+            }
+            continue;
+        }
+
         if let Some(rest) = trimmed.strip_prefix("/ingest-parallel") {
             let rest = rest.trim();
             if rest.is_empty() {
@@ -763,6 +808,41 @@ fn print_talk_report(header: &str, rep: &TalkReport) {
     }
 }
 
+fn parse_distill_args(rest: &str) -> (&str, usize, usize) {
+    let trimmed = rest.trim();
+    if let Some(after_quote) = trimmed.strip_prefix('"') {
+        if let Some((path, tail)) = after_quote.split_once('"') {
+            let mut nums = tail
+                .split_whitespace()
+                .filter_map(|t| t.parse::<usize>().ok());
+            let max_vocab = nums.next().unwrap_or(800);
+            let max_synapses = nums.next().unwrap_or(1200);
+            return (path, max_vocab, max_synapses);
+        }
+    }
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if parts.len() >= 3 {
+        if let (Ok(mv), Ok(ms)) = (
+            parts[parts.len() - 2].parse::<usize>(),
+            parts[parts.len() - 1].parse::<usize>(),
+        ) {
+            let tail_len = parts[parts.len() - 2].len() + parts[parts.len() - 1].len() + 2;
+            if trimmed.len() > tail_len {
+                return (strip_quotes(trimmed[..trimmed.len() - tail_len].trim()), mv, ms);
+            }
+        }
+    }
+    if parts.len() >= 2 {
+        if let Ok(mv) = parts[parts.len() - 1].parse::<usize>() {
+            let tail_len = parts[parts.len() - 1].len() + 1;
+            if trimmed.len() > tail_len {
+                return (strip_quotes(trimmed[..trimmed.len() - tail_len].trim()), mv, 1200);
+            }
+        }
+    }
+    (strip_quotes(trimmed), 800, 1200)
+}
+
 fn parse_ingest_args(rest: &str) -> (&str, usize) {
     let trimmed = rest.trim();
     if let Some(after_quote) = trimmed.strip_prefix('"') {
@@ -792,6 +872,8 @@ fn parse_ingest_args(rest: &str) -> (&str, usize) {
 fn print_help() {
     println!("사용 가능한 명령:");
     println!("  <문장>                           : 실시간 어휘·관계 학습, 토러스 회상 및 Epistemic Hunger 옹알이");
+    println!("  /ingest-dialogue <ko|en> <tsv> [N]        : 구어체 대화 턴(Q<TAB>A) 학습 + L3 Q→A 연상 + CA3 + 자동 수면 압축");
+    println!("  /export-distilled <json> [vocab] [syn]    : 고빈도·고신뢰 구어체 시냅스·전이·어휘만 증류해 경량 스냅샷 JSON 추출");
     println!("  /ingest-parallel <파일> [최대줄] : 한·영 병렬 TSV(ko<TAB>en) 스트리밍 인제스트 + 교차 토러스 정렬 + 주기적 수면 압축");
     println!("  /ingest-corpus <ko|en> <파일> [N]: 단일 언어 대량 코퍼스 스트리밍 인제스트 + 자동 수면 압축");
     println!("  /talk-ko <문장>                  : 이중언어 브로카로 한국어 응답 (자가청취 + 자기수정)");

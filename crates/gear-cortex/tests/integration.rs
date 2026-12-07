@@ -2515,3 +2515,133 @@ fn pet_learns_owner_speech_style_from_dialogue() {
     );
     assert!(restored.verify_ch24());
 }
+
+#[test]
+fn colloquial_dialogue_ingest_and_distilled_snapshot_roundtrip() {
+    use gear_cortex::pet_brain::{PetCognitiveKernel, PetEnvSensors};
+    use gear_cortex::tokenizer::LangTag;
+    use std::path::PathBuf;
+
+    let mut brain = GearCortex::new(2026_0812);
+
+    // 1. Ingest colloquial KO + EN Q/A dialogue pairs (from TSV file if downloaded, plus clean
+    //    deterministic colloquial pairs so the test passes identically offline/in CI).
+    let ko_pairs: &[(&str, &str)] = &[
+        ("오늘 기분이 어때?", "기분이 정말 좋아요"),
+        ("배고파 밥 먹자", "맛있는 밥 먹어요"),
+        ("심심한데 같이 놀자", "좋아요 같이 신나게 놀아요"),
+        ("여행 가고 싶다", "좋은 여행이 될 거예요"),
+        ("날씨가 진짜 좋네", "산책하기 딱 좋은 날이에요"),
+        ("오늘 하루 힘들었어", "고생 많았어요 푹 쉬어요"),
+        ("친구랑 놀고 싶어", "친구랑 같이 놀면 재미있어요"),
+        ("커피 한 잔 마실래?", "따뜻한 커피 좋아요"),
+        ("주말에 뭐 할 거야?", "공원에서 산책할 거예요"),
+        ("영화 볼래?", "재미있는 영화 같이 봐요"),
+        ("잠이 너무 와", "얼른 푹 쉬어요"),
+        ("고마워 정말 다행이야", "별말씀을요 언제든 말해요"),
+    ];
+    let en_pairs: &[(&str, &str)] = &[
+        ("How are you doing today?", "I am doing great today thanks"),
+        ("Let's go for a walk together", "Sounds good let us go now"),
+        ("Are you hungry right now?", "Yes let us grab some food"),
+        ("Do you like listening to music?", "Yes I love music a lot"),
+        ("What are you doing this weekend?", "I plan to relax with friends"),
+        ("That movie was really fun", "Glad you enjoyed it so much"),
+        ("I feel pretty tired today", "You should get some good rest"),
+        ("Nice weather outside today", "Great day for a nice walk"),
+        ("Want to play a game?", "Sure that sounds super fun"),
+        ("See you again tomorrow", "All right see you soon"),
+    ];
+
+    // Also exercise file streaming (`ingest_dialogue_pairs_file`) via a temporary TSV file.
+    let tmp_dir = std::env::temp_dir();
+    let ko_tsv: PathBuf = tmp_dir.join("gear_cortex_test_ko_dialogue.tsv");
+    let en_tsv: PathBuf = tmp_dir.join("gear_cortex_test_en_dialogue.tsv");
+    let ko_body = ko_pairs
+        .iter()
+        .map(|(q, a)| format!("{q}\t{a}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let en_body = en_pairs
+        .iter()
+        .map(|(q, a)| format!("{q}\t{a}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(&ko_tsv, ko_body).expect("write temp ko dialogue tsv");
+    std::fs::write(&en_tsv, en_body).expect("write temp en dialogue tsv");
+
+    let ko_rep = brain
+        .ingest_dialogue_pairs_file(&ko_tsv, LangTag::Ko, None)
+        .expect("ingest ko dialogue tsv");
+    let en_rep = brain
+        .ingest_dialogue_pairs_file(&en_tsv, LangTag::En, None)
+        .expect("ingest en dialogue tsv");
+    let _ = std::fs::remove_file(&ko_tsv);
+    let _ = std::fs::remove_file(&en_tsv);
+
+    assert_eq!(ko_rep.pairs_processed, ko_pairs.len());
+    assert_eq!(en_rep.pairs_processed, en_pairs.len());
+    assert!(ko_rep.qa_l3_links_updated > 0 && en_rep.qa_l3_links_updated > 0);
+    assert!(ko_rep.ca3_engrams_encoded > 0 && en_rep.ca3_engrams_encoded > 0);
+    assert!(ko_rep.all_ch24_stable && en_rep.all_ch24_stable);
+
+    // 2. Bilingual Broca self-listening babble training on real colloquial responses
+    let b_ko = brain.babble_train_for_lang(24, LangTag::Ko);
+    let b_en = brain.babble_train_for_lang(24, LangTag::En);
+    assert!(b_ko.all_ch24_stable && b_en.all_ch24_stable);
+
+    // 3. Export distilled lightweight snapshot to disk & reload into a brand-new kernel!
+    let snap_path: PathBuf = tmp_dir.join("gear_cortex_test_distilled.json");
+    let distill_rep = brain
+        .export_distilled_snapshot_file(&snap_path, 220, 260)
+        .expect("export distilled snapshot");
+    assert!(distill_rep.all_ch24_stable, "distilled snapshot must be Ch24 STABLE");
+    assert!(distill_rep.vocab_after > 0 && distill_rep.vocab_after <= 284);
+    assert!(distill_rep.ko_vocab_after > 0 && distill_rep.en_vocab_after > 0);
+    assert!(distill_rep.synapses_after <= 260);
+    assert!(distill_rep.json_bytes > 0 && distill_rep.json_bytes < 512_000);
+
+    let raw_json = std::fs::read_to_string(&snap_path).expect("read distilled snapshot");
+    let _ = std::fs::remove_file(&snap_path);
+    let mut reloaded = GearCortex::from_json(&raw_json).expect("reload distilled snapshot");
+    assert!(reloaded.stats().all_ch24_stable);
+
+    // 4. Verify emergent KO and EN colloquial dialogue directly from the cold-reloaded snapshot!
+    let ko_talk = reloaded.talk_in_lang("여행 가고 싶다", LangTag::Ko);
+    assert!(ko_talk.all_ch24_stable);
+    assert!(!ko_talk.utterance.trim().is_empty());
+    assert!(
+        ko_talk.utterance.contains("여행") || ko_talk.utterance.contains("요"),
+        "expected colloquial KO response from distilled snapshot, got: '{}'",
+        ko_talk.utterance
+    );
+
+    let en_talk = reloaded.talk_in_lang("Let's go for a walk together", LangTag::En);
+    assert!(en_talk.all_ch24_stable);
+    assert!(!en_talk.utterance.trim().is_empty());
+    assert!(
+        en_talk.utterance.contains("go")
+            || en_talk.utterance.contains("walk")
+            || en_talk.utterance.contains("good"),
+        "expected colloquial EN response from distilled snapshot, got: '{}'",
+        en_talk.utterance
+    );
+
+    // 5. Boot an embodied PetCognitiveKernel directly from the distilled JSON snapshot
+    //    and confirm live environmental affordances + OwnerStyleProfile work cleanly!
+    let mut pet =
+        PetCognitiveKernel::from_distilled_json(&raw_json, 4242).expect("boot pet from distilled");
+    assert!(pet.colloquial_base);
+    assert!(pet.verify_ch24());
+    let ball_dec = pet.step_pet_cognition(
+        &PetEnvSensors {
+            ball_dist_q8: 128,
+            ball_speed_q8: 320,
+            ball_interaction: true,
+            ..PetEnvSensors::default()
+        },
+        true,
+    );
+    assert!(ball_dec.all_ch24_stable);
+    assert!(ball_dec.broca_utterance.as_deref().is_some_and(|s| !s.is_empty()));
+}
