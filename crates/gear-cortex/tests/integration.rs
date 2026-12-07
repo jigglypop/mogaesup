@@ -10,6 +10,12 @@
 //! 7. `CompositionalDecoder` & `/explain` multi-sentence natural-language reasoning tree explainer.
 //! 8. Streaming corpus ingestion, multi-cortex merge, `SensoryMotorPort`, and zero-float/zero-unsafe audit.
 
+use gear_cortex::basal_ganglia::{
+    compute_state_bucket, BasalGanglia, CognitiveStrategy, BG_MAX_FATIGUE_Q8, BG_MAX_WEIGHT_Q8,
+};
+use gear_cortex::cerebellum::{
+    CerebellumCompiler, CEREBELLUM_CONF_THRESHOLD_Q8, DOMAIN_MATH, DOMAIN_PHYSICS,
+};
 use gear_cortex::cortex::{
     GoalHypothesis, LayerId, MAX_L4_BRANCHES, MAX_L4_DEPTH, TRACE_CAPACITY,
 };
@@ -18,12 +24,16 @@ use gear_cortex::gear::{
     SplitMix64, SvoTriple, SyntaxTree, TorusCoord, CH24_CELL_MAX, CH24_RING_ENERGY_CAP,
     CH24_TORUS_L1_CAP, NUM_PRIMES, PRIMES, TORUS_DIM,
 };
+use gear_cortex::hippocampus::HippocampusCa3;
 use gear_cortex::lang::{attach_korean_particle, CausalLink, CompositionalDecoder};
 use gear_cortex::math_port::{parse_poly, Rational, SymbolicMathPort};
 use gear_cortex::physics_port::{
     eval_dim_expr, DimVec, PhysicsPort, SymplecticOscillator, SymplecticState,
 };
 use gear_cortex::reason::GridMaze;
+use gear_cortex::thalamus::{
+    CognitiveChannel, ThalamusRouter, THALAMUS_GAIN_MAX_Q8, THALAMUS_GAIN_MIN_Q8,
+};
 use gear_cortex::tool::{
     FlyPetEnvPort, IntegerCalcPort, MotorCommand, MotorKind, SensoryMotorPort, TextCliPort,
 };
@@ -886,7 +896,287 @@ fn strict_zero_floating_point_and_zero_unsafe_source_audit() {
         }
     }
     assert!(
-        checked_files >= 11,
-        "expected at least 11 src/*.rs files (including math_port.rs & physics_port.rs), checked {checked_files}"
+        checked_files >= 15,
+        "expected at least 15 src/*.rs files (v0.5 including thalamus, hippocampus, cerebellum, basal_ganglia), checked {checked_files}"
     );
+}
+
+#[test]
+fn thalamus_sparse_routing_and_ch24_stability() {
+    let mut router = ThalamusRouter::new();
+    let coord = TorusCoord::from_symbol("2*x^2 - 5*x + 2 == 0");
+
+    // High prediction error on Math(1) & L4Rollout(5), tiny noise on other channels.
+    let decision = router.route_signal(&coord, [16, 480, 12, 20, 40, 440], 64);
+    assert!(decision.ch24_stable);
+    assert_eq!(decision.primary_channel, CognitiveChannel::Math);
+    assert!(decision.is_active(CognitiveChannel::Math));
+    assert!(decision.is_active(CognitiveChannel::L4Rollout));
+    // TRN Winner-Take-Top-K must suppress low-salience channels to strictly 0!
+    assert!(decision.active_channels.len() <= router.top_k as usize);
+    assert_eq!(decision.allocated_q8[CognitiveChannel::Physics.index()], 0);
+    assert_eq!(decision.allocated_q8[CognitiveChannel::LangWernicke.index()], 0);
+    assert!(decision.total_allocated_q8 <= decision.budget_cap as i32);
+
+    // Feedback adaptation: PAM strengthens Math gain, PPL1 suppresses Physics gain.
+    let math_before = router.channel_gains_q8[CognitiveChannel::Math.index()];
+    let phys_before = router.channel_gains_q8[CognitiveChannel::Physics.index()];
+    router.update_gain_from_feedback(CognitiveChannel::Math.index(), 256, 0);
+    router.update_gain_from_feedback(CognitiveChannel::Physics.index(), 0, 256);
+    assert!(router.channel_gains_q8[CognitiveChannel::Math.index()] > math_before);
+    assert!(router.channel_gains_q8[CognitiveChannel::Physics.index()] < phys_before);
+
+    // 10,000 consecutive adversarial routing + feedback ticks: 0 Ch24 divergences!
+    let mut rng = SplitMix64::new(0x7468_616c_0005);
+    for tick in 0..10_000u64 {
+        let c = TorusCoord::from_hash(rng.next_u64());
+        let mut errs = [0i32; 6];
+        for e in &mut errs {
+            *e = ((rng.next_u64() % 20000) as i32) - 10000;
+        }
+        let novelty = (rng.next_u64() % 4096) as i32;
+        let dec = router.route_signal(&c, errs, novelty);
+        assert!(dec.ch24_stable, "Thalamus Ch24 instability at tick {tick}");
+        assert!(dec.total_allocated_q8 <= dec.budget_cap as i32);
+        assert!(dec.active_channels.len() <= router.top_k as usize);
+
+        let ch = (tick as usize) % 6;
+        if tick % 2 == 0 {
+            router.update_gain_from_feedback(ch, 2048, 0);
+        } else {
+            router.update_gain_from_feedback(ch, 0, 2048);
+        }
+    }
+
+    assert_eq!(router.divergence_count, 0);
+    assert!(router.verify_ch24());
+    for &g in &router.channel_gains_q8 {
+        assert!((THALAMUS_GAIN_MIN_Q8..=THALAMUS_GAIN_MAX_Q8).contains(&g));
+    }
+}
+
+#[test]
+fn hippocampus_oneshot_recall_without_catastrophic_forgetting() {
+    let mut brain = GearCortex::new(505_001);
+
+    // 1. Train baseline cortical long-term memories.
+    for _ in 0..3 {
+        brain.process_text("사과는 과일이다");
+        brain.process_text("기어 는 격자");
+    }
+    assert!(brain.recall("사과", 2).iter().any(|w| w == "과일"));
+    assert!(brain.recall("기어", 2).iter().any(|w| w == "격자"));
+
+    // Snapshot cortical synapses before one-shot CA3 encoding.
+    let synapses_snapshot = brain.cortex.synapses.edges.clone();
+
+    // 2. Encode a brand-new complex fact in ONE shot + 20 distractor engrams into Hippocampus CA3.
+    let fact_coord = TorusCoord::from_symbol("달의 인력은 조수간만을 일으킨다");
+    let fact_id = brain.hippocampus_ca3.encode_oneshot(
+        &fact_coord,
+        "달의 인력은 조수간만을 일으킨다".to_string(),
+        320,
+        true,
+        brain.cortex.tick,
+    );
+    for i in 0..20u64 {
+        let d_coord = TorusCoord::from_symbol(&format!("배경문맥_교란항목_{i}"));
+        brain.hippocampus_ca3.encode_oneshot(
+            &d_coord,
+            format!("배경문맥 교란항목 {i}"),
+            120,
+            false,
+            brain.cortex.tick + i,
+        );
+    }
+
+    // Zero cortical overwrite: existing cortical synapses are bit-for-bit untouched!
+    assert_eq!(brain.cortex.synapses.edges, synapses_snapshot);
+    assert!(brain.recall("사과", 2).iter().any(|w| w == "과일"));
+    assert!(brain.recall("기어", 2).iter().any(|w| w == "격자"));
+
+    // 3. Exact cue 1-shot recall succeeds immediately with full 256/256 cosine similarity.
+    let exact_hits = brain.hippocampus_ca3.recall_pattern_complete(&fact_coord, 3);
+    assert!(!exact_hits.is_empty());
+    assert_eq!(exact_hits[0].0.id, fact_id);
+    assert_eq!(exact_hits[0].1, 256);
+
+    // 4. Partial/corrupted cue (3 of 12 prime rings perturbed) still completes the exact engram!
+    let mut partial_cue = fact_coord;
+    for r in [0usize, 3, 7] {
+        partial_cue.phases[r] = ((partial_cue.phases[r] as usize + 3) % PRIMES[r]) as u8;
+    }
+    let partial_hits = brain.hippocampus_ca3.recall_pattern_complete(&partial_cue, 3);
+    assert!(!partial_hits.is_empty());
+    assert_eq!(
+        partial_hits[0].0.id, fact_id,
+        "CA3 pattern completion must recover engram from 9/12 partial rings: {partial_hits:?}"
+    );
+    assert!(partial_hits[0].1 >= 180);
+
+    // 5. Sharp-Wave Ripple sampling prioritizes verified high-salience engrams & Sleep consolidates them.
+    let mut ca3_standalone = HippocampusCa3::default();
+    ca3_standalone.encode_oneshot(&TorusCoord::from_integer(1), "low_noise".to_string(), 64, false, 1);
+    let vip_id = ca3_standalone.encode_oneshot(
+        &TorusCoord::from_integer(2),
+        "[Math] 1+1 => 2".to_string(),
+        400,
+        true,
+        2,
+    );
+    let ripples = ca3_standalone.sample_sharp_wave_ripples(1);
+    assert_eq!(ripples.len(), 1);
+    assert_eq!(ripples[0].id, vip_id);
+    assert_eq!(ca3_standalone.engrams.iter().find(|e| e.id == vip_id).unwrap().replay_count, 1);
+
+    let sleep = brain.sleep_consolidate(16);
+    assert!(sleep.all_ch24_stable);
+    assert!(sleep.ca3_ripples_replayed >= 1);
+    assert!(sleep.cerebellum_macros_compiled >= 1);
+    assert!(sleep.bg_fatigue_reset);
+    assert!(brain.recall("사과", 2).iter().any(|w| w == "과일"));
+}
+
+#[test]
+fn cerebellum_compile_fastpath_and_climbing_fiber_prune() {
+    let mut brain = GearCortex::new(505_002);
+
+    // 1. First pass on a novel quadratic equation -> Basal Ganglia selects DeepL4Rollout,
+    //    verifies exact roots via SymbolicMathPort, and auto-compiles a Cerebellum macro!
+    let run1 = brain.cognitive_cycle("2*x^2 - 5*x + 2 == 0");
+    assert!(run1.all_ch24_stable);
+    assert!(run1.verified);
+    assert_eq!(run1.strategy.selected, CognitiveStrategy::DeepL4Rollout);
+    assert!(!run1.fast_path_hit);
+    assert!(run1.cerebellum_compiled);
+    assert_eq!(run1.answer, "x = 1/2, 2");
+    assert_eq!(brain.cerebellum.macros.len(), 1);
+
+    // 2. Second pass on identical/whitespace-variant problem -> Cerebellum 1-tick fast intuition hit!
+    let run2 = brain.cognitive_cycle("2*x^2  -  5*x  +  2  ==  0");
+    assert!(run2.all_ch24_stable);
+    assert!(run2.verified);
+    assert!(run2.cerebellum_matched);
+    assert_eq!(run2.strategy.selected, CognitiveStrategy::FastCerebellum);
+    assert!(run2.fast_path_hit);
+    assert_eq!(run2.answer, "x = 1/2, 2");
+    assert!(brain.cerebellum.total_hits >= 1);
+
+    // 3. Same fast-path compilation for SI dimensional Physics verification (`E == m*v^2/2`),
+    //    while invalid formula (`E == m*v`) is REJECTED and NEVER compiled into Cerebellum!
+    let phys1 = brain.cognitive_cycle("E == m*v^2/2");
+    assert!(phys1.verified);
+    assert_eq!(phys1.strategy.selected, CognitiveStrategy::DeepL4Rollout);
+    assert!(phys1.cerebellum_compiled);
+
+    let phys2 = brain.cognitive_cycle("E == m*v^2/2");
+    assert!(phys2.verified);
+    assert_eq!(phys2.strategy.selected, CognitiveStrategy::FastCerebellum);
+    assert!(phys2.fast_path_hit);
+
+    let macros_before_bad = brain.cerebellum.macros.len();
+    let bad_phys = brain.cognitive_cycle("E == m*v");
+    assert!(!bad_phys.verified);
+    assert!(!bad_phys.cerebellum_compiled);
+    assert!(bad_phys.ppl1_q8 > 0);
+    assert_eq!(brain.cerebellum.macros.len(), macros_before_bad);
+
+    // 4. Climbing Fiber Error (`PPL1`) immediately suppresses and prunes a wrong cerebellar macro!
+    let mut cer = CerebellumCompiler::new();
+    let bad_cue = TorusCoord::from_symbol("hallucinated_rule");
+    cer.compile_from_verified(&bad_cue, DOMAIN_PHYSICS, "WRONG_ANSWER".to_string(), 192);
+    assert!(cer.predict_fast(&bad_cue, DOMAIN_PHYSICS).is_some());
+    assert!(cer.macros[0].confidence_q8 >= CEREBELLUM_CONF_THRESHOLD_Q8);
+
+    // Inject Climbing Fiber Error (PPL1 = 256 -> decay 384 -> confidence drops to 0 < 64 -> auto-pruned!).
+    let pruned = cer.climbing_fiber_error(0, 256);
+    assert!(pruned, "Climbing Fiber Error must prune hallucinated macro");
+    assert!(cer.macros.is_empty());
+    assert!(cer.predict_fast(&bad_cue, DOMAIN_PHYSICS).is_none());
+    assert_eq!(cer.total_pruned, 1);
+
+    // Also verify domain isolation: Math macro does not fire under Physics tag.
+    let math_cue = TorusCoord::from_symbol("diff x^2");
+    cer.compile_from_verified(&math_cue, DOMAIN_MATH, "2*x".to_string(), 256);
+    assert!(cer.predict_fast(&math_cue, DOMAIN_MATH).is_some());
+    assert!(cer.predict_fast(&math_cue, DOMAIN_PHYSICS).is_none());
+}
+
+#[test]
+fn basal_ganglia_go_nogo_adaptation_and_serde_compat() {
+    let mut bg = BasalGanglia::new();
+    let err = 300;
+    let hippo = 220;
+    let cereb = 0;
+    let bucket = compute_state_bucket(err, hippo, cereb);
+
+    // Initially high epistemic error favors DeepL4Rollout over RecallHippocampus.
+    let initial = bg.select_strategy(bucket, cereb, hippo, err);
+    assert!(initial.ch24_stable);
+    assert_eq!(initial.selected, CognitiveStrategy::DeepL4Rollout);
+
+    // Repeated PPL1 on DeepL4Rollout + PAM on RecallHippocampus flips D1/D2 competition!
+    for _ in 0..6 {
+        bg.reinforce_decision(bucket, CognitiveStrategy::DeepL4Rollout, 0, 256);
+        bg.reinforce_decision(bucket, CognitiveStrategy::RecallHippocampus, 256, 0);
+    }
+    let adapted = bg.select_strategy(bucket, cereb, hippo, err);
+    assert!(adapted.ch24_stable);
+    assert_eq!(
+        adapted.selected,
+        CognitiveStrategy::RecallHippocampus,
+        "Basal Ganglia Go/No-Go must adapt strategy from PAM/PPL1: {adapted:?}"
+    );
+
+    // High cumulative fatigue triggers autonomous TriggerSleep strategy.
+    bg.stamina_fatigue_q8 = 820;
+    let fatigued = bg.select_strategy(bucket, cereb, hippo, err);
+    assert_eq!(fatigued.selected, CognitiveStrategy::TriggerSleep);
+    bg.reinforce_decision(bucket, CognitiveStrategy::TriggerSleep, 256, 0);
+    assert_eq!(bg.stamina_fatigue_q8, 0);
+
+    // 10,000 reinforcement ticks remain strictly Ch24-bounded!
+    for tick in 0..10_000u64 {
+        let b = (tick as usize) % 8;
+        let s = CognitiveStrategy::from_index((tick as usize) % 5);
+        if tick % 2 == 0 {
+            bg.reinforce_decision(b, s, 1024, 0);
+        } else {
+            bg.reinforce_decision(b, s, 0, 1024);
+        }
+    }
+    assert!(bg.verify_ch24());
+    assert!(bg.stamina_fatigue_q8 <= BG_MAX_FATIGUE_Q8);
+    for row in &bg.go_weights_q8 {
+        for &w in row {
+            assert!((0..=BG_MAX_WEIGHT_Q8).contains(&w));
+        }
+    }
+
+    // Legacy v0.3/v0.4 JSON snapshot (missing thalamus, hippocampus_ca3, cerebellum, basal_ganglia)
+    // must deserialize cleanly via #[serde(default)]!
+    let legacy_v04_json = r#"{
+        "cortex": { "tick": 777 },
+        "lang": {},
+        "sleep_sessions": 3
+    }"#;
+    let restored = GearCortex::from_json(legacy_v04_json).expect("legacy v0.1-v0.4 JSON compat");
+    assert_eq!(restored.cortex.tick, 777);
+    assert_eq!(restored.sleep_sessions, 3);
+    assert!(restored.thalamus.verify_ch24());
+    assert!(restored.hippocampus_ca3.verify_ch24());
+    assert!(restored.cerebellum.verify_ch24());
+    assert!(restored.basal_ganglia.verify_ch24());
+    assert!(restored.stats().all_ch24_stable);
+
+    // Full v0.5 JSON round-trip preserves all 4 circuits accurately.
+    let mut brain = GearCortex::new(505_005);
+    brain.cognitive_cycle("2*x^2 - 5*x + 2 == 0");
+    brain.cognitive_cycle("2*x^2 - 5*x + 2 == 0");
+    let v05_json = brain.to_json().expect("serialize v0.5 GearCortex");
+    let v05_restored = GearCortex::from_json(&v05_json).expect("deserialize v0.5 GearCortex");
+    assert_eq!(brain, v05_restored);
+    assert_eq!(v05_restored.cerebellum.macros.len(), 1);
+    assert!(!v05_restored.hippocampus_ca3.engrams.is_empty());
+    assert!(v05_restored.thalamus.total_routes >= 2);
 }

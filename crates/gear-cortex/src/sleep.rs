@@ -7,8 +7,14 @@
 //! [`merge_cortex`] merges consolidated synapses and supporting lexical memory from another
 //! domain-specialized [`GearCortex`] without conflicts while preserving Ch24 stability.
 
+use crate::basal_ganglia::BasalGanglia;
+use crate::cerebellum::{
+    CerebellumCompiler, CEREBELLUM_CONF_THRESHOLD_Q8, DOMAIN_LANG, DOMAIN_LOGIC, DOMAIN_MATH,
+    DOMAIN_PHYSICS,
+};
 use crate::cortex::{LayerId, PredictiveCortex, MAX_LEMMAS, MAX_SYNAPSE_WEIGHT};
-use crate::gear::{Gear16, MultiEpgTorus, NUM_PRIMES, PRIMES};
+use crate::gear::{fnv1a_64, Gear16, MultiEpgTorus, NUM_PRIMES, PRIMES};
+use crate::hippocampus::HippocampusCa3;
 use crate::lang::LanguageChannel;
 use crate::GearCortex;
 use serde::{Deserialize, Serialize};
@@ -22,6 +28,7 @@ pub const PRUNE_WEIGHT_THRESH: i16 = 90;
 
 /// Summary metrics reported after one offline `sleep_consolidate(cycles)` run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SleepReport {
     pub cycles: u32,
     pub episodes_replayed: usize,
@@ -34,7 +41,35 @@ pub struct SleepReport {
     pub consolidated_after: usize,
     pub vocab_consolidated: usize,
     pub lemmas_consolidated: usize,
+    /// Number of Hippocampus CA3 Sharp-Wave Ripples replayed into cortex & cerebellum (v0.5).
+    pub ca3_ripples_replayed: usize,
+    /// Number of verified CA3 engrams promoted/reinforced into Cerebellum intuition macros (v0.5).
+    pub cerebellum_macros_compiled: usize,
+    /// Whether Basal Ganglia cumulative fatigue (`stamina_fatigue_q8`) was cleared post-sleep (v0.5).
+    pub bg_fatigue_reset: bool,
     pub all_ch24_stable: bool,
+}
+
+impl Default for SleepReport {
+    fn default() -> Self {
+        Self {
+            cycles: 0,
+            episodes_replayed: 0,
+            hippocampus_before: 0,
+            hippocampus_after: 0,
+            synapses_before: 0,
+            synapses_after: 0,
+            pruned_count: 0,
+            consolidated_before: 0,
+            consolidated_after: 0,
+            vocab_consolidated: 0,
+            lemmas_consolidated: 0,
+            ca3_ripples_replayed: 0,
+            cerebellum_macros_compiled: 0,
+            bg_fatigue_reset: false,
+            all_ch24_stable: true,
+        }
+    }
 }
 
 /// Run `cycles` fast offline Sleep Replay cycles:
@@ -183,8 +218,103 @@ pub fn sleep_consolidate(
         consolidated_after: cortex.synapses.consolidated_count(),
         vocab_consolidated,
         lemmas_consolidated,
+        ca3_ripples_replayed: 0,
+        cerebellum_macros_compiled: 0,
+        bg_fatigue_reset: false,
         all_ch24_stable,
     }
+}
+
+fn infer_ripple_domain(summary: &str) -> u8 {
+    if summary.starts_with("[Math]") {
+        DOMAIN_MATH
+    } else if summary.starts_with("[Physics]") {
+        DOMAIN_PHYSICS
+    } else if summary.starts_with("[Logic]") {
+        DOMAIN_LOGIC
+    } else {
+        DOMAIN_LANG
+    }
+}
+
+/// v0.5 Integrated Sleep Consolidation:
+/// Preserves all v0.1–v0.3 cortical replay, pruning, vocabulary locking, and lemma promotion,
+/// then replays priority Hippocampus CA3 Sharp-Wave Ripples into permanent cortical synapses
+/// and Cerebellum intuition macros while resetting Basal Ganglia cognitive fatigue.
+pub fn sleep_consolidate_integrated(
+    cortex: &mut PredictiveCortex,
+    lang: &mut LanguageChannel,
+    hippocampus_ca3: &mut HippocampusCa3,
+    cerebellum: &mut CerebellumCompiler,
+    basal_ganglia: &mut BasalGanglia,
+    cycles: u32,
+) -> SleepReport {
+    let mut report = sleep_consolidate(cortex, lang, cycles);
+
+    let max_ripples = (cycles as usize).clamp(4, 32);
+    let ripples = hippocampus_ca3.sample_sharp_wave_ripples(max_ripples);
+    let mut cerebellum_macros_compiled = 0usize;
+
+    for engram in &ripples {
+        // Transfer high-salience / verified CA3 engram into permanent L3 cortical synapses.
+        let src_key = fnv1a_64(&engram.key_coord.phases);
+        let dst_key = fnv1a_64(engram.payload_summary.as_bytes());
+        let mut phase_delta = [0i16; NUM_PRIMES];
+        for (slot, &p) in phase_delta.iter_mut().zip(engram.key_coord.phases.iter()) {
+            *slot = p as i16;
+        }
+        let boost = (engram.salience_q8 / 2).clamp(96, 320) as i16;
+        cortex.synapses.update_weight(
+            LayerId::L3Relation,
+            src_key,
+            dst_key,
+            phase_delta,
+            Gear16::from_raw(boost),
+            true,
+        );
+        if engram.verified || engram.salience_q8 >= CONSOLIDATION_WEIGHT_THRESH as i32 {
+            let edge = cortex
+                .synapses
+                .get_or_insert_mut(LayerId::L3Relation, src_key, dst_key, phase_delta);
+            if edge.weight.abs().raw() < CONSOLIDATION_WEIGHT_THRESH {
+                edge.weight = Gear16::from_raw(CONSOLIDATION_WEIGHT_THRESH);
+            }
+            edge.hits = edge.hits.max(2);
+            edge.consolidated = true;
+        }
+
+        // Promote verified CA3 engrams into fast 1-tick Cerebellum intuition macros using original cue coordinate.
+        if engram.verified {
+            let domain = infer_ripple_domain(&engram.payload_summary);
+            let action = engram
+                .payload_summary
+                .split_once(" => ")
+                .map(|(_, rhs)| rhs.trim().to_string())
+                .unwrap_or_else(|| engram.payload_summary.clone());
+            cerebellum.compile_from_verified(
+                &engram.source_coord,
+                domain,
+                action,
+                engram.salience_q8.max(192),
+            );
+            cerebellum_macros_compiled += 1;
+        }
+    }
+
+    cortex.synapses.rebuild_index();
+    basal_ganglia.reset_fatigue();
+    basal_ganglia.clamp_ch24();
+
+    report.ca3_ripples_replayed = ripples.len();
+    report.cerebellum_macros_compiled = cerebellum_macros_compiled;
+    report.bg_fatigue_reset = true;
+    report.synapses_after = cortex.synapses.active_count();
+    report.consolidated_after = cortex.synapses.consolidated_count();
+    report.all_ch24_stable = report.all_ch24_stable
+        && hippocampus_ca3.verify_ch24()
+        && cerebellum.verify_ch24()
+        && basal_ganglia.verify_ch24();
+    report
 }
 
 /// Summary metrics reported after merging consolidated synapses from another [`GearCortex`].
@@ -355,16 +485,34 @@ pub fn merge_cortex(target: &mut GearCortex, other: &GearCortex) -> MergeReport 
         }
     }
 
+    // Merge high-confidence Cerebellum macros from donor without overwriting stronger local macros.
+    for m in &other.cerebellum.macros {
+        if m.confidence_q8 >= CEREBELLUM_CONF_THRESHOLD_Q8 {
+            target.cerebellum.compile_from_verified(
+                &m.signature_coord,
+                m.domain_tag,
+                m.compiled_action.clone(),
+                m.confidence_q8.min(256),
+            );
+        }
+    }
+
     target.cortex.synapses.rebuild_index();
     for layer in &mut target.cortex.layers {
         layer.state.clamp_ch24();
     }
+    target.thalamus.clamp_ch24();
+    target.basal_ganglia.clamp_ch24();
     let all_ch24_stable = target
         .cortex
         .layers
         .iter()
         .all(|l| l.state.verify_ch24_invariants().stable)
-        && target.cortex.divergence_count == 0;
+        && target.cortex.divergence_count == 0
+        && target.thalamus.verify_ch24()
+        && target.hippocampus_ca3.verify_ch24()
+        && target.cerebellum.verify_ch24()
+        && target.basal_ganglia.verify_ch24();
 
     MergeReport {
         donor_consolidated_seen,

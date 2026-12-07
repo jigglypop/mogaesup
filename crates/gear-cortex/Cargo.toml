@@ -1,8 +1,8 @@
 [package]
 name = "gear-cortex"
-version = "0.3.0"
+version = "0.5.0"
 edition = "2021"
-description = "Gear16/Ch24 pure-integer unified cognitive kernel (language, reasoning, and tool interface)"
+description = "Gear16/Ch24 pure-integer unified cognitive kernel with Thalamus, Hippocampus CA3, Cerebellum, and Basal Ganglia"
 
 [lib]
 name = "gear_cortex"

@@ -1,10 +1,13 @@
-//! Interactive CLI shell for `gear-cortex` v0.3 (`cargo run -p gear-cortex`).
+//! Interactive CLI shell for `gear-cortex` v0.5 (`cargo run -p gear-cortex`).
 
 #![forbid(unsafe_code)]
 
+use gear_cortex::basal_ganglia::CognitiveStrategy;
+use gear_cortex::cerebellum::domain_tag_label;
 use gear_cortex::cortex::{LayerId, MAX_L4_BRANCHES, MAX_L4_DEPTH};
 use gear_cortex::gear::{format_q8, torus_lcm, NUM_PRIMES, TORUS_DIM};
 use gear_cortex::reason::GridMaze;
+use gear_cortex::thalamus::CognitiveChannel;
 use gear_cortex::tool::IntegerCalcPort;
 use gear_cortex::GearCortex;
 use std::fs;
@@ -17,12 +20,12 @@ fn main() {
     let mut stdout = io::stdout();
 
     println!(
-        "=== gear-cortex v0.3 (Gear16 / Ch24 통합 인지 커널 | {}소수 {}빈, LCM={}) ===",
+        "=== gear-cortex v0.5 (Gear16 / Ch24 통합 인지 커널: 시상·해마CA3·소뇌·기저핵 | {}소수 {}빈, LCM={}) ===",
         NUM_PRIMES,
         TORUS_DIM,
         torus_lcm()
     );
-    println!("명령: 일반 대화 | /math <문제> | /physics <공식/시나리오> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
+    println!("명령: 일반 대화 | /cycle <입력> | /brain | /math <문제> | /physics <공식/시나리오> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
 
     let mut line = String::new();
     loop {
@@ -38,7 +41,7 @@ fn main() {
             }
         }
 
-        let trimmed = line.trim();
+        let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
         if trimmed.is_empty() {
             continue;
         }
@@ -55,6 +58,82 @@ fn main() {
 
         if trimmed == "/stats" {
             print_stats(&brain);
+            continue;
+        }
+
+        if trimmed == "/brain" {
+            print_brain_circuits(&brain);
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/cycle") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /cycle <입력>");
+                println!("  예: /cycle 2*x^2 - 5*x + 2 == 0   (1회차 DeepL4Rollout 숙고 -> 2회차 FastCerebellum 1틱 직관!)");
+                println!("  예: /cycle E == m*v^2/2");
+                println!("  예: /cycle 파도는 달의 인력으로 발생한다");
+                continue;
+            }
+            let rep = brain.cognitive_cycle(rest);
+            println!(
+                "=== [통합 인지 사이클 v0.5] 입력=\"{}\" (도메인={}) ===",
+                rep.input,
+                domain_tag_label(rep.domain_tag)
+            );
+            println!("  ① [Thalamus 라우팅]    {}", rep.routing.format_summary());
+            if rep.hippocampus_recalls.is_empty() {
+                println!(
+                    "  ② [Hippocampus 회상]   일치 기억 없음 -> 원샷 엔그램 #{} 신규 인코딩",
+                    rep.encoded_engram_id
+                );
+            } else {
+                let top = &rep.hippocampus_recalls[0];
+                println!(
+                    "  ② [Hippocampus 회상]   {}건 복원 | Top=#{} (유사도={}/256, verified={}) \"{}\" | 기록=#{}",
+                    rep.hippocampus_recalls.len(),
+                    top.engram_id,
+                    top.similarity_q8,
+                    top.verified,
+                    top.summary,
+                    rep.encoded_engram_id
+                );
+            }
+            println!(
+                "  ③ [Cerebellum 직관]    매칭={} (유사도={}/256, 신뢰도={}) | 1틱적중={} | 신규컴파일={} | CF폐기={}",
+                rep.cerebellum_matched,
+                rep.cerebellum_similarity_q8,
+                format_q8(rep.cerebellum_confidence_q8),
+                rep.fast_path_hit,
+                rep.cerebellum_compiled,
+                rep.cerebellum_pruned
+            );
+            println!("  ④ [BasalGanglia 전략]  {}", rep.strategy.format_summary());
+            if let Some(sr) = &rep.sleep_triggered {
+                println!(
+                    "  ⑤ [자율 수면 압축]     CA3 리플={} | 소뇌 승격=+{} | 피로 초기화={}",
+                    sr.ca3_ripples_replayed, sr.cerebellum_macros_compiled, sr.bg_fatigue_reset
+                );
+            }
+            println!(
+                "  ⑥ [결과/검증]          상태={} | PAM={} | PPL1={} | Ch24={}",
+                if rep.verified {
+                    if rep.fast_path_hit {
+                        "FAST-INTUITION(VERIFIED)"
+                    } else {
+                        "VERIFIED(PASS)"
+                    }
+                } else {
+                    "REJECTED(PPL1)"
+                },
+                format_q8(rep.pam_q8),
+                format_q8(rep.ppl1_q8),
+                if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+            );
+            println!("     답변: {}", rep.answer);
+            if let Some(exp) = &rep.explanation {
+                println!("     설명: {exp}");
+            }
             continue;
         }
 
@@ -255,11 +334,14 @@ fn main() {
                 .unwrap_or(24);
             let report = brain.sleep_consolidate(cycles);
             println!(
-                "[수면 압축 완료] cycles={} | 재생 에피소드={} | 해마 {} -> {} | 활성 시냅스 {} -> {} (가지치기 -{}) | 영구 고정 시냅스 {} -> {} | 고정 어휘={} | 고정 정리=+{} | Ch24={}",
+                "[수면 압축 완료] cycles={} | 재생 에피소드={} | 해마 {} -> {} | CA3 리플={} (소뇌승격 +{}) | 피로초기화={} | 활성 시냅스 {} -> {} (가지치기 -{}) | 영구 고정 시냅스 {} -> {} | 고정 어휘={} | 고정 정리=+{} | Ch24={}",
                 report.cycles,
                 report.episodes_replayed,
                 report.hippocampus_before,
                 report.hippocampus_after,
+                report.ca3_ripples_replayed,
+                report.cerebellum_macros_compiled,
+                report.bg_fatigue_reset,
                 report.synapses_before,
                 report.synapses_after,
                 report.pruned_count,
@@ -375,6 +457,8 @@ fn parse_ingest_args(rest: &str) -> (&str, usize) {
 fn print_help() {
     println!("사용 가능한 명령:");
     println!("  <문장>                    : 실시간 어휘·관계 학습, 토러스 회상 및 Epistemic Hunger 옹알이");
+    println!("  /cycle <입력>             : v0.5 통합 인지 사이클 (Thalamus -> Hippocampus CA3 -> Cerebellum -> BasalGanglia -> 검증/피드백)");
+    println!("  /brain                    : v0.5 4대 회로(시상 이득, 해마 CA3 엔그램, 소뇌 매크로/적중률, 기저핵 Go/No-Go) 요약 출력");
     println!("  + / -                     : 최근 128스텝 Eligibility Trace에 PAM 보상(+) 또는 PPL1 억제(-) 소급 적용");
     println!("  /math <문제>              : 기호 미분(diff), 다항식 방정식, 유리수 대수 증명(prove), 소수/합동 추론");
     println!("  /physics <공식/시나리오>  : SI 차원 정합 검사(F==m*a, E==m*v^2/2), 탄성충돌(collision), 심플렉틱 진동자(oscillator)");
@@ -383,12 +467,86 @@ fn print_help() {
     println!("  /verify <문제>            : Zero-Hallucination 자기검증 추론 (방정식/수식/seq:/logic:/maze)");
     println!("  /merge <json_경로>        : 다른 도메인 학습 피질 JSON의 영구고정 시냅스 및 정리를 충돌 없이 병합");
     println!("  /puzzle                   : 수열 패턴 · 5x5 미로 Mental Rollout · 논리 연쇄 추론 테스트");
-    println!("  /sleep [cycles]           : 수면 재생·가지치기·장기 피질/정리(Lemma) 고정 실행 (기본 24사이클)");
+    println!("  /sleep [cycles]           : 수면 재생·가지치기·CA3 리플·소뇌 승격·피로 초기화 실행 (기본 24사이클)");
     println!("  /stats                    : 4계층 예측 오차, 12소수 토러스 엔트로피, 활성/고정 시냅스, L4 트리, 정리, 메모리 출력");
     println!("  /calc <수식>              : SensoryMotorPort 정수 계산기 도구 실행 (예: /calc (17 + 23) * 3)");
     println!("  /save <경로>              : 전체 인지 커널 상태를 JSON으로 저장");
-    println!("  /load <경로>              : JSON에서 인지 커널 상태 복원 (v0.1/v0.2 하위 호환)");
+    println!("  /load <경로>              : JSON에서 인지 커널 상태 복원 (v0.1~v0.4 하위 호환)");
     println!("  /quit                     : CLI 종료");
+}
+
+fn print_brain_circuits(brain: &GearCortex) {
+    println!("=== gear-cortex v0.5 통합 인지 회로 상태 (/brain) ===");
+    let th = &brain.thalamus;
+    let gains: Vec<String> = CognitiveChannel::ALL
+        .iter()
+        .map(|&ch| format!("{}={}", ch.label(), format_q8(th.channel_gains_q8[ch.index()])))
+        .collect();
+    println!(
+        "  [1. Thalamus/TRN]   라우팅={}회 | TRN억제={} | 대역상한={} (Top-{}) | Ch24={}",
+        th.total_routes,
+        format_q8(th.trn_inhibition_q8),
+        format_q8(th.budget_cap as i32),
+        th.top_k,
+        if th.verify_ch24() { "STABLE" } else { "UNSTABLE" }
+    );
+    println!("    └ 채널 게이트 이득: {}", gains.join(" | "));
+
+    let hip = &brain.hippocampus_ca3;
+    println!(
+        "  [2. Hippocampus CA3] 엔그램={}/512 (검증={}건) | 누적인코딩={} | 수면리플={} | DG염=0x{:08X} | 부하={}",
+        hip.engrams.len(),
+        hip.verified_count(),
+        hip.total_encoded,
+        hip.total_ripples,
+        hip.dg_salt,
+        format_q8(hip.load_q8())
+    );
+
+    let cer = &brain.cerebellum;
+    let hit_pct = ((cer.hit_rate_q8() as i64) * 100) / 256;
+    println!(
+        "  [3. Cerebellum]     컴파일 매크로={}/256 | 적중={} / 오류={} (적중률 {}%, CF폐기={}) | Ch24={}",
+        cer.macros.len(),
+        cer.total_hits,
+        cer.total_misses,
+        hit_pct,
+        cer.total_pruned,
+        if cer.verify_ch24() { "STABLE" } else { "UNSTABLE" }
+    );
+    for (idx, m) in cer.macros.iter().take(5).enumerate() {
+        println!(
+            "    └ #{idx} [{}] conf={} (hit={}, miss={}) => {}",
+            domain_tag_label(m.domain_tag),
+            format_q8(m.confidence_q8),
+            m.hit_count,
+            m.miss_count,
+            m.compiled_action
+        );
+    }
+
+    let bg = &brain.basal_ganglia;
+    let means = bg.mean_strategy_weights_q8();
+    let weights_str: Vec<String> = CognitiveStrategy::ALL
+        .iter()
+        .map(|&s| {
+            let (g, n) = means[s.index()];
+            format!(
+                "{}(Go={},NoGo={},실행={})",
+                s.label(),
+                format_q8(g),
+                format_q8(n),
+                bg.strategy_counts[s.index()]
+            )
+        })
+        .collect();
+    println!(
+        "  [4. Basal Ganglia]  누적중재={}회 | 인지피로={} | Ch24={}",
+        bg.total_decisions,
+        format_q8(bg.stamina_fatigue_q8),
+        if bg.verify_ch24() { "STABLE" } else { "UNSTABLE" }
+    );
+    println!("    └ 전략 평균 Go/No-Go: {}", weights_str.join(" | "));
 }
 
 fn print_stats(brain: &GearCortex) {
