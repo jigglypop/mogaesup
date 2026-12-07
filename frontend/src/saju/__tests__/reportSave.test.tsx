@@ -1,6 +1,6 @@
 import { act } from 'react';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import type { SajuReading } from '../../api/types';
 import { mount } from '../../__tests__/mount';
@@ -53,6 +53,13 @@ async function renderButton(pictureUrl: string | null) {
 }
 
 describe('PDF 저장', () => {
+  // The PDF's makings are read once before any press, so a press's own import is answered from what is already read.
+  // Read for the first time by a press, the mock above asks the runner where the real module is before it fetches it,
+  // and `vi.dynamicImportSettled` counts only fetches: on a busy machine `loaded` came back before the import had.
+  beforeAll(async () => {
+    await import('../report/make');
+  });
+
   afterEach(() => {
     vi.useRealTimers();
     vi.resetAllMocks();
