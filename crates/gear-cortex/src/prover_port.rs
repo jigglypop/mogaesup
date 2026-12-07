@@ -717,6 +717,7 @@ pub fn sleep_conjecture_with_prover(
                     count: 2,
                     familiarity: Gear16::HALF,
                     consolidated: true,
+                    lang_tag: crate::tokenizer::BilingualTokenizer::detect_token_lang(w),
                 });
             }
             brain.cortex.pam = Gear16::ONE;

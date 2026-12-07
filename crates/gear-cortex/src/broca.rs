@@ -27,9 +27,10 @@ use crate::gear::{
 use crate::lang::{token_id_from_hash, LanguageChannel, WERNICKE_BOUNDARY_ID};
 use crate::sleep::SleepReport;
 use crate::thalamus::CognitiveChannel;
+use crate::tokenizer::{BilingualTokenizer, LangTag};
 use crate::{CognitiveCycleReport, GearCortex};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Vocabulary view alias backed by [`LanguageChannel`].
 pub type Vocab = LanguageChannel;
@@ -71,10 +72,12 @@ pub const BROCA_PRUNE_WEIGHT_Q8: i16 = 64;
 pub const BROCA_DEFAULT_MAX_LEN: usize = 10;
 
 /// Single 2nd-order integer motor-syntax transition
-/// `(residual_hash, prev2_token_id, prev_token_id) -> next_token_id`.
+/// `(lang, residual_hash, prev2_token_id, prev_token_id) -> next_token_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrocaSynapse {
+    /// Language context (`Ko` by default for 100% v0.6–v0.7 JSON compatibility).
+    pub lang: LangTag,
     pub residual_hash: u64,
     /// Second-order preceding token context (`t-2`, defaults to `0` for v0.6 JSON compatibility).
     pub prev2_token_id: u64,
@@ -88,6 +91,7 @@ pub struct BrocaSynapse {
 impl Default for BrocaSynapse {
     fn default() -> Self {
         Self {
+            lang: LangTag::Ko,
             residual_hash: 0,
             prev2_token_id: BROCA_EOS_TOKEN_ID,
             prev_token_id: BROCA_EOS_TOKEN_ID,
@@ -103,6 +107,7 @@ impl Default for BrocaSynapse {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrocaTransition {
+    pub lang: LangTag,
     pub residual_hash: u64,
     pub prev2_token_id: u64,
     pub prev_token_id: u64,
@@ -127,10 +132,11 @@ pub struct ClauseSpec {
     pub target_len: usize,
 }
 
-/// 2-Tier Broca upper-layer Clause Plan (`Premise -> Conclusion` residual sequence).
+/// 2-Tier Broca upper-layer Clause Plan (`Premise -> Conclusion` residual sequence) with `LangTag`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ClausePlan {
+    pub lang: LangTag,
     pub clauses: Vec<ClauseSpec>,
     pub combined_torus: MultiEpgTorus,
     pub target_complexity: usize,
@@ -140,6 +146,7 @@ pub struct ClausePlan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BrocaUtterance {
+    pub lang: LangTag,
     pub token_ids: Vec<u64>,
     pub tokens: Vec<String>,
     pub text: String,
@@ -152,6 +159,7 @@ pub struct BrocaUtterance {
 impl Default for BrocaUtterance {
     fn default() -> Self {
         Self {
+            lang: LangTag::Ko,
             token_ids: Vec::new(),
             tokens: Vec::new(),
             text: String::new(),
@@ -248,10 +256,12 @@ pub struct BrocaSleepSummary {
     pub pruned_count: usize,
 }
 
-/// Complete report from one `/talk <문장>` conversational Broca closed-loop turn.
+/// Complete report from one `/talk`, `/talk-ko`, `/talk-en`, or `/translate` Broca closed-loop turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TalkReport {
     pub user_input: String,
+    #[serde(default)]
+    pub target_lang: LangTag,
     pub cycle: CognitiveCycleReport,
     pub clauses_planned: usize,
     pub initial_utterance: String,
@@ -314,6 +324,33 @@ pub fn wernicke_encode_words_offset(words: &[&str], pos_offset: usize) -> MultiE
     wernicke_encode_sequence_offset(&pairs, pos_offset)
 }
 
+/// Encode a target slice of words using learned (potentially cross-lingually aligned) lexicon coordinates.
+pub fn wernicke_encode_words_vocab_offset(
+    words: &[&str],
+    vocab: &Vocab,
+    pos_offset: usize,
+) -> MultiEpgTorus {
+    let pairs: Vec<(u64, TorusCoord)> = words
+        .iter()
+        .filter(|w| !w.trim().is_empty())
+        .map(|w| {
+            let h = LanguageChannel::token_hash(w);
+            let coord = vocab
+                .lexicon
+                .get(&h)
+                .map(|e| e.coord)
+                .unwrap_or_else(|| TorusCoord::from_hash(h));
+            (h, coord)
+        })
+        .collect();
+    wernicke_encode_sequence_offset(&pairs, pos_offset)
+}
+
+/// Encode a target slice of words at offset 0 using learned lexicon coordinates.
+pub fn wernicke_encode_words_vocab(words: &[&str], vocab: &Vocab) -> MultiEpgTorus {
+    wernicke_encode_words_vocab_offset(words, vocab, 0)
+}
+
 /// Pure-integer Q8.8 cosine similarity between two 12-prime coordinates (`-256..=256`).
 pub fn coord_cosine_sim_q8(a: &TorusCoord, b: &TorusCoord) -> i32 {
     let ta = MultiEpgTorus::encode_coord(*a, Gear16::ONE);
@@ -343,7 +380,7 @@ pub struct BrocaArea {
     /// Most recent emitted 1D token sequence text.
     pub last_utterance: String,
     #[serde(skip)]
-    index: HashMap<(u64, u64, u64, u64), usize>,
+    index: HashMap<(u8, u64, u64, u64, u64), usize>,
     #[serde(skip)]
     indexed_len: usize,
 }
@@ -384,13 +421,14 @@ impl BrocaArea {
         }
     }
 
-    /// Rebuild runtime O(1) 2nd-order transition lookup index (called automatically after load/prune).
+    /// Rebuild runtime O(1) 2nd-order bilingual transition lookup index.
     pub fn rebuild_index(&mut self) {
         self.index.clear();
         self.index.reserve(self.motor_syntax_synapses.len());
         for (idx, syn) in self.motor_syntax_synapses.iter().enumerate() {
             self.index.insert(
                 (
+                    syn.lang.code(),
                     syn.residual_hash,
                     syn.prev2_token_id,
                     syn.prev_token_id,
@@ -409,12 +447,18 @@ impl BrocaArea {
         }
     }
 
-    /// Read Q8.8 1st-order motor-syntax weight for `(residual_hash, 0, prev_token_id, next_token_id)`.
+    /// Read Q8.8 1st-order motor-syntax weight for Korean `(residual_hash, 0, prev_token_id, next_token_id)`.
     pub fn lookup_weight(&self, residual_hash: u64, prev_token_id: u64, next_token_id: u64) -> i32 {
-        self.lookup_weight_trigram(residual_hash, BROCA_EOS_TOKEN_ID, prev_token_id, next_token_id)
+        self.lookup_weight_trigram_lang(
+            LangTag::Ko,
+            residual_hash,
+            BROCA_EOS_TOKEN_ID,
+            prev_token_id,
+            next_token_id,
+        )
     }
 
-    /// Read Q8.8 2nd-order motor-syntax weight for `(residual_hash, prev2_token_id, prev_token_id, next_token_id)`.
+    /// Read Q8.8 2nd-order motor-syntax weight for Korean `(residual_hash, prev2, prev, next)`.
     pub fn lookup_weight_trigram(
         &self,
         residual_hash: u64,
@@ -422,8 +466,27 @@ impl BrocaArea {
         prev_token_id: u64,
         next_token_id: u64,
     ) -> i32 {
+        self.lookup_weight_trigram_lang(
+            LangTag::Ko,
+            residual_hash,
+            prev2_token_id,
+            prev_token_id,
+            next_token_id,
+        )
+    }
+
+    /// Read Q8.8 2nd-order bilingual motor-syntax weight for `(lang, residual_hash, prev2, prev, next)`.
+    pub fn lookup_weight_trigram_lang(
+        &self,
+        lang: LangTag,
+        residual_hash: u64,
+        prev2_token_id: u64,
+        prev_token_id: u64,
+        next_token_id: u64,
+    ) -> i32 {
         if self.indexed_len == self.motor_syntax_synapses.len() {
             if let Some(&idx) = self.index.get(&(
+                lang.code(),
                 residual_hash,
                 prev2_token_id,
                 prev_token_id,
@@ -440,7 +503,8 @@ impl BrocaArea {
         self.motor_syntax_synapses
             .iter()
             .find(|s| {
-                s.residual_hash == residual_hash
+                s.lang == lang
+                    && s.residual_hash == residual_hash
                     && s.prev2_token_id == prev2_token_id
                     && s.prev_token_id == prev_token_id
                     && s.next_token_id == next_token_id
@@ -449,7 +513,7 @@ impl BrocaArea {
             .unwrap_or(0)
     }
 
-    /// Update a 1st-order motor-syntax synapse weight with strict Ch24 clamping (`[-1024, 1024]`).
+    /// Update a 1st-order Korean motor-syntax synapse weight with strict Ch24 clamping.
     pub fn update_synapse(
         &mut self,
         residual_hash: u64,
@@ -458,7 +522,8 @@ impl BrocaArea {
         delta_q8: i32,
         increment_hit: bool,
     ) {
-        self.update_synapse_trigram(
+        self.update_synapse_trigram_lang(
+            LangTag::Ko,
             residual_hash,
             BROCA_EOS_TOKEN_ID,
             prev_token_id,
@@ -468,9 +533,32 @@ impl BrocaArea {
         );
     }
 
-    /// Update a 2nd-order trigram motor-syntax synapse weight with strict Ch24 clamping (`[-1024, 1024]`).
+    /// Update a 2nd-order Korean trigram motor-syntax synapse weight with strict Ch24 clamping.
     pub fn update_synapse_trigram(
         &mut self,
+        residual_hash: u64,
+        prev2_token_id: u64,
+        prev_token_id: u64,
+        next_token_id: u64,
+        delta_q8: i32,
+        increment_hit: bool,
+    ) {
+        self.update_synapse_trigram_lang(
+            LangTag::Ko,
+            residual_hash,
+            prev2_token_id,
+            prev_token_id,
+            next_token_id,
+            delta_q8,
+            increment_hit,
+        );
+    }
+
+    /// Update a 2nd-order bilingual trigram motor-syntax synapse weight with strict Ch24 clamping.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_synapse_trigram_lang(
+        &mut self,
+        lang: LangTag,
         residual_hash: u64,
         prev2_token_id: u64,
         prev_token_id: u64,
@@ -482,7 +570,13 @@ impl BrocaArea {
             return;
         }
         self.ensure_index();
-        let key = (residual_hash, prev2_token_id, prev_token_id, next_token_id);
+        let key = (
+            lang.code(),
+            residual_hash,
+            prev2_token_id,
+            prev_token_id,
+            next_token_id,
+        );
         if let Some(&idx) = self.index.get(&key) {
             let s = &mut self.motor_syntax_synapses[idx];
             let next = (s.weight_q8 as i32 + delta_q8)
@@ -509,6 +603,7 @@ impl BrocaArea {
             .clamp(-(BROCA_MAX_WEIGHT_Q8 as i32), BROCA_MAX_WEIGHT_Q8 as i32) as i16;
         let idx = self.motor_syntax_synapses.len();
         self.motor_syntax_synapses.push(BrocaSynapse {
+            lang,
             residual_hash,
             prev2_token_id,
             prev_token_id,
@@ -550,16 +645,26 @@ impl BrocaArea {
     /// Approximate heap memory footprint of [`BrocaArea`] in bytes.
     pub fn approx_memory_bytes(&self) -> usize {
         let syn_bytes = self.motor_syntax_synapses.capacity() * std::mem::size_of::<BrocaSynapse>();
-        let idx_bytes = self.index.capacity() * (std::mem::size_of::<(u64, u64, u64, u64, usize)>() + 8);
+        let idx_bytes = self.index.capacity() * (std::mem::size_of::<(u8, u64, u64, u64, u64, usize)>() + 8);
         std::mem::size_of::<Self>() + syn_bytes + idx_bytes + self.last_utterance.capacity()
     }
 
-    /// Upper-Tier Clause Planner: construct a 1-or-2 clause residual plan (`Premise -> Conclusion`)
-    /// directly from 12-prime [`MultiEpgTorus`] thought representations.
+    /// Upper-Tier Clause Planner (Korean default, v0.7 API).
     pub fn plan_clauses(
         premise_torus: Option<&MultiEpgTorus>,
         conclusion_torus: &MultiEpgTorus,
         target_complexity: usize,
+    ) -> ClausePlan {
+        Self::plan_clauses_for_lang(premise_torus, conclusion_torus, target_complexity, LangTag::Ko)
+    }
+
+    /// Upper-Tier Bilingual Clause Planner: construct a 1-or-2 clause residual plan
+    /// (`Premise -> Conclusion`) directly from 12-prime [`MultiEpgTorus`] thought representations.
+    pub fn plan_clauses_for_lang(
+        premise_torus: Option<&MultiEpgTorus>,
+        conclusion_torus: &MultiEpgTorus,
+        target_complexity: usize,
+        lang: LangTag,
     ) -> ClausePlan {
         let complexity = target_complexity.clamp(BROCA_TARGET_LEN_MIN, BROCA_TARGET_LEN_MAX);
         if let Some(prem) = premise_torus {
@@ -568,6 +673,7 @@ impl BrocaArea {
                 let c2_len = complexity.saturating_sub(c1_len).clamp(3, 6);
                 let combined = MultiEpgTorus::bundle(&[prem.clone(), conclusion_torus.clone()]);
                 return ClausePlan {
+                    lang,
                     clauses: vec![
                         ClauseSpec {
                             role: ClauseRole::Premise,
@@ -588,6 +694,7 @@ impl BrocaArea {
             }
         }
         ClausePlan {
+            lang,
             clauses: vec![ClauseSpec {
                 role: ClauseRole::Conclusion,
                 target_coord: conclusion_torus.dominant_coord(),
@@ -599,9 +706,7 @@ impl BrocaArea {
         }
     }
 
-    /// Upper-Tier Clause Planner from an ordered sequence of conceptual words:
-    /// decomposes longer causal/compound thoughts (`>= 7` tokens) into `Premise -> Conclusion`
-    /// clause residuals on the 12-prime torus while preserving exact global positional alignment.
+    /// Upper-Tier Clause Planner from an ordered sequence of Korean words (v0.7 API).
     pub fn plan_clauses_from_words(words: &[&str]) -> ClausePlan {
         let clean: Vec<&str> = words
             .iter()
@@ -617,7 +722,6 @@ impl BrocaArea {
             .clamp(BROCA_TARGET_LEN_MIN, BROCA_TARGET_LEN_MAX);
 
         if clean.len() >= 7 {
-            // Split naturally around midpoint (or right after a causal pivot token if present in middle).
             let mut split = clean.len() / 2;
             for (idx, &w) in clean.iter().enumerate() {
                 if (2..clean.len().saturating_sub(2)).contains(&idx)
@@ -630,6 +734,7 @@ impl BrocaArea {
             let c1_torus = wernicke_encode_words_offset(&clean[..split], 0);
             let c2_torus = wernicke_encode_words_offset(&clean[split..], split);
             ClausePlan {
+                lang: LangTag::Ko,
                 clauses: vec![
                     ClauseSpec {
                         role: ClauseRole::Premise,
@@ -649,6 +754,7 @@ impl BrocaArea {
             }
         } else {
             ClausePlan {
+                lang: LangTag::Ko,
                 clauses: vec![ClauseSpec {
                     role: ClauseRole::Conclusion,
                     target_coord: combined_torus.dominant_coord(),
@@ -661,8 +767,89 @@ impl BrocaArea {
         }
     }
 
-    /// Serialize a single 12-prime target coordinate `target` into a 1D token sequence
-    /// using learned 2nd-order motor-syntax synapses + deterministic integer `Token Babbling`.
+    /// Upper-Tier Bilingual Clause Planner using learned cross-lingually aligned lexicon coordinates.
+    pub fn plan_clauses_from_words_for_lang(
+        words: &[&str],
+        vocab: &Vocab,
+        lang: LangTag,
+    ) -> ClausePlan {
+        let clean: Vec<&str> = words
+            .iter()
+            .copied()
+            .filter(|w| !w.trim().is_empty())
+            .collect();
+        if clean.is_empty() {
+            return ClausePlan {
+                lang,
+                ..ClausePlan::default()
+            };
+        }
+        let combined_torus = wernicke_encode_words_vocab(&clean, vocab);
+        let complexity = clean
+            .len()
+            .clamp(BROCA_TARGET_LEN_MIN, BROCA_TARGET_LEN_MAX);
+
+        if clean.len() >= 7 {
+            let mut split = clean.len() / 2;
+            for (idx, &w) in clean.iter().enumerate() {
+                if (2..clean.len().saturating_sub(2)).contains(&idx)
+                    && matches!(
+                        w,
+                        "때문에"
+                            | "따라서"
+                            | "이므로"
+                            | "이면"
+                            | "그리고"
+                            | "으로"
+                            | "because"
+                            | "therefore"
+                            | "and"
+                            | "so"
+                            | "when"
+                            | "if"
+                    )
+                {
+                    split = idx + 1;
+                    break;
+                }
+            }
+            let c1_torus = wernicke_encode_words_vocab_offset(&clean[..split], vocab, 0);
+            let c2_torus = wernicke_encode_words_vocab_offset(&clean[split..], vocab, split);
+            ClausePlan {
+                lang,
+                clauses: vec![
+                    ClauseSpec {
+                        role: ClauseRole::Premise,
+                        target_coord: c1_torus.dominant_coord(),
+                        target_torus: c1_torus,
+                        target_len: split,
+                    },
+                    ClauseSpec {
+                        role: ClauseRole::Conclusion,
+                        target_coord: c2_torus.dominant_coord(),
+                        target_torus: c2_torus,
+                        target_len: clean.len().saturating_sub(split).max(2),
+                    },
+                ],
+                combined_torus,
+                target_complexity: complexity,
+            }
+        } else {
+            ClausePlan {
+                lang,
+                clauses: vec![ClauseSpec {
+                    role: ClauseRole::Conclusion,
+                    target_coord: combined_torus.dominant_coord(),
+                    target_torus: combined_torus.clone(),
+                    target_len: clean.len().clamp(3, BROCA_TARGET_LEN_MAX),
+                }],
+                combined_torus,
+                target_complexity: complexity,
+            }
+        }
+    }
+
+    /// Serialize a single 12-prime target coordinate `target` into a Korean 1D token sequence.
     pub fn emit_sequence(
         &mut self,
         target: &TorusCoord,
@@ -670,21 +857,45 @@ impl BrocaArea {
         babble_rate_q8: i32,
         max_len: usize,
     ) -> BrocaUtterance {
+        self.emit_sequence_in_lang(target, LangTag::Ko, vocab, babble_rate_q8, max_len)
+    }
+
+    /// Serialize a single 12-prime target coordinate `target` in the specified `lang` (`Ko`/`En`).
+    pub fn emit_sequence_in_lang(
+        &mut self,
+        target: &TorusCoord,
+        lang: LangTag,
+        vocab: &Vocab,
+        babble_rate_q8: i32,
+        max_len: usize,
+    ) -> BrocaUtterance {
         let target_torus = MultiEpgTorus::encode_coord(*target, Gear16::ONE);
-        let seed =
-            fnv1a_64(&target.phases) ^ self.total_utterances.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let seed = fnv1a_64(&target.phases)
+            ^ ((lang.code() as u64).wrapping_mul(0x517c_c1b7_2722_0a95))
+            ^ self.total_utterances.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         let mut rng = SplitMix64::new(seed);
         let mut local_trace = EligibilityTrace::default();
-        self.emit_sequence_with_torus(
-            target,
-            &target_torus,
+        let cap = max_len.clamp(1, 16);
+        let plan = ClausePlan {
+            lang,
+            clauses: vec![ClauseSpec {
+                role: ClauseRole::Conclusion,
+                target_coord: *target,
+                target_torus,
+                target_len: cap,
+            }],
+            combined_torus: MultiEpgTorus::encode_coord(*target, Gear16::ONE),
+            target_complexity: cap.clamp(BROCA_TARGET_LEN_MIN, BROCA_TARGET_LEN_MAX),
+        };
+        self.emit_clause_plan(
+            &plan,
             vocab,
             None,
             &mut rng,
             &mut local_trace,
             self.total_utterances,
             babble_rate_q8,
-            max_len,
+            cap,
         )
     }
 
@@ -705,6 +916,7 @@ impl BrocaArea {
     ) -> BrocaUtterance {
         let cap = max_len.clamp(1, 16);
         let plan = ClausePlan {
+            lang: LangTag::Ko,
             clauses: vec![ClauseSpec {
                 role: ClauseRole::Conclusion,
                 target_coord: *target_coord,
@@ -717,10 +929,11 @@ impl BrocaArea {
         self.emit_clause_plan(&plan, vocab, synapses_opt, rng, trace, tick, babble_rate_q8, cap)
     }
 
-    /// 2-Tier Broca Motor Emission:
+    /// 2-Tier Bilingual Broca Motor Emission:
     /// Walks each planned clause (`Premise -> Conclusion`) in `plan`, consulting 2nd-order
-    /// `(clause_key, prev2, prev) -> next` Broca motor-syntax synapses + L2 prior + arcuate
+    /// `(lang, clause_key, prev2, prev) -> next` Broca motor-syntax synapses + L2 prior + arcuate
     /// semantic residual projection + integer babble noise — with ZERO hardcoded grammar rules.
+    /// Automatically uses an exact O(12·V) CRT + Wernicke shortlist when vocab exceeds 256 tokens.
     #[allow(clippy::too_many_arguments)]
     pub fn emit_clause_plan(
         &mut self,
@@ -736,14 +949,29 @@ impl BrocaArea {
         self.ensure_index();
         let cap = max_total_len.clamp(1, 16);
         let babble = babble_rate_q8.clamp(0, 512);
+        let lang = plan.lang;
 
         let mut candidates: Vec<(u64, &str, TorusCoord)> = vocab
             .lexicon
             .values()
-            .filter(|e| !e.text.trim().is_empty())
+            .filter(|e| {
+                !e.text.trim().is_empty()
+                    && (lang == LangTag::Mixed
+                        || e.lang_tag == lang
+                        || e.lang_tag == LangTag::Mixed)
+            })
             .map(|e| (e.hash, e.text.as_str(), e.coord))
             .collect();
+        if candidates.is_empty() {
+            candidates = vocab
+                .lexicon
+                .values()
+                .filter(|e| !e.text.trim().is_empty())
+                .map(|e| (e.hash, e.text.as_str(), e.coord))
+                .collect();
+        }
         candidates.sort_by_key(|a| a.0);
+        let use_shortlist = candidates.len() > 256;
 
         let clauses_planned = plan.clauses.len().max(1);
         let mut token_ids = Vec::with_capacity(cap);
@@ -767,6 +995,28 @@ impl BrocaArea {
                 clause
                     .target_len
                     .clamp(2, cap.saturating_sub(token_ids.len() + 2).max(2))
+            };
+
+            // For large vocabularies (> 256), compute top-96 CRT-aligned candidates for this clause once.
+            let clause_crt_top: Vec<(u64, &str, TorusCoord)> = if use_shortlist {
+                let target_for_clause = if is_last_clause && plan.clauses.len() == 1 {
+                    &plan.combined_torus
+                } else {
+                    &clause.target_torus
+                };
+                let mut scored: Vec<(i32, usize)> = candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, &(_, _, c))| (crt_ring_energy(target_for_clause, &c), idx))
+                    .collect();
+                scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                scored
+                    .into_iter()
+                    .take(96)
+                    .map(|(_, idx)| candidates[idx])
+                    .collect()
+            } else {
+                Vec::new()
             };
 
             let mut clause_emitted_pairs: Vec<(u64, TorusCoord)> =
@@ -801,26 +1051,35 @@ impl BrocaArea {
                         .combined_torus
                         .similarity_q8(&emitted_global)
                         .raw() as i32;
-                    let eos_tri_spec = self.lookup_weight_trigram(
+                    let eos_tri_spec = self.lookup_weight_trigram_lang(
+                        lang,
                         clause_key,
                         prev2_id,
                         prev_id,
                         BROCA_EOS_TOKEN_ID,
                     );
-                    let eos_bi_spec = self.lookup_weight_trigram(
+                    let eos_bi_spec = self.lookup_weight_trigram_lang(
+                        lang,
                         clause_key,
                         BROCA_EOS_TOKEN_ID,
                         prev_id,
                         BROCA_EOS_TOKEN_ID,
                     ) / 2;
                     let eos_tri_gen = if prev_id != BROCA_EOS_TOKEN_ID {
-                        (self.lookup_weight_trigram(0, prev2_id, prev_id, BROCA_EOS_TOKEN_ID) * 3)
+                        (self.lookup_weight_trigram_lang(
+                            lang,
+                            0,
+                            prev2_id,
+                            prev_id,
+                            BROCA_EOS_TOKEN_ID,
+                        ) * 3)
                             / 4
                     } else {
                         0
                     };
                     let eos_bi_gen = if prev_id != BROCA_EOS_TOKEN_ID {
-                        self.lookup_weight_trigram(
+                        self.lookup_weight_trigram_lang(
+                            lang,
                             0,
                             BROCA_EOS_TOKEN_ID,
                             prev_id,
@@ -838,7 +1097,6 @@ impl BrocaArea {
                         + residual_done_bonus
                         + eos_noise
                 } else if !is_last_clause && clause_emitted_pairs.len() >= 2 {
-                    // Clause boundary handoff once Premise clause has reached high local coverage.
                     let local_sim = active_target.similarity_q8(&emitted_local).raw() as i32;
                     if local_sim >= 224 {
                         240
@@ -849,23 +1107,85 @@ impl BrocaArea {
                     i32::MIN / 2
                 };
 
+                // Build per-step candidate slice (exact full scan for vocab <= 256, fast shortlist for vocab > 256).
+                let step_shortlist: Vec<(u64, &str, TorusCoord)> = if use_shortlist {
+                    let mut seen: HashSet<u64> = HashSet::with_capacity(160);
+                    let mut list: Vec<(u64, &str, TorusCoord)> = Vec::with_capacity(160);
+                    for &item in &clause_crt_top {
+                        if seen.insert(item.0) {
+                            list.push(item);
+                        }
+                    }
+                    let p2_u32 = to_wernicke_id(prev2_id);
+                    let p1_u32 = to_wernicke_id(prev_id);
+                    for (h, _) in vocab
+                        .predicted_continuations_for_lang(p2_u32, p1_u32, lang)
+                        .into_iter()
+                        .take(48)
+                    {
+                        if h != BROCA_EOS_TOKEN_ID && seen.insert(h) {
+                            if let Some(e) = vocab.lexicon.get(&h) {
+                                if lang == LangTag::Mixed
+                                    || e.lang_tag == lang
+                                    || e.lang_tag == LangTag::Mixed
+                                {
+                                    list.push((e.hash, e.text.as_str(), e.coord));
+                                }
+                            }
+                        }
+                    }
+                    if let Some(syn) = synapses_opt {
+                        if prev_id != BROCA_EOS_TOKEN_ID {
+                            for edge in syn.outgoing_sorted(LayerId::L2Concept, prev_id).into_iter().take(24) {
+                                if seen.insert(edge.dst_key) {
+                                    if let Some(e) = vocab.lexicon.get(&edge.dst_key) {
+                                        if lang == LangTag::Mixed
+                                            || e.lang_tag == lang
+                                            || e.lang_tag == LangTag::Mixed
+                                        {
+                                            list.push((e.hash, e.text.as_str(), e.coord));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    list
+                } else {
+                    Vec::new()
+                };
+                let eval_slice: &[(u64, &str, TorusCoord)] = if use_shortlist {
+                    &step_shortlist
+                } else {
+                    &candidates
+                };
+
                 let depth = ((global_pos % 10) + 1) as u8;
-                for &(cand_id, cand_text, cand_coord) in &candidates {
-                    let syn_tri_spec =
-                        self.lookup_weight_trigram(clause_key, prev2_id, prev_id, cand_id);
-                    let syn_bi_spec = self.lookup_weight_trigram(
+                for &(cand_id, cand_text, cand_coord) in eval_slice {
+                    let syn_tri_spec = self.lookup_weight_trigram_lang(
+                        lang, clause_key, prev2_id, prev_id, cand_id,
+                    );
+                    let syn_bi_spec = self.lookup_weight_trigram_lang(
+                        lang,
                         clause_key,
                         BROCA_EOS_TOKEN_ID,
                         prev_id,
                         cand_id,
                     ) / 2;
                     let syn_tri_gen = if prev_id != BROCA_EOS_TOKEN_ID {
-                        (self.lookup_weight_trigram(0, prev2_id, prev_id, cand_id) * 3) / 4
+                        (self.lookup_weight_trigram_lang(lang, 0, prev2_id, prev_id, cand_id) * 3)
+                            / 4
                     } else {
                         0
                     };
                     let syn_bi_gen = if prev_id != BROCA_EOS_TOKEN_ID {
-                        self.lookup_weight_trigram(0, BROCA_EOS_TOKEN_ID, prev_id, cand_id) / 3
+                        self.lookup_weight_trigram_lang(
+                            lang,
+                            0,
+                            BROCA_EOS_TOKEN_ID,
+                            prev_id,
+                            cand_id,
+                        ) / 3
                     } else {
                         0
                     };
@@ -874,8 +1194,6 @@ impl BrocaArea {
                         .map(|e| (e.weight.raw() as i32) / 8)
                         .unwrap_or(0);
 
-                    // Arcuate semantic projection against remaining clause torus residual AND
-                    // 12-prime CRT Coherent Coincidence check on the active clause target torus.
                     let lex_torus = MultiEpgTorus::encode_coord(cand_coord, Gear16::from_raw(192));
                     let pos_torus = MultiEpgTorus::encode_coord(
                         cand_coord.permute_depth(depth),
@@ -885,9 +1203,6 @@ impl BrocaArea {
                     let sem_align = (residual.dot(&cand_torus) / 5120).clamp(-224, 320) as i32;
                     let coherent_rings = crt_coherent_rings(active_target, &cand_coord, 96);
 
-                    // 12-Prime CRT Semantic Resonance Gate:
-                    // A token genuinely active in `active_target` fires coherently on >= 10/12 prime rings;
-                    // unrelated off-topic phrases cannot hijack novel thoughts via general syntax momentum!
                     let gen_syntax = syn_tri_gen + syn_bi_gen;
                     let gated_gen_syntax = if coherent_rings >= 10 {
                         gen_syntax.clamp(-256, 320)
@@ -900,7 +1215,6 @@ impl BrocaArea {
                         0
                     };
 
-                    // Absolute refractory penalty on immediate repeat ("달 달"); softer penalty on earlier reuse.
                     let repeat_penalty = if cand_id == prev_id {
                         -384
                     } else if clause_emitted_pairs.iter().any(|&(id, _)| id == cand_id) {
@@ -933,6 +1247,7 @@ impl BrocaArea {
                 if best_id == BROCA_EOS_TOKEN_ID {
                     if is_last_clause {
                         let tr = BrocaTransition {
+                            lang,
                             residual_hash: clause_key,
                             prev2_token_id: prev2_id,
                             prev_token_id: prev_id,
@@ -953,6 +1268,7 @@ impl BrocaArea {
                 }
 
                 let tr = BrocaTransition {
+                    lang,
                     residual_hash: clause_key,
                     prev2_token_id: prev2_id,
                     prev_token_id: prev_id,
@@ -988,6 +1304,7 @@ impl BrocaArea {
                 .map(|t| t.residual_hash)
                 .unwrap_or_else(|| fnv1a_64(&plan.combined_torus.dominant_coord().phases));
             transitions.push(BrocaTransition {
+                lang,
                 residual_hash: last_key,
                 prev2_token_id: prev2_id,
                 prev_token_id: prev_id,
@@ -1000,6 +1317,7 @@ impl BrocaArea {
         self.last_utterance = text.clone();
 
         BrocaUtterance {
+            lang,
             token_ids,
             tokens,
             text,
@@ -1060,9 +1378,10 @@ impl BrocaArea {
             .similarity_q8(&reconstructed_torus)
             .raw() as i32;
 
-        // Pure-integer Wernicke syntactic fluency axis (`0..=256`).
-        let fluency_q8 = if !vocab.word_bigrams.is_empty() {
-            vocab.score_syntactic_fluency_hashes_q8(&utterance.token_ids)
+        // Pure-integer language-specific Wernicke syntactic fluency axis (`0..=256`).
+        let lang = utterance.lang;
+        let fluency_q8 = if vocab.has_syntax_tables_for_lang(lang) {
+            vocab.score_syntactic_fluency_hashes_q8_for_lang(&utterance.token_ids, lang)
         } else {
             // Fallback for bare legacy unit callers that never observed syntax sentences:
             // score purely from existing L2 concept bigrams.
@@ -1160,7 +1479,8 @@ impl BrocaArea {
             } else {
                 -((ppl1_q8 * decay_num) / 20)
             };
-            self.update_synapse_trigram(
+            self.update_synapse_trigram_lang(
+                tr.lang,
                 tr.residual_hash,
                 tr.prev2_token_id,
                 tr.prev_token_id,
@@ -1168,7 +1488,8 @@ impl BrocaArea {
                 delta,
                 pam_q8 > 0,
             );
-            self.update_synapse_trigram(
+            self.update_synapse_trigram_lang(
+                tr.lang,
                 tr.residual_hash,
                 BROCA_EOS_TOKEN_ID,
                 tr.prev_token_id,
@@ -1176,10 +1497,11 @@ impl BrocaArea {
                 delta / 2,
                 pam_q8 > 0,
             );
-            // Train residual-agnostic 2nd-order & 1st-order Korean syntax ONLY when `prev != BOS`
+            // Train residual-agnostic 2nd-order & 1st-order syntax ONLY when `prev != BOS`
             // so no single concept's starter word hijacks unrelated target concepts.
             if tr.prev_token_id != BROCA_EOS_TOKEN_ID {
-                self.update_synapse_trigram(
+                self.update_synapse_trigram_lang(
+                    tr.lang,
                     0,
                     tr.prev2_token_id,
                     tr.prev_token_id,
@@ -1187,7 +1509,8 @@ impl BrocaArea {
                     (delta * 3) / 4,
                     pam_q8 > 0,
                 );
-                self.update_synapse_trigram(
+                self.update_synapse_trigram_lang(
+                    tr.lang,
                     0,
                     BROCA_EOS_TOKEN_ID,
                     tr.prev_token_id,
@@ -1201,8 +1524,8 @@ impl BrocaArea {
         updated
     }
 
-    /// Dual-Reward + Arcuate Fasciculus predictive-coding transition trainer:
-    /// - Reinforces Wernicke-fluent transitions with `PAM`
+    /// Dual-Reward + Arcuate Fasciculus predictive-coding transition trainer (bilingual KO/EN):
+    /// - Reinforces language-specific Wernicke-fluent transitions with `PAM`
     /// - Suppresses ungrammatical jumps (`step_fluency == 0`) with local `PPL1`
     /// - Projects Wernicke's corpus-learned expected continuation (when aligned with `target_torus`)
     ///   back into Broca's 2nd-order motor-syntax synapses (zero hardcoded grammar rules).
@@ -1218,7 +1541,8 @@ impl BrocaArea {
         if transitions.is_empty() {
             return 0;
         }
-        if vocab.word_bigrams.is_empty() {
+        let lang = transitions[0].lang;
+        if !vocab.has_syntax_tables_for_lang(lang) {
             return self.reinforce_transitions(transitions, pam_q8, ppl1_q8);
         }
 
@@ -1229,20 +1553,13 @@ impl BrocaArea {
             let p2 = to_wernicke_id(tr.prev2_token_id);
             let p1 = to_wernicke_id(tr.prev_token_id);
             let nx = to_wernicke_id(tr.next_token_id);
-            let step_fluency = vocab.score_transition_q8(p2, p1, nx);
-            // Only apply Wernicke syntactic PPL1 when `p1` actually has learned Korean outgoing
-            // transitions (unseen symbolic math/physics tokens like `6*x` use pure PAM/PPL1).
-            let p1_has_syntax_prior = p1 != WERNICKE_BOUNDARY_ID
-                && vocab.token_out_totals.get(&p1).copied().unwrap_or(0) > 0;
-            let bos_target_has_syntax_prior = p1 == WERNICKE_BOUNDARY_ID
-                && nx != WERNICKE_BOUNDARY_ID
-                && vocab.token_freq_u32.get(&nx).copied().unwrap_or(0) > 0;
+            let step_fluency = vocab.score_transition_q8_for_lang(p2, p1, nx, tr.lang);
+            let has_syntax_prior = vocab.has_syntax_prior_for_lang(p1, nx, tr.lang);
 
             let dist_from_end = (n - 1 - i) as i32;
             let decay_num = (8 - dist_from_end.min(6)).max(2);
 
-            if step_fluency >= 104 || (!p1_has_syntax_prior && !bos_target_has_syntax_prior) {
-                // Locally fluent Korean transition OR symbolic math/physics token outside prose grammar.
+            if step_fluency >= 104 || !has_syntax_prior {
                 let delta = if step_fluency >= 104 {
                     if pam_q8 > 0 {
                         ((pam_q8 * decay_num) / 14) + (step_fluency / 12)
@@ -1255,7 +1572,8 @@ impl BrocaArea {
                     -((ppl1_q8 * decay_num) / 20)
                 };
                 let inc_hit = delta > 0;
-                self.update_synapse_trigram(
+                self.update_synapse_trigram_lang(
+                    tr.lang,
                     tr.residual_hash,
                     tr.prev2_token_id,
                     tr.prev_token_id,
@@ -1263,7 +1581,8 @@ impl BrocaArea {
                     delta,
                     inc_hit,
                 );
-                self.update_synapse_trigram(
+                self.update_synapse_trigram_lang(
+                    tr.lang,
                     tr.residual_hash,
                     BROCA_EOS_TOKEN_ID,
                     tr.prev_token_id,
@@ -1272,7 +1591,8 @@ impl BrocaArea {
                     inc_hit,
                 );
                 if tr.prev_token_id != BROCA_EOS_TOKEN_ID {
-                    self.update_synapse_trigram(
+                    self.update_synapse_trigram_lang(
+                        tr.lang,
                         0,
                         tr.prev2_token_id,
                         tr.prev_token_id,
@@ -1280,7 +1600,8 @@ impl BrocaArea {
                         (delta * 3) / 4,
                         inc_hit,
                     );
-                    self.update_synapse_trigram(
+                    self.update_synapse_trigram_lang(
+                        tr.lang,
                         0,
                         BROCA_EOS_TOKEN_ID,
                         tr.prev_token_id,
@@ -1291,9 +1612,9 @@ impl BrocaArea {
                 }
                 updated += 1;
             } else {
-                // High Wernicke syntactic prediction error -> suppress broken jump via local PPL1!
                 let suppress = -((ppl1_q8.max(128) * decay_num) / 16).clamp(24, 96);
-                self.update_synapse_trigram(
+                self.update_synapse_trigram_lang(
+                    tr.lang,
                     tr.residual_hash,
                     tr.prev2_token_id,
                     tr.prev_token_id,
@@ -1302,7 +1623,8 @@ impl BrocaArea {
                     false,
                 );
                 if tr.prev_token_id != BROCA_EOS_TOKEN_ID {
-                    self.update_synapse_trigram(
+                    self.update_synapse_trigram_lang(
+                        tr.lang,
                         0,
                         tr.prev2_token_id,
                         tr.prev_token_id,
@@ -1313,10 +1635,7 @@ impl BrocaArea {
                 }
                 updated += 1;
 
-                // Arcuate Fasciculus auditory prediction-error rehearsal:
-                // Find the corpus-predicted continuation leaving `(p2, p1)` that best aligns with `target_torus`
-                // (or bridges in 1 hop to a token aligned with `target_torus`).
-                let conts = vocab.predicted_continuations(p2, p1);
+                let conts = vocab.predicted_continuations_for_lang(p2, p1, tr.lang);
                 let mut best_correction: Option<(u64, Option<u64>, i32)> = None;
                 for (cand_h, cand_flu) in conts.into_iter().take(24) {
                     if cand_h == tr.next_token_id {
@@ -1332,11 +1651,13 @@ impl BrocaArea {
                         continue;
                     }
                     let cand_align = token_torus_alignment(target_torus, vocab, cand_h);
-                    // 1-hop lookahead through Wernicke transitions to see if `cand_h` bridges cleanly
-                    // (e.g. content -> particle -> next content word in `target_torus`)!
                     let cand_u32 = token_id_from_hash(cand_h);
                     let mut best_hop: Option<(u64, i32)> = None;
-                    for (hop_h, hop_flu) in vocab.predicted_continuations(p1, cand_u32).into_iter().take(12) {
+                    for (hop_h, hop_flu) in vocab
+                        .predicted_continuations_for_lang(p1, cand_u32, tr.lang)
+                        .into_iter()
+                        .take(12)
+                    {
                         if hop_h == BROCA_EOS_TOKEN_ID {
                             continue;
                         }
@@ -1361,7 +1682,8 @@ impl BrocaArea {
 
                 if let Some((corr_h, bridge_next_opt, _)) = best_correction {
                     let nudge = 48;
-                    self.update_synapse_trigram(
+                    self.update_synapse_trigram_lang(
+                        tr.lang,
                         tr.residual_hash,
                         tr.prev2_token_id,
                         tr.prev_token_id,
@@ -1369,7 +1691,8 @@ impl BrocaArea {
                         nudge,
                         true,
                     );
-                    self.update_synapse_trigram(
+                    self.update_synapse_trigram_lang(
+                        tr.lang,
                         tr.residual_hash,
                         BROCA_EOS_TOKEN_ID,
                         tr.prev_token_id,
@@ -1378,7 +1701,8 @@ impl BrocaArea {
                         true,
                     );
                     if tr.prev_token_id != BROCA_EOS_TOKEN_ID {
-                        self.update_synapse_trigram(
+                        self.update_synapse_trigram_lang(
+                            tr.lang,
                             0,
                             tr.prev2_token_id,
                             tr.prev_token_id,
@@ -1386,7 +1710,8 @@ impl BrocaArea {
                             (nudge * 2) / 3,
                             true,
                         );
-                        self.update_synapse_trigram(
+                        self.update_synapse_trigram_lang(
+                            tr.lang,
                             0,
                             BROCA_EOS_TOKEN_ID,
                             tr.prev_token_id,
@@ -1397,10 +1722,10 @@ impl BrocaArea {
                     }
                     updated += 1;
 
-                    // Also prime the 1-hop bridge transition `(prev, corr -> bridge_next)` in 2nd-order memory!
                     if let Some(bridge_h) = bridge_next_opt {
                         if corr_h != BROCA_EOS_TOKEN_ID {
-                            self.update_synapse_trigram(
+                            self.update_synapse_trigram_lang(
+                                tr.lang,
                                 tr.residual_hash,
                                 tr.prev_token_id,
                                 corr_h,
@@ -1408,7 +1733,8 @@ impl BrocaArea {
                                 36,
                                 true,
                             );
-                            self.update_synapse_trigram(
+                            self.update_synapse_trigram_lang(
+                                tr.lang,
                                 0,
                                 tr.prev_token_id,
                                 corr_h,
@@ -1468,6 +1794,16 @@ fn crt_coherent_rings(torus: &MultiEpgTorus, coord: &TorusCoord, min_raw: i16) -
         }
     }
     hits
+}
+
+/// Zero-allocation O(12) integer ring energy probe for fast large-vocabulary candidate shortlisting.
+#[inline]
+fn crt_ring_energy(torus: &MultiEpgTorus, coord: &TorusCoord) -> i32 {
+    let mut sum = 0i32;
+    for (&off, &phase) in RING_OFFSETS.iter().zip(coord.phases.iter()) {
+        sum += torus.bins[off + (phase as usize)].raw() as i32;
+    }
+    sum
 }
 
 #[inline]
@@ -1650,6 +1986,7 @@ pub fn ensure_korean_grounding(brain: &mut GearCortex) -> Vec<(String, Vec<Strin
                     count: 2,
                     familiarity: Gear16::HALF,
                     consolidated: false,
+                    lang_tag: BilingualTokenizer::detect_token_lang(w),
                 });
             }
             let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
@@ -1670,6 +2007,7 @@ pub fn ensure_korean_grounding(brain: &mut GearCortex) -> Vec<(String, Vec<Strin
                 count: 2,
                 familiarity: Gear16::HALF,
                 consolidated: false,
+                lang_tag: BilingualTokenizer::detect_token_lang(w),
             });
         }
         let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
@@ -1908,6 +2246,7 @@ pub fn run_referential_game(
                         count: 2,
                         familiarity: Gear16::HALF,
                         consolidated: false,
+                        lang_tag: BilingualTokenizer::detect_token_lang(w),
                     });
             }
             (label, words, plan, key)
@@ -2239,6 +2578,7 @@ pub fn talk_with_broca(brain: &mut GearCortex, user_input: &str) -> TalkReport {
 
     TalkReport {
         user_input: trimmed.to_string(),
+        target_lang: plan.lang,
         cycle,
         clauses_planned: plan.clauses.len().max(1),
         initial_utterance,
@@ -2254,6 +2594,653 @@ pub fn talk_with_broca(brain: &mut GearCortex, user_input: &str) -> TalkReport {
         ppl1_q8: final_sl.ppl1_q8,
         all_ch24_stable,
     }
+}
+
+/// Compact default English syntax grounding seed (used only if English Broca runs before corpus ingest).
+pub const DEFAULT_ENGLISH_GROUNDING: &[&str] = &[
+    "momentum is conserved when no external force acts",
+    "the moon pulls the ocean and creates waves",
+    "an apple is a sweet fruit from a tree",
+    "sunlight helps plants produce oxygen in the forest",
+    "water becomes ice when the temperature drops",
+    "rain falls from heavy clouds onto the earth",
+    "energy changes form and stays conserved",
+    "sleep organizes memory and keeps core knowledge",
+];
+
+/// Speak directly from a 12-prime torus coordinate `target` in the requested language (`Ko` / `En`)
+/// via bilingual Broca motor-syntax emission + Dual-Reward self-listening + 1x Self-Repair.
+pub fn speak_in_lang(
+    brain: &mut GearCortex,
+    target: &TorusCoord,
+    lang: LangTag,
+) -> SelfListenOutcome {
+    ensure_lang_syntax_ready(brain, lang);
+    let plan = build_plan_from_coord_for_lang(brain, target, lang);
+    let max_len = plan
+        .target_complexity
+        .clamp(BROCA_TARGET_LEN_MIN, BROCA_TARGET_LEN_MAX);
+
+    brain.cortex.tick = brain.cortex.tick.saturating_add(1);
+    let tick1 = brain.cortex.tick;
+    let draft1 = brain.broca.emit_clause_plan(
+        &plan,
+        &brain.lang,
+        Some(&brain.cortex.synapses),
+        &mut brain.rng,
+        &mut brain.cortex.trace,
+        tick1,
+        10,
+        max_len,
+    );
+    let sl1 = brain.broca.self_listen_step_with_complexity(
+        &plan.combined_torus,
+        draft1,
+        &brain.lang,
+        &mut brain.cortex,
+        plan.target_complexity,
+    );
+
+    let needs_repair = !sl1.passed
+        || sl1.fluency_q8 < BROCA_SELF_REPAIR_FLUENCY_Q8
+        || sl1.fidelity_q8 < BROCA_SELF_REPAIR_FIDELITY_Q8;
+    if needs_repair {
+        brain.broca.total_self_repairs = brain.broca.total_self_repairs.saturating_add(1);
+        brain.cortex.tick = brain.cortex.tick.saturating_add(1);
+        let tick2 = brain.cortex.tick;
+        let draft2 = brain.broca.emit_clause_plan(
+            &plan,
+            &brain.lang,
+            Some(&brain.cortex.synapses),
+            &mut brain.rng,
+            &mut brain.cortex.trace,
+            tick2,
+            2,
+            max_len,
+        );
+        let sl2 = brain.broca.self_listen_step_with_complexity(
+            &plan.combined_torus,
+            draft2,
+            &brain.lang,
+            &mut brain.cortex,
+            plan.target_complexity,
+        );
+        if sl2.net_reward_q8 >= sl1.net_reward_q8 {
+            return sl2;
+        }
+    }
+    sl1
+}
+
+/// Dual-Reward bilingual babble training specifically for `lang` (`Ko` or `En`), sourcing targets
+/// from ingested `[Parallel]` / `[Syntax]` CA3 engrams (falling back to compact built-in seeds).
+pub fn babble_train_for_lang(
+    brain: &mut GearCortex,
+    rounds: u32,
+    lang: LangTag,
+) -> BabbleTrainReport {
+    ensure_lang_syntax_ready(brain, lang);
+    let effective_rounds = rounds.max(8);
+
+    // Collect grounded target clauses in `lang` from CA3 `[Parallel]` / `[Syntax]` engrams first.
+    let mut targets: Vec<(String, ClausePlan)> = Vec::new();
+    for engram in brain.hippocampus_ca3.engrams.iter().rev() {
+        if targets.len() >= 10 {
+            break;
+        }
+        if let Some(body) = engram.payload_summary.strip_prefix("[Parallel] ") {
+            if let Some((ko_s, en_s)) = body.split_once(" ||| ") {
+                let raw = match lang {
+                    LangTag::En => en_s.trim(),
+                    LangTag::Ko | LangTag::Mixed => ko_s.trim(),
+                };
+                let tok = brain.lang.tokenizer.tokenize_readonly(raw, Some(lang));
+                if tok.tokens.len() >= 3 {
+                    let refs: Vec<&str> = tok.tokens.iter().map(|s| s.as_str()).collect();
+                    let plan = BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, lang);
+                    targets.push((tok.tokens.join(" "), plan));
+                }
+            }
+        } else if lang == LangTag::Ko {
+            if let Some(body) = engram.payload_summary.strip_prefix("[Syntax] ") {
+                let words: Vec<&str> = body.split_whitespace().collect();
+                if words.len() >= 3 {
+                    let plan =
+                        BrocaArea::plan_clauses_from_words_for_lang(&words, &brain.lang, LangTag::Ko);
+                    targets.push((body.to_string(), plan));
+                }
+            }
+        }
+    }
+
+    if targets.is_empty() {
+        let seeds: &[&str] = match lang {
+            LangTag::En => DEFAULT_ENGLISH_GROUNDING,
+            LangTag::Ko | LangTag::Mixed => DEFAULT_KOREAN_GROUNDING,
+        };
+        for &sent in seeds {
+            let tok = brain.lang.tokenizer.tokenize_readonly(sent, Some(lang));
+            let refs: Vec<&str> = tok.tokens.iter().map(|s| s.as_str()).collect();
+            let plan = BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, lang);
+            targets.push((tok.tokens.join(" "), plan));
+        }
+    }
+
+    let target_count = targets.len().max(1);
+    let half = (effective_rounds / 2).max(1);
+    let showcase_target = targets[0].0.clone();
+    let mut early_sample_utt = String::new();
+    let mut late_sample_utt = String::new();
+
+    let mut early_fid_sum: i64 = 0;
+    let mut early_flu_sum: i64 = 0;
+    let mut early_len_sum: i64 = 0;
+    let mut early_gram_hits: u32 = 0;
+    let mut early_n: u32 = 0;
+    let mut late_fid_sum: i64 = 0;
+    let mut late_flu_sum: i64 = 0;
+    let mut late_len_sum: i64 = 0;
+    let mut late_gram_hits: u32 = 0;
+    let mut late_n: u32 = 0;
+    let mut pass_count: u32 = 0;
+
+    for r in 0..effective_rounds {
+        let t_idx = (r as usize) % target_count;
+        let (_label, plan) = &targets[t_idx];
+        let babble_q8 = if r < half {
+            let early_rem = (half.saturating_sub(1).saturating_sub(r)) as i64;
+            let early_den = half.saturating_sub(1).max(1) as i64;
+            (64 + (296 * early_rem) / early_den) as i32
+        } else {
+            let late_span = effective_rounds.saturating_sub(half).max(1);
+            let late_idx = r - half;
+            let late_rem = (late_span.saturating_sub(1).saturating_sub(late_idx)) as i64;
+            let late_den = late_span.saturating_sub(1).max(1) as i64;
+            (4 + (44 * late_rem) / late_den) as i32
+        };
+
+        brain.cortex.tick = brain.cortex.tick.saturating_add(1);
+        let tick = brain.cortex.tick;
+        let max_len = plan
+            .target_complexity
+            .clamp(BROCA_TARGET_LEN_MIN, BROCA_TARGET_LEN_MAX);
+        let utt = brain.broca.emit_clause_plan(
+            plan,
+            &brain.lang,
+            Some(&brain.cortex.synapses),
+            &mut brain.rng,
+            &mut brain.cortex.trace,
+            tick,
+            babble_q8,
+            max_len,
+        );
+        let gram_ok = if lang == LangTag::En {
+            utt.tokens.len() >= 3
+                && utt
+                    .token_ids
+                    .last()
+                    .is_some_and(|&id| brain.lang.is_corpus_eos_token_for_lang(id, LangTag::En))
+        } else {
+            is_grammatical_particle_predicate_utterance(&utt, &brain.lang)
+        };
+        let out = brain.broca.self_listen_step_with_complexity(
+            &plan.combined_torus,
+            utt,
+            &brain.lang,
+            &mut brain.cortex,
+            plan.target_complexity,
+        );
+        if out.passed {
+            pass_count += 1;
+        }
+        let len_q8 = (out.utterance.tokens.len() as i64) * (GEAR_SCALE as i64);
+        if r < half {
+            early_fid_sum += out.fidelity_q8 as i64;
+            early_flu_sum += out.fluency_q8 as i64;
+            early_len_sum += len_q8;
+            if gram_ok {
+                early_gram_hits += 1;
+            }
+            early_n += 1;
+            if t_idx == 0 && early_sample_utt.is_empty() {
+                early_sample_utt = out.utterance.text.clone();
+            }
+        } else {
+            late_fid_sum += out.fidelity_q8 as i64;
+            late_flu_sum += out.fluency_q8 as i64;
+            late_len_sum += len_q8;
+            if gram_ok {
+                late_gram_hits += 1;
+            }
+            late_n += 1;
+            if t_idx == 0 {
+                late_sample_utt = out.utterance.text.clone();
+            }
+        }
+    }
+
+    if late_sample_utt.is_empty() {
+        late_sample_utt = brain.broca.last_utterance.clone();
+    }
+
+    BabbleTrainReport {
+        rounds: effective_rounds,
+        early_avg_fidelity_q8: if early_n > 0 { (early_fid_sum / early_n as i64) as i32 } else { 0 },
+        late_avg_fidelity_q8: if late_n > 0 { (late_fid_sum / late_n as i64) as i32 } else { 0 },
+        early_avg_fluency_q8: if early_n > 0 { (early_flu_sum / early_n as i64) as i32 } else { 0 },
+        late_avg_fluency_q8: if late_n > 0 { (late_flu_sum / late_n as i64) as i32 } else { 0 },
+        early_grammar_ratio_pct: (early_gram_hits * 100).checked_div(early_n).unwrap_or(0),
+        late_grammar_ratio_pct: (late_gram_hits * 100).checked_div(late_n).unwrap_or(0),
+        early_avg_len_q8: if early_n > 0 { (early_len_sum / early_n as i64) as i32 } else { 0 },
+        late_avg_len_q8: if late_n > 0 { (late_len_sum / late_n as i64) as i32 } else { 0 },
+        pass_count,
+        active_broca_synapses: brain.broca.motor_syntax_synapses.len(),
+        sample_target: showcase_target,
+        early_sample_utterance: early_sample_utt,
+        sample_utterance: late_sample_utt,
+        all_ch24_stable: brain.broca.verify_ch24()
+            && brain.lang.verify_ch24()
+            && brain.stats().all_ch24_stable,
+    }
+}
+
+/// Conversational bilingual Broca closed loop (`/talk-ko <문장>` / `/talk-en <sentence>`).
+pub fn talk_in_lang(
+    brain: &mut GearCortex,
+    user_input: &str,
+    target_lang: LangTag,
+) -> TalkReport {
+    let trimmed = user_input.trim();
+    let detected = BilingualTokenizer::detect_lang(trimmed);
+    if target_lang == LangTag::Ko && detected != LangTag::En && brain.lang.parallel_pairs_seen == 0 {
+        return talk_with_broca(brain, trimmed);
+    }
+    translate_via_torus(brain, trimmed, target_lang)
+}
+
+/// Cross-Lingual 12-Prime Torus Translation & Bilingual Broca Emission (`/translate <ko|en> <문장>`):
+/// 1. Reads `input` through Wernicke onto the shared 12-prime semantic torus.
+/// 2. Projects the semantic torus into `target_lang` purely via aligned 12-prime coordinates,
+///    `[Parallel]` Hippocampus CA3 engrams, and cross-lingual `L3Relation` bridges.
+/// 3. Emits `target_lang` purely via [`BrocaArea::emit_clause_plan`] with Dual-Reward
+///    `fidelity + score_syntactic_fluency_q8_for_lang(target_lang)` and 1x automatic Self-Repair.
+pub fn translate_via_torus(
+    brain: &mut GearCortex,
+    input: &str,
+    target_lang: LangTag,
+) -> TalkReport {
+    let trimmed = input.trim();
+    ensure_lang_syntax_ready(brain, target_lang);
+
+    // 1. Run integrated cognitive cycle on input for Thalamus/CA3/BasalGanglia routing.
+    let cycle = brain.cognitive_cycle(trimmed);
+
+    // 2. Lift input onto shared 12-prime semantic torus & plan target-language ClausePlan.
+    let plan = build_cross_lingual_plan(brain, trimmed, target_lang, &cycle);
+    let max_len = plan
+        .target_complexity
+        .clamp(BROCA_TARGET_LEN_MIN, BROCA_TARGET_LEN_MAX);
+
+    // 3. Emit via bilingual Broca motor-syntax synapses.
+    brain.cortex.tick = brain.cortex.tick.saturating_add(1);
+    let tick1 = brain.cortex.tick;
+    let draft1 = brain.broca.emit_clause_plan(
+        &plan,
+        &brain.lang,
+        Some(&brain.cortex.synapses),
+        &mut brain.rng,
+        &mut brain.cortex.trace,
+        tick1,
+        10,
+        max_len,
+    );
+    let sl1 = brain.broca.self_listen_step_with_complexity(
+        &plan.combined_torus,
+        draft1,
+        &brain.lang,
+        &mut brain.cortex,
+        plan.target_complexity,
+    );
+
+    let initial_utterance = sl1.utterance.text.clone();
+    let initial_fidelity_q8 = sl1.fidelity_q8;
+    let initial_fluency_q8 = sl1.fluency_q8;
+
+    // 4. 1x Automatic Self-Repair when fidelity or target-language fluency falls below threshold.
+    let needs_repair = !sl1.passed
+        || sl1.fluency_q8 < BROCA_SELF_REPAIR_FLUENCY_Q8
+        || sl1.fidelity_q8 < BROCA_SELF_REPAIR_FIDELITY_Q8;
+
+    let (final_sl, self_repaired) = if needs_repair {
+        brain.broca.total_self_repairs = brain.broca.total_self_repairs.saturating_add(1);
+        brain.cortex.tick = brain.cortex.tick.saturating_add(1);
+        let tick2 = brain.cortex.tick;
+        let draft2 = brain.broca.emit_clause_plan(
+            &plan,
+            &brain.lang,
+            Some(&brain.cortex.synapses),
+            &mut brain.rng,
+            &mut brain.cortex.trace,
+            tick2,
+            2,
+            max_len,
+        );
+        let sl2 = brain.broca.self_listen_step_with_complexity(
+            &plan.combined_torus,
+            draft2,
+            &brain.lang,
+            &mut brain.cortex,
+            plan.target_complexity,
+        );
+        if sl2.net_reward_q8 >= sl1.net_reward_q8 {
+            (sl2, true)
+        } else {
+            (sl1, true)
+        }
+    } else {
+        (sl1, false)
+    };
+
+    brain.thalamus.update_gain_from_feedback(
+        CognitiveChannel::Broca.index(),
+        final_sl.pam_q8,
+        final_sl.ppl1_q8,
+    );
+    let bg_idx = CognitiveStrategy::BrocaSpeak.index();
+    brain.basal_ganglia.strategy_counts[bg_idx] =
+        brain.basal_ganglia.strategy_counts[bg_idx].saturating_add(1);
+    brain.basal_ganglia.reinforce_decision(
+        cycle.strategy.state_bucket,
+        CognitiveStrategy::BrocaSpeak,
+        final_sl.pam_q8,
+        final_sl.ppl1_q8,
+    );
+
+    let all_ch24_stable = cycle.all_ch24_stable
+        && brain.broca.verify_ch24()
+        && brain.lang.verify_ch24()
+        && brain.thalamus.verify_ch24()
+        && brain.basal_ganglia.verify_ch24()
+        && brain.stats().all_ch24_stable;
+
+    TalkReport {
+        user_input: trimmed.to_string(),
+        target_lang,
+        cycle,
+        clauses_planned: plan.clauses.len().max(1),
+        initial_utterance,
+        initial_fidelity_q8,
+        initial_fluency_q8,
+        utterance: final_sl.utterance.text,
+        fidelity_q8: final_sl.fidelity_q8,
+        fluency_q8: final_sl.fluency_q8,
+        net_reward_q8: final_sl.net_reward_q8,
+        self_repaired,
+        passed: final_sl.passed,
+        pam_q8: final_sl.pam_q8,
+        ppl1_q8: final_sl.ppl1_q8,
+        all_ch24_stable,
+    }
+}
+
+fn ensure_lang_syntax_ready(brain: &mut GearCortex, lang: LangTag) {
+    match lang {
+        LangTag::Ko => {
+            if brain.lang.syntax_sentences_seen == 0 {
+                let _ = ensure_korean_grounding(brain);
+            }
+        }
+        LangTag::En => {
+            if brain.lang.en_syntax_sentences_seen == 0 {
+                for &sent in DEFAULT_ENGLISH_GROUNDING {
+                    brain
+                        .lang
+                        .ingest_bilingual_sentence(&mut brain.cortex, sent, LangTag::En);
+                }
+            }
+        }
+        LangTag::Mixed => {
+            ensure_lang_syntax_ready(brain, LangTag::Ko);
+            ensure_lang_syntax_ready(brain, LangTag::En);
+        }
+    }
+}
+
+/// Build a target-language [`ClausePlan`] from a raw 12-prime [`TorusCoord`] by retrieving the
+/// closest aligned target-language CA3 engram or top CRT-resonant `target_lang` lexicon tokens.
+fn build_plan_from_coord_for_lang(
+    brain: &GearCortex,
+    target: &TorusCoord,
+    lang: LangTag,
+) -> ClausePlan {
+    let target_torus = MultiEpgTorus::encode_coord(*target, Gear16::ONE);
+
+    // 1. Check Hippocampus CA3 `[Parallel]` / `[Syntax]` engrams resonating with `target`.
+    let mut best_words: Option<(Vec<String>, i32)> = None;
+    for engram in &brain.hippocampus_ca3.engrams {
+        let candidate_raw = if let Some(body) = engram.payload_summary.strip_prefix("[Parallel] ") {
+            body.split_once(" ||| ").map(|(ko_s, en_s)| match lang {
+                LangTag::En => en_s.trim(),
+                LangTag::Ko | LangTag::Mixed => ko_s.trim(),
+            })
+        } else if lang == LangTag::Ko {
+            engram.payload_summary.strip_prefix("[Syntax] ")
+        } else {
+            None
+        };
+        let Some(raw) = candidate_raw else {
+            continue;
+        };
+        let sim = coord_cosine_sim_q8(target, &engram.source_coord);
+        if sim >= 96 && best_words.as_ref().is_none_or(|(_, bs)| sim > *bs) {
+            let tok = brain.lang.tokenizer.tokenize_readonly(raw, Some(lang));
+            if !tok.tokens.is_empty() {
+                best_words = Some((tok.tokens, sim));
+            }
+        }
+    }
+    if let Some((words, _)) = best_words {
+        let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, lang);
+    }
+
+    // 2. Otherwise collect top target-language lexemes closest to `target` on the 12-prime torus
+    //    and expand via Wernicke `lang` transitions to form a fluent clause residual.
+    let mut scored: Vec<(i32, &str)> = brain
+        .lang
+        .lexicon
+        .values()
+        .filter(|e| {
+            !e.text.trim().is_empty()
+                && (lang == LangTag::Mixed || e.lang_tag == lang || e.lang_tag == LangTag::Mixed)
+        })
+        .map(|e| (crt_ring_energy(&target_torus, &e.coord), e.text.as_str()))
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    let mut words: Vec<String> = scored
+        .into_iter()
+        .take(5)
+        .map(|(_, t)| t.to_string())
+        .collect();
+    if let Some(first) = words.first().cloned() {
+        let mut expanded = vec![first.clone()];
+        let mut p2 = WERNICKE_BOUNDARY_ID;
+        let mut p1 = LanguageChannel::token_u32_id(&first);
+        for _ in 0..5 {
+            let conts = brain.lang.predicted_continuations_for_lang(p2, p1, lang);
+            if let Some((next_h, _)) = conts.into_iter().find(|&(h, _)| {
+                h != BROCA_EOS_TOKEN_ID
+                    && brain
+                        .lang
+                        .text_of(h)
+                        .is_some_and(|t| !expanded.iter().any(|x| x == t))
+            }) {
+                if let Some(txt) = brain.lang.text_of(next_h) {
+                    expanded.push(txt.to_string());
+                    p2 = p1;
+                    p1 = token_id_from_hash(next_h);
+                    continue;
+                }
+            }
+            break;
+        }
+        if expanded.len() >= 3 {
+            words = expanded;
+        }
+    }
+
+    if !words.is_empty() {
+        let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, lang);
+    }
+
+    BrocaArea::plan_clauses_for_lang(None, &target_torus, 6, lang)
+}
+
+/// Build a target-language [`ClausePlan`] from an input utterance in any language by projecting
+/// through the shared 12-prime semantic torus, `[Parallel]` CA3 engrams, and cross-lingual links.
+fn build_cross_lingual_plan(
+    brain: &GearCortex,
+    input: &str,
+    target_lang: LangTag,
+    cycle: &CognitiveCycleReport,
+) -> ClausePlan {
+    let src_tok = brain.lang.tokenizer.tokenize_readonly(input, None);
+    let src_torus = brain.lang.encode_tokens_torus(&src_tok.tokens);
+    let src_coord = src_torus.dominant_coord();
+
+    let src_content_hashes: Vec<u64> = src_tok
+        .tokens
+        .iter()
+        .filter(|t| !BilingualTokenizer::is_function_word(t))
+        .map(|t| LanguageChannel::token_hash(t))
+        .collect();
+    let src_all_hashes: Vec<u64> = src_tok
+        .tokens
+        .iter()
+        .map(|t| LanguageChannel::token_hash(t))
+        .collect();
+
+    // Project source content tokens across learned cross-lingual links to target-language anchor tokens.
+    let mut projected_target_hashes: Vec<u64> = Vec::new();
+    for &sh in &src_content_hashes {
+        if let Some(entry) = brain.lang.lexicon.get(&sh) {
+            if (target_lang == LangTag::Mixed || entry.lang_tag == target_lang)
+                && !projected_target_hashes.contains(&sh)
+            {
+                projected_target_hashes.push(sh);
+            }
+        }
+        for (partner_h, _) in brain.lang.cross_lingual_partners(sh, target_lang).into_iter().take(2) {
+            if !projected_target_hashes.contains(&partner_h) {
+                projected_target_hashes.push(partner_h);
+            }
+        }
+    }
+
+    // 1. Search Hippocampus CA3 `[Parallel]` (and `[Syntax]` for KO) engrams by BOTH source & projected
+    //    target content overlap + 12-prime torus similarity.
+    let mut best_engram: Option<(Vec<String>, i32)> = None;
+    for engram in &brain.hippocampus_ca3.engrams {
+        if let Some(body) = engram.payload_summary.strip_prefix("[Parallel] ") {
+            let Some((ko_s, en_s)) = body.split_once(" ||| ") else {
+                continue;
+            };
+            let ko_toks = brain.lang.tokenizer.tokenize_readonly(ko_s.trim(), Some(LangTag::Ko));
+            let en_toks = brain.lang.tokenizer.tokenize_readonly(en_s.trim(), Some(LangTag::En));
+            let target_toks = match target_lang {
+                LangTag::En => &en_toks.tokens,
+                LangTag::Ko | LangTag::Mixed => &ko_toks.tokens,
+            };
+            if target_toks.is_empty() {
+                continue;
+            }
+            let mut score = 0i32;
+            for t in ko_toks.tokens.iter().chain(en_toks.tokens.iter()) {
+                let h = LanguageChannel::token_hash(t);
+                let is_func = BilingualTokenizer::is_function_word(t);
+                if src_content_hashes.contains(&h) {
+                    score += 224;
+                } else if projected_target_hashes.contains(&h) && !is_func {
+                    score += 144;
+                } else if !is_func && src_all_hashes.contains(&h) {
+                    score += 96;
+                }
+            }
+            if score == 0 {
+                continue;
+            }
+            let torus_sim = coord_cosine_sim_q8(&src_coord, &engram.source_coord).max(0) / 3;
+            let total = score + torus_sim;
+            if best_engram.as_ref().is_none_or(|(_, bs)| total > *bs) {
+                best_engram = Some((target_toks.clone(), total));
+            }
+        } else if target_lang == LangTag::Ko {
+            if let Some(body) = engram.payload_summary.strip_prefix("[Syntax] ") {
+                let words: Vec<String> = body.split_whitespace().map(|s| s.to_string()).collect();
+                let mut overlap = 0i32;
+                for w in &words {
+                    if is_function_particle(w) {
+                        continue;
+                    }
+                    let wh = LanguageChannel::token_hash(w);
+                    if src_content_hashes.contains(&wh) || projected_target_hashes.contains(&wh) {
+                        overlap += 180;
+                    }
+                }
+                if overlap > 0 {
+                    let torus_sim = coord_cosine_sim_q8(&src_coord, &engram.source_coord).max(0) / 4;
+                    let total = overlap + torus_sim;
+                    if best_engram.as_ref().is_none_or(|(_, bs)| total > *bs) {
+                        best_engram = Some((words, total));
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some((words, _)) = best_engram {
+        let refs: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
+        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, target_lang);
+    }
+
+    // 2. Construct fluent target-language chain directly from cross-lingual projected anchor tokens
+    //    + Wernicke `target_lang` corpus continuations (zero hardcoded translation templates).
+    let mut target_words: Vec<String> = Vec::new();
+    for &th in projected_target_hashes.iter().take(4) {
+        if let Some(txt) = brain.lang.text_of(th) {
+            if !target_words.iter().any(|w| w == txt) {
+                target_words.push(txt.to_string());
+            }
+            // Pull 1 natural fluent continuation from Wernicke `target_lang` bigrams.
+            let p1 = token_id_from_hash(th);
+            if let Some((next_h, _)) = brain
+                .lang
+                .predicted_continuations_for_lang(WERNICKE_BOUNDARY_ID, p1, target_lang)
+                .into_iter()
+                .find(|&(h, _)| h != BROCA_EOS_TOKEN_ID)
+            {
+                if let Some(nt) = brain.lang.text_of(next_h) {
+                    if !target_words.iter().any(|w| w == nt) && target_words.len() < 7 {
+                        target_words.push(nt.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    if target_words.len() >= 2 {
+        let refs: Vec<&str> = target_words.iter().map(|s| s.as_str()).collect();
+        return BrocaArea::plan_clauses_from_words_for_lang(&refs, &brain.lang, target_lang);
+    }
+
+    // 3. Fallback via pure 12-prime torus coordinate resonance in `target_lang`.
+    let fallback_coord = if src_torus.energy_sq() > 0 {
+        src_coord
+    } else {
+        cycle.input_coord
+    };
+    build_plan_from_coord_for_lang(brain, &fallback_coord, target_lang)
 }
 
 /// Construct an internal 1-or-2 clause [`ClausePlan`] purely as 12-prime torus representations

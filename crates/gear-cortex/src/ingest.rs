@@ -6,11 +6,15 @@
 //! pure-integer benchmark report (error/perplexity proxy, synapse compression, and memory bytes).
 
 use crate::gear::{format_q8, Gear16};
+use crate::tokenizer::{BilingualTokenizer, LangTag};
 use crate::GearCortex;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+
+/// Automatic lightweight Sleep Consolidation interval during streaming parallel/monolingual ingest.
+pub const STREAM_SLEEP_INTERVAL_LINES: usize = 1_000;
 
 /// Target chunk size in bytes while streaming lines from disk (keeps peak I/O memory tiny).
 pub const DEFAULT_CHUNK_BYTES: usize = 280;
@@ -401,4 +405,380 @@ pub fn exp2_q8_proxy(bits_q8: i32) -> i32 {
     let base = 256i64 + (frac as i64);
     let shifted = base << whole;
     shifted.min(i32::MAX as i64) as i32
+}
+
+// ============================================================================
+// v0.8 Parallel (KO <-> EN) & Single-Language Streaming Corpus Ingesters
+// ============================================================================
+
+/// Pure-integer telemetry report returned by [`ingest_parallel_file`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParallelIngestReport {
+    pub pairs_processed: usize,
+    pub bytes_read: u64,
+    pub ko_tokens_processed: usize,
+    pub en_tokens_processed: usize,
+    pub aligned_links_total: usize,
+    pub auto_sleep_runs: u32,
+    pub pre_mean_similarity_q8: i32,
+    pub post_mean_similarity_q8: i32,
+    pub vocab_before: usize,
+    pub vocab_after: usize,
+    pub ko_bigrams: usize,
+    pub en_bigrams: usize,
+    pub cross_lingual_entries: usize,
+    pub final_synapses: usize,
+    pub consolidated_synapses: usize,
+    pub total_pruned: usize,
+    pub hash_fallbacks: u64,
+    pub elapsed_ms: u64,
+    pub memory_bytes_after: usize,
+    pub all_ch24_stable: bool,
+}
+
+impl ParallelIngestReport {
+    pub fn format_summary(&self) -> String {
+        format!(
+            "[한·영 병렬 코퍼스 스트리밍 완료]\n\
+             - 병렬 문장 쌍={}쌍 ({} B) | KO 토큰={} | EN 토큰={} | 교차 정렬 링크={} | 소요={} ms\n\
+             - 12소수 교차 토러스 코사인 유사도(샘플 평균): {}/256 ({}) -> {}/256 ({})\n\
+             - 어휘: {} -> {} (해시폴백={}) | KO 바이그램={} | EN 바이그램={} | 교차단어={}\n\
+             - 자동 수면={}회 | 시냅스={} (고정 {}, 가지치기 -{}) | 메모리={} B | Ch24={}",
+            self.pairs_processed,
+            self.bytes_read,
+            self.ko_tokens_processed,
+            self.en_tokens_processed,
+            self.aligned_links_total,
+            self.elapsed_ms,
+            self.pre_mean_similarity_q8,
+            format_q8(self.pre_mean_similarity_q8),
+            self.post_mean_similarity_q8,
+            format_q8(self.post_mean_similarity_q8),
+            self.vocab_before,
+            self.vocab_after,
+            self.hash_fallbacks,
+            self.ko_bigrams,
+            self.en_bigrams,
+            self.cross_lingual_entries,
+            self.auto_sleep_runs,
+            self.final_synapses,
+            self.consolidated_synapses,
+            self.total_pruned,
+            self.memory_bytes_after,
+            if self.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+        )
+    }
+}
+
+/// Pure-integer telemetry report returned by [`ingest_corpus_file`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusFileIngestReport {
+    pub lang: LangTag,
+    pub lines_processed: usize,
+    pub bytes_read: u64,
+    pub tokens_processed: usize,
+    pub auto_sleep_runs: u32,
+    pub vocab_before: usize,
+    pub vocab_after: usize,
+    pub bigrams_after: usize,
+    pub trigrams_after: usize,
+    pub final_synapses: usize,
+    pub total_pruned: usize,
+    pub hash_fallbacks: u64,
+    pub elapsed_ms: u64,
+    pub memory_bytes_after: usize,
+    pub all_ch24_stable: bool,
+}
+
+impl CorpusFileIngestReport {
+    pub fn format_summary(&self) -> String {
+        format!(
+            "[단일언어 대량 코퍼스 스트리밍 완료 ({})]\n\
+             - 문장={}줄 ({} B) | 토큰={}개 | 자동 수면={}회 | 소요={} ms\n\
+             - 어휘: {} -> {} (해시폴백={}) | 바이그램={} | 트라이그램={}\n\
+             - 시냅스={} (가지치기 -{}) | 메모리={} B | Ch24={}",
+            self.lang.label(),
+            self.lines_processed,
+            self.bytes_read,
+            self.tokens_processed,
+            self.auto_sleep_runs,
+            self.elapsed_ms,
+            self.vocab_before,
+            self.vocab_after,
+            self.hash_fallbacks,
+            self.bigrams_after,
+            self.trigrams_after,
+            self.final_synapses,
+            self.total_pruned,
+            self.memory_bytes_after,
+            if self.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+        )
+    }
+}
+
+/// Stream a tab-separated Korean–English parallel file (`ko<TAB>en` or auto-detected `en<TAB>ko`),
+/// aligning each pair on the shared 12-prime semantic torus and running lightweight automatic
+/// Sleep Consolidation every [`STREAM_SLEEP_INTERVAL_LINES`] pairs to preserve Ch24 stability.
+pub fn ingest_parallel_file(
+    brain: &mut GearCortex,
+    path: &Path,
+    max_lines: Option<usize>,
+) -> Result<ParallelIngestReport, String> {
+    if !path.is_file() {
+        return Err(format!(
+            "병렬 코퍼스 파일을 찾을 수 없습니다: {}",
+            path.display()
+        ));
+    }
+    let file = File::open(path)
+        .map_err(|e| format!("병렬 코퍼스 파일 열기 실패 ({}): {e}", path.display()))?;
+    let mut reader = BufReader::new(file);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let start_time = std::time::Instant::now();
+
+    let limit = max_lines.unwrap_or(usize::MAX);
+    let vocab_before = brain.lang.vocab_size();
+    let mut bytes_read: u64 = 0;
+    let mut pairs_processed: usize = 0;
+    let mut ko_tokens_processed: usize = 0;
+    let mut en_tokens_processed: usize = 0;
+    let mut aligned_links_total: usize = 0;
+    let mut auto_sleep_runs: u32 = 0;
+    let mut total_pruned: usize = 0;
+
+    let mut sample_pairs: Vec<(String, String)> = Vec::new();
+    let mut pre_sim_sum: i64 = 0;
+    let mut pre_sim_cnt: i64 = 0;
+
+    let mut line = String::new();
+    while pairs_processed < limit {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("병렬 코퍼스 읽기 오류: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        bytes_read = bytes_read.saturating_add(n as u64);
+        let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((col0, col1_rest)) = trimmed.split_once('\t') else {
+            continue;
+        };
+        // Ignore optional 3rd attribution column (e.g. Tatoeba CC-BY metadata).
+        let col1 = col1_rest.split('\t').next().unwrap_or(col1_rest).trim();
+        let col0 = col0.trim();
+        if col0.is_empty() || col1.is_empty() {
+            continue;
+        }
+
+        // Auto-detect column orientation (`ko\ten` vs `en\tko`).
+        let (ko, en) = match (
+            BilingualTokenizer::detect_lang(col0),
+            BilingualTokenizer::detect_lang(col1),
+        ) {
+            (LangTag::En, LangTag::Ko) => (col1, col0),
+            _ => (col0, col1),
+        };
+
+        let rep = brain.lang.ingest_parallel_pair(&mut brain.cortex, ko, en);
+        if rep.ko_tokens == 0 || rep.en_tokens == 0 {
+            continue;
+        }
+        pairs_processed += 1;
+        ko_tokens_processed += rep.ko_tokens;
+        en_tokens_processed += rep.en_tokens;
+        aligned_links_total += rep.aligned_links;
+
+        if sample_pairs.len() < 32 {
+            sample_pairs.push((ko.to_string(), en.to_string()));
+            pre_sim_sum += rep.pre_similarity_q8 as i64;
+            pre_sim_cnt += 1;
+        }
+
+        // Encode representative parallel anchors into Hippocampus CA3 (bounded to keep streaming O(1)).
+        if pairs_processed <= 256 || pairs_processed.is_multiple_of(16) {
+            let ko_toks = brain.lang.tokenizer.tokenize_readonly(ko, Some(LangTag::Ko));
+            let en_toks = brain.lang.tokenizer.tokenize_readonly(en, Some(LangTag::En));
+            let mut cue_coords = Vec::new();
+            for t in ko_toks
+                .tokens
+                .iter()
+                .chain(en_toks.tokens.iter())
+                .filter(|t| !BilingualTokenizer::is_function_word(t))
+                .take(8)
+            {
+                let h = crate::lang::LanguageChannel::token_hash(t);
+                if let Some(entry) = brain.lang.lexicon.get(&h) {
+                    cue_coords.push(entry.coord);
+                }
+            }
+            brain.cortex.tick = brain.cortex.tick.saturating_add(1);
+            brain.hippocampus_ca3.encode_oneshot_with_cues(
+                &rep.anchor_coord,
+                &cue_coords,
+                format!("[Parallel] {ko} ||| {en}"),
+                208,
+                true,
+                brain.cortex.tick,
+            );
+        }
+
+        if pairs_processed.is_multiple_of(STREAM_SLEEP_INTERVAL_LINES) {
+            let sr = brain.sleep_consolidate(8);
+            auto_sleep_runs = auto_sleep_runs.saturating_add(1);
+            total_pruned = total_pruned.saturating_add(sr.pruned_count);
+        }
+    }
+
+    if pairs_processed > 0 && !brain.cortex.hippocampus.is_empty() {
+        let sr = brain.sleep_consolidate(12);
+        auto_sleep_runs = auto_sleep_runs.saturating_add(1);
+        total_pruned = total_pruned.saturating_add(sr.pruned_count);
+    }
+
+    let pre_mean_similarity_q8 = if pre_sim_cnt > 0 {
+        (pre_sim_sum / pre_sim_cnt) as i32
+    } else {
+        0
+    };
+    let post_mean_similarity_q8 = if !sample_pairs.is_empty() {
+        let sum: i64 = sample_pairs
+            .iter()
+            .map(|(k, e)| brain.lang.cross_lingual_similarity_q8(k, e) as i64)
+            .sum();
+        (sum / (sample_pairs.len() as i64)) as i32
+    } else {
+        0
+    };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let elapsed_ms = start_time.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_ms = 0u64;
+
+    let stats = brain.stats();
+    Ok(ParallelIngestReport {
+        pairs_processed,
+        bytes_read,
+        ko_tokens_processed,
+        en_tokens_processed,
+        aligned_links_total,
+        auto_sleep_runs,
+        pre_mean_similarity_q8,
+        post_mean_similarity_q8,
+        vocab_before,
+        vocab_after: brain.lang.vocab_size(),
+        ko_bigrams: brain.lang.word_bigrams.len(),
+        en_bigrams: brain.lang.en_word_bigrams.len(),
+        cross_lingual_entries: brain.lang.cross_lingual_links.len(),
+        final_synapses: brain.cortex.synapses.active_count(),
+        consolidated_synapses: brain.cortex.synapses.consolidated_count(),
+        total_pruned,
+        hash_fallbacks: brain.lang.tokenizer.hash_fallback_count,
+        elapsed_ms,
+        memory_bytes_after: brain.approx_memory_bytes(),
+        all_ch24_stable: stats.all_ch24_stable && brain.lang.verify_ch24(),
+    })
+}
+
+/// Stream a large monolingual (`Ko` or `En`) sentence corpus file line-by-line, running
+/// lightweight automatic Sleep Consolidation every [`STREAM_SLEEP_INTERVAL_LINES`] lines.
+pub fn ingest_corpus_file(
+    brain: &mut GearCortex,
+    path: &Path,
+    lang: LangTag,
+    max_lines: Option<usize>,
+) -> Result<CorpusFileIngestReport, String> {
+    if !path.is_file() {
+        return Err(format!("코퍼스 파일을 찾을 수 없습니다: {}", path.display()));
+    }
+    let file = File::open(path)
+        .map_err(|e| format!("코퍼스 파일 열기 실패 ({}): {e}", path.display()))?;
+    let mut reader = BufReader::new(file);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let start_time = std::time::Instant::now();
+
+    let limit = max_lines.unwrap_or(usize::MAX);
+    let vocab_before = brain.lang.vocab_size();
+    let mut bytes_read: u64 = 0;
+    let mut lines_processed: usize = 0;
+    let mut tokens_processed: usize = 0;
+    let mut auto_sleep_runs: u32 = 0;
+    let mut total_pruned: usize = 0;
+
+    let mut line = String::new();
+    while lines_processed < limit {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .map_err(|e| format!("코퍼스 읽기 오류: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        bytes_read = bytes_read.saturating_add(n as u64);
+        let trimmed = line.trim().trim_start_matches('\u{feff}').trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let hashes = brain
+            .lang
+            .ingest_bilingual_sentence(&mut brain.cortex, trimmed, lang);
+        if hashes.is_empty() {
+            continue;
+        }
+        lines_processed += 1;
+        tokens_processed += hashes.len();
+
+        if lines_processed.is_multiple_of(STREAM_SLEEP_INTERVAL_LINES) {
+            let sr = brain.sleep_consolidate(8);
+            auto_sleep_runs = auto_sleep_runs.saturating_add(1);
+            total_pruned = total_pruned.saturating_add(sr.pruned_count);
+        }
+    }
+
+    if lines_processed > 0 && !brain.cortex.hippocampus.is_empty() {
+        let sr = brain.sleep_consolidate(10);
+        auto_sleep_runs = auto_sleep_runs.saturating_add(1);
+        total_pruned = total_pruned.saturating_add(sr.pruned_count);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let elapsed_ms = start_time.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_ms = 0u64;
+
+    let (bigrams_after, trigrams_after) = match lang {
+        LangTag::En => (
+            brain.lang.en_word_bigrams.len(),
+            brain.lang.en_word_trigrams.len(),
+        ),
+        LangTag::Ko | LangTag::Mixed => (
+            brain.lang.word_bigrams.len(),
+            brain.lang.word_trigrams.len(),
+        ),
+    };
+
+    let stats = brain.stats();
+    Ok(CorpusFileIngestReport {
+        lang,
+        lines_processed,
+        bytes_read,
+        tokens_processed,
+        auto_sleep_runs,
+        vocab_before,
+        vocab_after: brain.lang.vocab_size(),
+        bigrams_after,
+        trigrams_after,
+        final_synapses: brain.cortex.synapses.active_count(),
+        total_pruned,
+        hash_fallbacks: brain.lang.tokenizer.hash_fallback_count,
+        elapsed_ms,
+        memory_bytes_after: brain.approx_memory_bytes(),
+        all_ch24_stable: stats.all_ch24_stable && brain.lang.verify_ch24(),
+    })
 }

@@ -35,6 +35,7 @@ pub mod prover_port;
 pub mod reason;
 pub mod sleep;
 pub mod thalamus;
+pub mod tokenizer;
 pub mod tool;
 
 use crate::advanced_math::{solve_advanced_math_str, AdvancedMathOutcome};
@@ -43,11 +44,13 @@ use crate::basal_ganglia::{
     compute_state_bucket, BasalGanglia, CognitiveStrategy, StrategyDecision,
 };
 use crate::broca::{
-    babble_train as run_babble_train, ensure_korean_grounding,
-    ground_korean_syntax as run_ground_korean_syntax,
-    run_referential_game as execute_referential_game, talk_with_broca, wernicke_encode_words,
-    BabbleTrainReport, BrocaArea, GroundSyntaxReport, ReferentialReport, SelfListenOutcome,
-    TalkReport, BROCA_DEFAULT_MAX_LEN,
+    babble_train as run_babble_train, babble_train_for_lang as run_babble_train_for_lang,
+    ensure_korean_grounding, ground_korean_syntax as run_ground_korean_syntax,
+    run_referential_game as execute_referential_game, speak_in_lang as run_speak_in_lang,
+    talk_in_lang as run_talk_in_lang, talk_with_broca,
+    translate_via_torus as run_translate_via_torus, wernicke_encode_words, BabbleTrainReport,
+    BrocaArea, GroundSyntaxReport, ReferentialReport, SelfListenOutcome, TalkReport,
+    BROCA_DEFAULT_MAX_LEN,
 };
 use crate::cerebellum::{
     domain_tag_label, CerebellumCompiler, DOMAIN_BROCA, DOMAIN_LANG, DOMAIN_LOGIC, DOMAIN_MATH,
@@ -58,8 +61,16 @@ use crate::cortex::{
 };
 use crate::gear::{Gear16, MultiEpgTorus, SplitMix64, TorusCoord};
 use crate::hippocampus::HippocampusCa3;
-use crate::ingest::{ingest_corpus_stream as run_ingest_corpus_stream, IngestReport};
-use crate::lang::{CompositionalDecoder, ExplanationReport, LangResponse, LanguageChannel};
+use crate::ingest::{
+    ingest_corpus_file as run_ingest_corpus_file,
+    ingest_corpus_stream as run_ingest_corpus_stream,
+    ingest_parallel_file as run_ingest_parallel_file, CorpusFileIngestReport, IngestReport,
+    ParallelIngestReport,
+};
+use crate::lang::{
+    CompositionalDecoder, ExplanationReport, LangResponse, LanguageChannel, ParallelPairReport,
+};
+use crate::tokenizer::LangTag;
 use crate::math_port::{
     parse_math_problem, parse_poly, solve_math_verified, MathProblem, MathProofResult,
 };
@@ -341,9 +352,80 @@ impl GearCortex {
         talk_with_broca(self, user_input)
     }
 
+    /// v0.8 Bilingual conversational Broca loop (`/talk-ko` / `/talk-en`).
+    pub fn talk_in_lang(&mut self, user_input: &str, target_lang: LangTag) -> TalkReport {
+        run_talk_in_lang(self, user_input, target_lang)
+    }
+
+    /// v0.8 Cross-lingual 12-prime torus translation via bilingual Broca (`/translate <ko|en> <문장>`).
+    pub fn translate_via_torus(&mut self, input: &str, target_lang: LangTag) -> TalkReport {
+        run_translate_via_torus(self, input, target_lang)
+    }
+
+    /// v0.8 Emit speech directly from a 12-prime coordinate `target` in `lang` (`Ko` or `En`).
+    pub fn speak_in_lang(&mut self, target: &TorusCoord, lang: LangTag) -> SelfListenOutcome {
+        run_speak_in_lang(self, target, lang)
+    }
+
+    /// v0.8 Align a single Korean–English parallel sentence pair on the shared 12-prime torus.
+    pub fn ingest_parallel_pair(&mut self, ko: &str, en: &str) -> ParallelPairReport {
+        let rep = self.lang.ingest_parallel_pair(&mut self.cortex, ko, en);
+        if rep.ko_tokens > 0 && rep.en_tokens > 0 {
+            let ko_toks = self.lang.tokenizer.tokenize_readonly(ko, Some(LangTag::Ko));
+            let en_toks = self.lang.tokenizer.tokenize_readonly(en, Some(LangTag::En));
+            let mut cue_coords = Vec::new();
+            for t in ko_toks
+                .tokens
+                .iter()
+                .chain(en_toks.tokens.iter())
+                .filter(|t| !crate::tokenizer::BilingualTokenizer::is_function_word(t))
+                .take(8)
+            {
+                let h = LanguageChannel::token_hash(t);
+                if let Some(entry) = self.lang.lexicon.get(&h) {
+                    cue_coords.push(entry.coord);
+                }
+            }
+            self.cortex.tick = self.cortex.tick.saturating_add(1);
+            self.hippocampus_ca3.encode_oneshot_with_cues(
+                &rep.anchor_coord,
+                &cue_coords,
+                format!("[Parallel] {ko} ||| {en}"),
+                208,
+                true,
+                self.cortex.tick,
+            );
+        }
+        rep
+    }
+
+    /// v0.8 Stream a `ko<TAB>en` parallel TSV/TXT file with periodic automatic Sleep Consolidation.
+    pub fn ingest_parallel_file(
+        &mut self,
+        path: impl AsRef<Path>,
+        max_lines: Option<usize>,
+    ) -> Result<ParallelIngestReport, String> {
+        run_ingest_parallel_file(self, path.as_ref(), max_lines)
+    }
+
+    /// v0.8 Stream a large monolingual (`Ko` or `En`) sentence corpus file with periodic Sleep Consolidation.
+    pub fn ingest_corpus_file(
+        &mut self,
+        path: impl AsRef<Path>,
+        lang: LangTag,
+        max_lines: Option<usize>,
+    ) -> Result<CorpusFileIngestReport, String> {
+        run_ingest_corpus_file(self, path.as_ref(), lang, max_lines)
+    }
+
     /// Train the emergent Broca area via Arcuate Fasciculus self-listening babbling (`/babble`).
     pub fn babble_train(&mut self, rounds: u32) -> BabbleTrainReport {
         run_babble_train(self, rounds)
+    }
+
+    /// v0.8 Language-specific Dual-Reward self-listening babbling (`Ko` or `En`).
+    pub fn babble_train_for_lang(&mut self, rounds: u32, lang: LangTag) -> BabbleTrainReport {
+        run_babble_train_for_lang(self, rounds, lang)
     }
 
     /// Run a 2-cortex referential communication game between `self` (Speaker) and `listener` (`/referential`).
@@ -1132,6 +1214,7 @@ impl GearCortex {
             .saturating_add(self.broca.approx_memory_bytes());
         let mut s = self.cortex.stats(self.lang.vocab_size(), extra_mem);
         s.all_ch24_stable = s.all_ch24_stable
+            && self.lang.verify_ch24()
             && self.thalamus.verify_ch24()
             && self.hippocampus_ca3.verify_ch24()
             && self.cerebellum.verify_ch24()
@@ -1146,10 +1229,11 @@ impl GearCortex {
     }
 
     /// Deserialize cognitive kernel state from full or partial JSON (`#[serde(default)]`,
-    /// backward-compatible with v0.1–v0.5 snapshots).
+    /// backward-compatible with v0.1–v0.7 snapshots).
     pub fn from_json(raw: &str) -> Result<Self, serde_json::Error> {
         let mut loaded: Self = serde_json::from_str(raw)?;
         loaded.cortex.synapses.rebuild_index();
+        loaded.lang.rebuild_u32_index();
         loaded.thalamus.clamp_ch24();
         loaded.basal_ganglia.clamp_ch24();
         loaded.broca.clamp_ch24();

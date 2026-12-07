@@ -1,14 +1,15 @@
-//! Interactive CLI shell for `gear-cortex` v0.7 (`cargo run -p gear-cortex`).
+//! Interactive CLI shell for `gear-cortex` v0.8 (`cargo run -p gear-cortex`).
 
 #![forbid(unsafe_code)]
 
 use gear_cortex::basal_ganglia::CognitiveStrategy;
-use gear_cortex::broca::BROCA_MAX_SYNAPSES;
+use gear_cortex::broca::{TalkReport, BROCA_MAX_SYNAPSES};
 use gear_cortex::cerebellum::domain_tag_label;
 use gear_cortex::cortex::{LayerId, MAX_L4_BRANCHES, MAX_L4_DEPTH};
 use gear_cortex::gear::{format_q8, torus_lcm, NUM_PRIMES, TORUS_DIM};
 use gear_cortex::reason::GridMaze;
 use gear_cortex::thalamus::CognitiveChannel;
+use gear_cortex::tokenizer::LangTag;
 use gear_cortex::tool::IntegerCalcPort;
 use gear_cortex::GearCortex;
 use std::fs;
@@ -21,12 +22,12 @@ fn main() {
     let mut stdout = io::stdout();
 
     println!(
-        "=== gear-cortex v0.7 (Gear16 / Ch24 통합 인지 커널: 2계층 브로카·베르니케 유창성·/ground·/talk·박사급 수학/물리·자율추측/Lean4 | {}소수 {}빈, LCM={}) ===",
+        "=== gear-cortex v0.8 (Gear16 / Ch24 통합 인지 커널: 한·영 토크나이저·교차 토러스 정렬·이중언어 브로카(KO/EN)·대량 코퍼스 스트리밍 | {}소수 {}빈, LCM={}) ===",
         NUM_PRIMES,
         TORUS_DIM,
         torus_lcm()
     );
-    println!("명령: 일반 대화 | /ground | /talk <문장> | /babble [N] | /referential [N] | /speak | /cycle <입력> | /brain | /advmath <식> | /advphys <식> | /conjecture [N] | /math <문제> | /physics <공식> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
+    println!("명령: 일반 대화 | /ingest-parallel <tsv> [N] | /ingest-corpus <ko|en> <txt> [N] | /talk-ko <문장> | /talk-en <sentence> | /translate <ko|en> <문장> | /ground | /talk <문장> | /babble [N] [ko|en|both] | /referential [N] | /speak | /cycle <입력> | /brain | /advmath | /advphys | /conjecture | /math | /physics | /explain | /ingest | /verify | /merge | /puzzle | /sleep | /stats | /calc | /save | /load | /help | /quit");
 
     let mut line = String::new();
     loop {
@@ -73,6 +74,57 @@ fn main() {
             continue;
         }
 
+        if let Some(rest) = trimmed.strip_prefix("/talk-ko") {
+            let prompt = rest.trim();
+            if prompt.is_empty() {
+                println!("사용법: /talk-ko <문장>");
+                println!("  예: /talk-ko 달의 인력으로 파도가 왜 발생해?");
+                println!("  예: /talk-ko water is important for life");
+                continue;
+            }
+            let rep = brain.talk_in_lang(prompt, LangTag::Ko);
+            print_talk_report("이중언어 브로카 (/talk-ko)", &rep);
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/talk-en") {
+            let prompt = rest.trim();
+            if prompt.is_empty() {
+                println!("사용법: /talk-en <sentence or 문장>");
+                println!("  예: /talk-en why does rain fall from clouds?");
+                println!("  예: /talk-en 사과는 달콤한 과일이다");
+                continue;
+            }
+            let rep = brain.talk_in_lang(prompt, LangTag::En);
+            print_talk_report("이중언어 브로카 (/talk-en)", &rep);
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/translate") {
+            let rest = rest.trim();
+            let Some((lang_tok, text_part)) = rest.split_once(char::is_whitespace) else {
+                println!("사용법: /translate <ko|en> <문장>");
+                println!("  예: /translate en 물은 생명에 중요하다");
+                println!("  예: /translate ko the apple is sweet");
+                continue;
+            };
+            let Some(target_lang) = LangTag::parse_str(lang_tok) else {
+                println!("[번역 오류] 대상 언어는 ko 또는 en 이어야 합니다: {lang_tok}");
+                continue;
+            };
+            let text_part = text_part.trim();
+            if text_part.is_empty() {
+                println!("사용법: /translate <ko|en> <문장>");
+                continue;
+            }
+            let rep = brain.translate_via_torus(text_part, target_lang);
+            print_talk_report(
+                &format!("12소수 토러스 교차 발화 (/translate -> {})", target_lang.label()),
+                &rep,
+            );
+            continue;
+        }
+
         if let Some(rest) = trimmed.strip_prefix("/talk") {
             let prompt = rest.trim();
             if prompt.is_empty() {
@@ -83,63 +135,51 @@ fn main() {
                 continue;
             }
             let rep = brain.talk(prompt);
-            println!(
-                "=== [대화형 브로카 폐루프 (/talk)] 입력=\"{}\" (도메인={}, 전략={}, 절={}) ===",
-                rep.user_input,
-                domain_tag_label(rep.cycle.domain_tag),
-                rep.cycle.strategy.selected.label(),
-                rep.clauses_planned
-            );
-            println!(
-                "  ① [브로카 응답]        \"{}\" (복원도={}/256, 유창성={}/256, 보상={})",
-                rep.utterance,
-                rep.fidelity_q8,
-                rep.fluency_q8,
-                format_q8(rep.net_reward_q8)
-            );
-            if rep.self_repaired {
-                println!(
-                    "  ② [자기수정(Repair)]   발동=true | 초안=\"{}\" (복원도={}, 유창성={}) -> 수정=\"{}\" (복원도={}, 유창성={})",
-                    rep.initial_utterance,
-                    rep.initial_fidelity_q8,
-                    rep.initial_fluency_q8,
-                    rep.utterance,
-                    rep.fidelity_q8,
-                    rep.fluency_q8
-                );
-            } else {
-                println!(
-                    "  ② [자가청취 검증]      자기수정=false | 통과={} | PAM={} | PPL1={} | Ch24={}",
-                    rep.passed,
-                    format_q8(rep.pam_q8),
-                    format_q8(rep.ppl1_q8),
-                    if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
-                );
-            }
-            if rep.self_repaired {
-                println!(
-                    "  ③ [인지/안정성]        통과={} | PAM={} | PPL1={} | Ch24={}",
-                    rep.passed,
-                    format_q8(rep.pam_q8),
-                    format_q8(rep.ppl1_q8),
-                    if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
-                );
-            }
-            if !rep.cycle.answer.is_empty() && rep.cycle.verified {
-                println!("  └ [인지 검증 근거]     {}", rep.cycle.answer);
-            }
+            print_talk_report("대화형 브로카 폐루프 (/talk)", &rep);
             continue;
         }
 
         if let Some(rest) = trimmed.strip_prefix("/babble") {
-            let rounds = rest
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|&r| r > 0)
-                .unwrap_or(64);
-            let rep = brain.babble_train(rounds);
-            println!("{}", rep.format_summary());
+            let mut rounds = 64u32;
+            let mut mode: Option<LangTag> = None;
+            for part in rest.split_whitespace() {
+                if let Ok(r) = part.parse::<u32>() {
+                    if r > 0 {
+                        rounds = r;
+                    }
+                } else if let Some(l) = LangTag::parse_str(part) {
+                    mode = Some(l);
+                }
+            }
+            match mode {
+                Some(LangTag::En) => {
+                    let rep = brain.babble_train_for_lang(rounds, LangTag::En);
+                    println!("[EN] {}", rep.format_summary());
+                }
+                Some(LangTag::Ko) => {
+                    let rep = brain.babble_train_for_lang(rounds, LangTag::Ko);
+                    println!("[KO] {}", rep.format_summary());
+                }
+                Some(LangTag::Mixed) => {
+                    let half = (rounds / 2).max(8);
+                    let rep_ko = brain.babble_train_for_lang(half, LangTag::Ko);
+                    let rep_en = brain.babble_train_for_lang(half, LangTag::En);
+                    println!("[KO] {}", rep_ko.format_summary());
+                    println!("[EN] {}", rep_en.format_summary());
+                }
+                None => {
+                    if brain.lang.en_syntax_sentences_seen > 0 {
+                        let half = (rounds / 2).max(8);
+                        let rep_ko = brain.babble_train_for_lang(half, LangTag::Ko);
+                        let rep_en = brain.babble_train_for_lang(half, LangTag::En);
+                        println!("[KO] {}", rep_ko.format_summary());
+                        println!("[EN] {}", rep_en.format_summary());
+                    } else {
+                        let rep = brain.babble_train(rounds);
+                        println!("{}", rep.format_summary());
+                    }
+                }
+            }
             continue;
         }
 
@@ -434,6 +474,43 @@ fn main() {
             continue;
         }
 
+        if let Some(rest) = trimmed.strip_prefix("/ingest-parallel") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /ingest-parallel <tsv_파일경로> [최대줄수]");
+                println!("  예: /ingest-parallel crates/gear-cortex/data/kor_eng.tsv 10000");
+                continue;
+            }
+            let (path_str, max_lines) = parse_optional_limit_args(rest);
+            match brain.ingest_parallel_file(path_str, max_lines) {
+                Ok(report) => println!("{}", report.format_summary()),
+                Err(err) => println!("[병렬 인제스트 실패] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/ingest-corpus") {
+            let rest = rest.trim();
+            let Some((lang_tok, file_rest)) = rest.split_once(char::is_whitespace) else {
+                println!("사용법: /ingest-corpus <ko|en> <파일경로> [최대줄수]");
+                continue;
+            };
+            let Some(lang) = LangTag::parse_str(lang_tok) else {
+                println!("[코퍼스 인제스트 오류] 언어는 ko 또는 en 이어야 합니다: {lang_tok}");
+                continue;
+            };
+            let (path_str, max_lines) = parse_optional_limit_args(file_rest.trim());
+            if path_str.is_empty() {
+                println!("사용법: /ingest-corpus <ko|en> <파일경로> [최대줄수]");
+                continue;
+            }
+            match brain.ingest_corpus_file(path_str, lang, max_lines) {
+                Ok(report) => println!("{}", report.format_summary()),
+                Err(err) => println!("[코퍼스 인제스트 실패] {err}"),
+            }
+            continue;
+        }
+
         if let Some(rest) = trimmed.strip_prefix("/ingest") {
             let rest = rest.trim();
             if rest.is_empty() {
@@ -617,6 +694,74 @@ fn strip_quotes(s: &str) -> &str {
         .unwrap_or(s)
 }
 
+fn parse_optional_limit_args(rest: &str) -> (&str, Option<usize>) {
+    let trimmed = rest.trim();
+    if let Some(after_quote) = trimmed.strip_prefix('"') {
+        if let Some((path, tail)) = after_quote.split_once('"') {
+            let limit = tail.trim().parse::<usize>().ok().filter(|&n| n > 0);
+            return (path, limit);
+        }
+    }
+    if Path::new(trimmed).exists() {
+        return (trimmed, None);
+    }
+    if let Some((head, tail)) = trimmed.rsplit_once(char::is_whitespace) {
+        if let Ok(n) = tail.trim().parse::<usize>() {
+            if n > 0 {
+                return (strip_quotes(head.trim()), Some(n));
+            }
+        }
+    }
+    (strip_quotes(trimmed), None)
+}
+
+fn print_talk_report(header: &str, rep: &TalkReport) {
+    println!(
+        "=== [{header}] 입력=\"{}\" (언어={}, 도메인={}, 전략={}, 절={}) ===",
+        rep.user_input,
+        rep.target_lang.label(),
+        domain_tag_label(rep.cycle.domain_tag),
+        rep.cycle.strategy.selected.label(),
+        rep.clauses_planned
+    );
+    println!(
+        "  ① [브로카 응답]        \"{}\" (복원도={}/256, 유창성={}/256, 보상={})",
+        rep.utterance,
+        rep.fidelity_q8,
+        rep.fluency_q8,
+        format_q8(rep.net_reward_q8)
+    );
+    if rep.self_repaired {
+        println!(
+            "  ② [자기수정(Repair)]   발동=true | 초안=\"{}\" (복원도={}, 유창성={}) -> 수정=\"{}\" (복원도={}, 유창성={})",
+            rep.initial_utterance,
+            rep.initial_fidelity_q8,
+            rep.initial_fluency_q8,
+            rep.utterance,
+            rep.fidelity_q8,
+            rep.fluency_q8
+        );
+        println!(
+            "  ③ [인지/안정성]        통과={} | PAM={} | PPL1={} | Ch24={}",
+            rep.passed,
+            format_q8(rep.pam_q8),
+            format_q8(rep.ppl1_q8),
+            if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+        );
+    } else {
+        println!(
+            "  ② [자가청취 검증]      자기수정=false | 통과={} | PAM={} | PPL1={} | Ch24={}",
+            rep.passed,
+            format_q8(rep.pam_q8),
+            format_q8(rep.ppl1_q8),
+            if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+        );
+    }
+    if !rep.cycle.answer.is_empty() && rep.cycle.verified {
+        println!("  └ [인지 검증 근거]     {}", rep.cycle.answer);
+    }
+}
+
 fn parse_ingest_args(rest: &str) -> (&str, usize) {
     let trimmed = rest.trim();
     if let Some(after_quote) = trimmed.strip_prefix('"') {
@@ -645,12 +790,17 @@ fn parse_ingest_args(rest: &str) -> (&str, usize) {
 
 fn print_help() {
     println!("사용 가능한 명령:");
-    println!("  <문장>                    : 실시간 어휘·관계 학습, 토러스 회상 및 Epistemic Hunger 옹알이");
-    println!("  /ground                   : 50문장 한국어 구문 접지 코퍼스 학습 + CA3 인코딩 + 자동 수면 압축");
-    println!("  /talk <문장>              : 인지 사이클 + 2계층 순수 브로카 응답 + 자가청취·자기수정(Self-Repair) 대화 폐루프");
-    println!("  /cycle <입력>             : v0.7 통합 인지 사이클 (Thalamus -> Hippocampus CA3 -> Cerebellum -> BasalGanglia -> Broca/Ports)");
-    println!("  /brain                    : v0.7 5대 회로(시상, 해마 CA3, 소뇌, 기저핵 Go/No-Go, 2계층 브로카) 요약 출력");
-    println!("  /babble [rounds]          : 브로카 이중 보상(복원도+유창성) 자가 청취 옹알이 훈련 및 전/후 발화 비교");
+    println!("  <문장>                           : 실시간 어휘·관계 학습, 토러스 회상 및 Epistemic Hunger 옹알이");
+    println!("  /ingest-parallel <파일> [최대줄] : 한·영 병렬 TSV(ko<TAB>en) 스트리밍 인제스트 + 교차 토러스 정렬 + 주기적 수면 압축");
+    println!("  /ingest-corpus <ko|en> <파일> [N]: 단일 언어 대량 코퍼스 스트리밍 인제스트 + 자동 수면 압축");
+    println!("  /talk-ko <문장>                  : 이중언어 브로카로 한국어 응답 (자가청취 + 자기수정)");
+    println!("  /talk-en <sentence>              : 이중언어 브로카로 영어 응답 (자가청취 + 자기수정)");
+    println!("  /translate <ko|en> <문장>        : 12소수 공유 토러스 경유 한↔영 브로카 발화");
+    println!("  /ground                          : 50문장 한국어 구문 접지 코퍼스 학습 + CA3 인코딩 + 자동 수면 압축");
+    println!("  /talk <문장>                     : 인지 사이클 + 2계층 순수 브로카 응답 + 자가청취·자기수정(Self-Repair) 대화 폐루프");
+    println!("  /cycle <입력>                    : v0.8 통합 인지 사이클 (Thalamus -> Hippocampus CA3 -> Cerebellum -> BasalGanglia -> Broca/Ports)");
+    println!("  /brain                           : v0.8 5대 회로(시상, 해마 CA3, 소뇌, 기저핵 Go/No-Go, 이중언어 브로카/토크나이저) 요약 출력");
+    println!("  /babble [rounds] [ko|en|both]    : 브로카 이중 보상(복원도+유창성) 자가 청취 옹알이 훈련 및 전/후 발화 비교");
     println!("  /referential [rounds]     : 2-피질 의사소통 게임 (화자 Broca 1D 발화 -> 청자 Wernicke 목표 식별)");
     println!("  /speak                    : BasalGanglia::BrocaSpeak 직결로 현재 L4 생각/정리를 브로카 1D 토큰 열로 발화");
     println!("  /advmath <식>             : 박사급 수학 포트 (HOMOLOGY:/SNF:, LINALG:, GROEBNER:)");
@@ -673,7 +823,7 @@ fn print_help() {
 }
 
 fn print_brain_circuits(brain: &GearCortex) {
-    println!("=== gear-cortex v0.7 통합 인지 회로 상태 (/brain) ===");
+    println!("=== gear-cortex v0.8 통합 인지 회로 상태 (/brain) ===");
     let th = &brain.thalamus;
     let gains: Vec<String> = CognitiveChannel::ALL
         .iter()
@@ -760,11 +910,25 @@ fn print_brain_circuits(brain: &GearCortex) {
         if br.verify_ch24() { "STABLE" } else { "UNSTABLE" }
     );
     println!(
-        "    └ 베르니케 구문 전이: 문장={} | 바이그램={} | 트라이그램={} | Ch24={}",
+        "    └ 베르니케 구문 전이: KO(문장={}, 바이그램={}, 트라이그램={}) | EN(문장={}, 바이그램={}, 트라이그램={}) | 병렬쌍={} | 교차단어={} | Ch24={}",
         brain.lang.syntax_sentences_seen,
         brain.lang.word_bigrams.len(),
         brain.lang.word_trigrams.len(),
+        brain.lang.en_syntax_sentences_seen,
+        brain.lang.en_word_bigrams.len(),
+        brain.lang.en_word_trigrams.len(),
+        brain.lang.parallel_pairs_seen,
+        brain.lang.cross_lingual_links.len(),
         if brain.lang.verify_ch24() { "STABLE" } else { "UNSTABLE" }
+    );
+    println!(
+        "    └ 이중언어 토크나이저: 어휘={}/{} | KO분리={} | EN정규화={} | 해시폴백={} | 어휘가지치기={}",
+        brain.lang.vocab_size(),
+        brain.lang.tokenizer.max_vocab,
+        brain.lang.tokenizer.ko_splits_performed,
+        brain.lang.tokenizer.en_norms_performed,
+        brain.lang.tokenizer.hash_fallback_count,
+        brain.lang.tokenizer.pruned_vocab_count
     );
     if !br.last_utterance.is_empty() {
         println!("    └ 최근 창발 발화: \"{}\"", br.last_utterance);

@@ -178,6 +178,8 @@ pub fn sleep_consolidate(
             vocab_consolidated += 1;
         }
     }
+    lang.prune_ngram_tables_ch24();
+    lang.rebuild_u32_index();
 
     // Promote high-PAM verified proofs queued in `pending_lemmas` into permanent reusable lemmas.
     let pending = std::mem::take(&mut cortex.pending_lemmas);

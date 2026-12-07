@@ -5,15 +5,27 @@
 //! `Token Babbling` whenever `Epistemic Hunger` rises on unseen concepts.
 
 use crate::cortex::{LayerId, PredictiveCortex, ReasoningTree, TraceUpdateReport};
-use crate::gear::{fnv1a_64, Gear16, MultiEpgTorus, SplitMix64, SvoTriple, TorusCoord};
+use crate::gear::{
+    fnv1a_64, Gear16, MultiEpgTorus, SplitMix64, SvoTriple, TorusCoord, NUM_PRIMES, PRIMES,
+};
+use crate::tokenizer::{BilingualTokenizer, LangTag, MAX_VOCAB};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Boundary token ID (BOS / EOS) used by Wernicke n-gram transition tables (`0` is never a real token).
 pub const WERNICKE_BOUNDARY_ID: u32 = 0;
 
 /// Ch24 saturation cap for Wernicke n-gram transition counters (prevents unbounded growth over 10k+ ticks).
 pub const WERNICKE_NGRAM_COUNT_MAX: u32 = 4096;
+
+/// Hard Ch24 entry ceiling per Wernicke n-gram table (pruned automatically on overflow/sleep).
+pub const WERNICKE_MAX_NGRAM_ENTRIES: usize = 65_536;
+
+/// Ch24 saturation cap for cross-lingual alignment link weights (`4.00` in Q8.8).
+pub const CROSS_LINGUAL_MAX_WEIGHT: u16 = 1024;
+
+/// Maximum cross-lingual partner links retained per content token.
+pub const CROSS_LINGUAL_MAX_PARTNERS: usize = 12;
 
 /// Deterministic non-zero 32-bit Wernicke token ID derived from a 64-bit token hash.
 #[inline]
@@ -26,6 +38,64 @@ pub const fn token_id_from_hash(hash: u64) -> u32 {
     }
 }
 
+/// Shortest signed circular step on prime ring `Z_modulus` from `from` to `to`.
+#[inline]
+pub fn signed_ring_diff(from: u8, to: u8, modulus: usize) -> i32 {
+    let p = modulus as i32;
+    let raw = (to as i32 - from as i32).rem_euclid(p);
+    if raw * 2 > p {
+        raw - p
+    } else {
+        raw
+    }
+}
+
+/// Move `src` toward `target` along the shortest circular geodesic on every 12-prime ring
+/// by rational fraction `step_num / step_den` (pure integer, Ch24-safe, zero floats).
+pub fn step_coord_toward(
+    src: TorusCoord,
+    target: TorusCoord,
+    step_num: i32,
+    step_den: i32,
+) -> TorusCoord {
+    if step_num <= 0 || step_den <= 0 {
+        return src;
+    }
+    let mut phases = src.phases;
+    for (r, &p_usize) in PRIMES.iter().enumerate() {
+        let d = signed_ring_diff(src.phases[r], target.phases[r], p_usize);
+        if d == 0 {
+            continue;
+        }
+        let mut delta = (d * step_num) / step_den;
+        if delta == 0 {
+            delta = d.signum();
+        }
+        // Never overshoot the target phase on this ring.
+        if delta.abs() > d.abs() {
+            delta = d;
+        }
+        phases[r] = (src.phases[r] as i32 + delta).rem_euclid(p_usize as i32) as u8;
+    }
+    TorusCoord { phases }
+}
+
+/// Compute the exact 12-prime circular midpoint (Shared Semantic Anchor) between `a` and `b`.
+pub fn shared_semantic_anchor(a: TorusCoord, b: TorusCoord) -> TorusCoord {
+    step_coord_toward(a, b, 1, 2)
+}
+
+/// Telemetry returned after aligning one parallel `(ko, en)` sentence pair on the 12-prime torus.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ParallelPairReport {
+    pub ko_tokens: usize,
+    pub en_tokens: usize,
+    pub aligned_links: usize,
+    pub pre_similarity_q8: i32,
+    pub post_similarity_q8: i32,
+    pub anchor_coord: TorusCoord,
+}
+
 /// Lexical concept stored in the L2 vocabulary table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -36,6 +106,8 @@ pub struct LexemeEntry {
     pub count: u32,
     pub familiarity: Gear16,
     pub consolidated: bool,
+    /// Language tag (`Ko` by default for 100% v0.1–v0.7 JSON backward compatibility).
+    pub lang_tag: LangTag,
 }
 
 impl Default for LexemeEntry {
@@ -47,6 +119,7 @@ impl Default for LexemeEntry {
             count: 0,
             familiarity: Gear16::ZERO,
             consolidated: false,
+            lang_tag: LangTag::Ko,
         }
     }
 }
@@ -65,29 +138,71 @@ pub struct LangResponse {
 }
 
 /// Pure-integer language adapter driving L1–L3 of [`PredictiveCortex`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LanguageChannel {
-    /// Vocabulary indexed by deterministic FNV-1a token hash.
+    /// Vocabulary indexed by deterministic FNV-1a token hash (capped by `tokenizer.max_vocab`).
     pub lexicon: BTreeMap<u64, LexemeEntry>,
     /// Recent character/syllable bigram frequencies for unsupervised boundary surprise.
     pub char_bigrams: BTreeMap<u64, u32>,
-    /// Learned Wernicke token bigram transition counts `((prev_u32 << 32) | cur_u32) -> count`
+    /// Learned Korean Wernicke token bigram transition counts `((prev_u32 << 32) | cur_u32) -> count`
     /// (includes `BOS -> first` and `last -> EOS` with `WERNICKE_BOUNDARY_ID = 0`).
     pub word_bigrams: BTreeMap<u64, u32>,
-    /// Learned Wernicke token trigram transition counts `hash(prev2, prev, cur) -> count`.
+    /// Learned Korean Wernicke token trigram transition counts `hash(prev2, prev, cur) -> count`.
     pub word_trigrams: BTreeMap<u64, u32>,
-    /// Total outgoing transition count observed per `prev_u32` (including `0` for BOS).
+    /// Total outgoing transition count observed per Korean `prev_u32` (including `0` for BOS).
     pub token_out_totals: BTreeMap<u32, u32>,
-    /// Total syntax corpus occurrences observed per `token_u32`.
+    /// Total syntax corpus occurrences observed per Korean `token_u32`.
     pub token_freq_u32: BTreeMap<u32, u32>,
-    /// Total syntax sentences observed by Wernicke fluency tables.
+    /// Total Korean syntax sentences observed by Wernicke fluency tables.
     pub syntax_sentences_seen: u32,
+    /// v0.8 English Wernicke token bigram transition counts.
+    pub en_word_bigrams: BTreeMap<u64, u32>,
+    /// v0.8 English Wernicke token trigram transition counts.
+    pub en_word_trigrams: BTreeMap<u64, u32>,
+    /// v0.8 Total outgoing transition count observed per English `prev_u32`.
+    pub en_token_out_totals: BTreeMap<u32, u32>,
+    /// v0.8 Total syntax corpus occurrences observed per English `token_u32`.
+    pub en_token_freq_u32: BTreeMap<u32, u32>,
+    /// v0.8 Total English syntax sentences observed by Wernicke fluency tables.
+    pub en_syntax_sentences_seen: u32,
+    /// v0.8 Pure-integer bilingual Korean/English tokenizer & vocabulary explosion guard.
+    pub tokenizer: BilingualTokenizer,
+    /// v0.8 Sparse cross-lingual alignment partners (`src_hash -> top-(dst_hash, weight_q8)`).
+    pub cross_lingual_links: BTreeMap<u64, Vec<(u64, u16)>>,
+    /// v0.8 Cumulative parallel `(ko, en)` sentence pairs aligned on the 12-prime torus.
+    pub parallel_pairs_seen: u64,
     /// Last focused concept hash for conversational continuity.
     pub last_topic_hash: u64,
     /// Total utterances processed.
     pub utterances_seen: u64,
+    /// Skipped runtime O(1) reverse map `u32_id -> u64_hash` for fast large-vocab Wernicke lookups.
+    #[serde(skip)]
+    u32_to_hash: HashMap<u32, u64>,
 }
+
+impl PartialEq for LanguageChannel {
+    fn eq(&self, other: &Self) -> bool {
+        self.lexicon == other.lexicon
+            && self.char_bigrams == other.char_bigrams
+            && self.word_bigrams == other.word_bigrams
+            && self.word_trigrams == other.word_trigrams
+            && self.token_out_totals == other.token_out_totals
+            && self.token_freq_u32 == other.token_freq_u32
+            && self.syntax_sentences_seen == other.syntax_sentences_seen
+            && self.en_word_bigrams == other.en_word_bigrams
+            && self.en_word_trigrams == other.en_word_trigrams
+            && self.en_token_out_totals == other.en_token_out_totals
+            && self.en_token_freq_u32 == other.en_token_freq_u32
+            && self.en_syntax_sentences_seen == other.en_syntax_sentences_seen
+            && self.tokenizer == other.tokenizer
+            && self.cross_lingual_links == other.cross_lingual_links
+            && self.parallel_pairs_seen == other.parallel_pairs_seen
+            && self.last_topic_hash == other.last_topic_hash
+            && self.utterances_seen == other.utterances_seen
+    }
+}
+impl Eq for LanguageChannel {}
 
 impl LanguageChannel {
     pub fn new() -> Self {
@@ -98,7 +213,7 @@ impl LanguageChannel {
         self.lexicon.len()
     }
 
-    /// Approximate heap memory footprint of the language lexicon & bigram tables in bytes.
+    /// Approximate heap memory footprint of the language lexicon & bilingual n-gram tables in bytes.
     pub fn approx_memory_bytes(&self) -> usize {
         let lex_bytes: usize = self
             .lexicon
@@ -106,9 +221,168 @@ impl LanguageChannel {
             .map(|e| std::mem::size_of::<LexemeEntry>() + e.text.capacity() + 32)
             .sum();
         let bg_bytes = self.char_bigrams.len() * 32;
-        let syn_bytes = (self.word_bigrams.len() + self.word_trigrams.len()) * 32
-            + (self.token_out_totals.len() + self.token_freq_u32.len()) * 24;
-        std::mem::size_of::<Self>() + lex_bytes + bg_bytes + syn_bytes
+        let syn_bytes = (self.word_bigrams.len()
+            + self.word_trigrams.len()
+            + self.en_word_bigrams.len()
+            + self.en_word_trigrams.len())
+            * 32
+            + (self.token_out_totals.len()
+                + self.token_freq_u32.len()
+                + self.en_token_out_totals.len()
+                + self.en_token_freq_u32.len())
+                * 24;
+        let cross_bytes: usize = self
+            .cross_lingual_links
+            .values()
+            .map(|v| 40 + v.capacity() * std::mem::size_of::<(u64, u16)>())
+            .sum();
+        let rev_bytes = self.u32_to_hash.capacity() * 16;
+        std::mem::size_of::<Self>()
+            + lex_bytes
+            + bg_bytes
+            + syn_bytes
+            + cross_bytes
+            + rev_bytes
+            + self.tokenizer.approx_memory_bytes()
+    }
+
+    /// Rebuild runtime O(1) reverse map `u32_id -> u64_hash` (automatically invoked after load/prune).
+    pub fn rebuild_u32_index(&mut self) {
+        self.u32_to_hash.clear();
+        self.u32_to_hash.reserve(self.lexicon.len());
+        for &h in self.lexicon.keys() {
+            self.u32_to_hash.insert(token_id_from_hash(h), h);
+        }
+    }
+
+    /// Upsert a token into `self.lexicon` while strictly enforcing `self.tokenizer.max_vocab`.
+    /// When the cap is reached, prunes low-frequency unconsolidated noise tokens first; if still full,
+    /// returns the deterministic hash/coordinate via hash fallback without expanding `lexicon`.
+    pub fn upsert_lexeme_bounded(
+        &mut self,
+        token: &str,
+        lang: LangTag,
+        fam_step: i16,
+    ) -> (u64, TorusCoord, bool) {
+        let h = Self::token_hash(token);
+        if let Some(entry) = self.lexicon.get_mut(&h) {
+            entry.count = entry.count.saturating_add(1);
+            entry.familiarity = entry
+                .familiarity
+                .sat_add(Gear16::from_raw(fam_step))
+                .clamp(Gear16::ZERO, Gear16::ONE);
+            if entry.lang_tag != lang && entry.lang_tag != LangTag::Mixed {
+                // Only promote to Mixed if the same surface token genuinely appears in both scripts/langs.
+                if BilingualTokenizer::detect_token_lang(token) == LangTag::Mixed {
+                    entry.lang_tag = LangTag::Mixed;
+                }
+            }
+            let coord = entry.coord;
+            self.u32_to_hash.entry(token_id_from_hash(h)).or_insert(h);
+            return (h, coord, false);
+        }
+
+        let cap = self.tokenizer.max_vocab.clamp(16, MAX_VOCAB);
+        if self.lexicon.len() >= cap {
+            self.prune_low_frequency_vocab(cap);
+        }
+        if self.lexicon.len() >= cap {
+            // Hard cap hit even after noise pruning -> deterministic hash fallback!
+            self.tokenizer.hash_fallback_count =
+                self.tokenizer.hash_fallback_count.saturating_add(1);
+            return (h, TorusCoord::from_hash(h), true);
+        }
+
+        let coord = TorusCoord::from_hash(h);
+        let tok_lang = match BilingualTokenizer::detect_token_lang(token) {
+            LangTag::Mixed => lang,
+            detected => detected,
+        };
+        self.lexicon.insert(
+            h,
+            LexemeEntry {
+                hash: h,
+                text: token.to_string(),
+                coord,
+                count: 1,
+                familiarity: Gear16::from_raw(fam_step.max(40)),
+                consolidated: false,
+                lang_tag: tok_lang,
+            },
+        );
+        self.u32_to_hash.insert(token_id_from_hash(h), h);
+        (h, coord, true)
+    }
+
+    /// Prune unconsolidated singleton noise tokens so `self.lexicon.len() < cap`.
+    pub fn prune_low_frequency_vocab(&mut self, cap: usize) -> usize {
+        if self.lexicon.len() < cap {
+            return 0;
+        }
+        let target_len = (cap * 7) / 8;
+        let before = self.lexicon.len();
+        let mut removed = 0usize;
+
+        // Pass 1: drop unconsolidated `count <= 1` noise lexemes first.
+        let mut to_remove: Vec<u64> = self
+            .lexicon
+            .iter()
+            .filter(|(_, e)| !e.consolidated && e.count <= 1)
+            .map(|(&h, _)| h)
+            .collect();
+        for h in to_remove.drain(..) {
+            if self.lexicon.len() <= target_len {
+                break;
+            }
+            if self.lexicon.remove(&h).is_some() {
+                removed += 1;
+            }
+        }
+
+        // Pass 2: if still at/over cap, drop lowest-count unconsolidated entries.
+        if self.lexicon.len() >= cap {
+            let mut candidates: Vec<(u32, u64)> = self
+                .lexicon
+                .iter()
+                .filter(|(_, e)| !e.consolidated)
+                .map(|(&h, e)| (e.count, h))
+                .collect();
+            candidates.sort_by_key(|&(c, h)| (c, h));
+            for (_, h) in candidates {
+                if self.lexicon.len() <= target_len {
+                    break;
+                }
+                if self.lexicon.remove(&h).is_some() {
+                    removed += 1;
+                }
+            }
+        }
+
+        if removed > 0 {
+            self.tokenizer.pruned_vocab_count = self
+                .tokenizer
+                .pruned_vocab_count
+                .saturating_add(removed as u64);
+            self.rebuild_u32_index();
+        }
+        before.saturating_sub(self.lexicon.len())
+    }
+
+    /// Prune singleton noise entries from Wernicke n-gram tables whenever they exceed Ch24 bounds.
+    pub fn prune_ngram_tables_ch24(&mut self) {
+        if self.word_bigrams.len() > WERNICKE_MAX_NGRAM_ENTRIES {
+            self.word_bigrams.retain(|_, &mut c| c >= 2);
+        }
+        if self.word_trigrams.len() > WERNICKE_MAX_NGRAM_ENTRIES {
+            self.word_trigrams.retain(|_, &mut c| c >= 2);
+        }
+        if self.en_word_bigrams.len() > WERNICKE_MAX_NGRAM_ENTRIES {
+            self.en_word_bigrams.retain(|_, &mut c| c >= 2);
+        }
+        if self.en_word_trigrams.len() > WERNICKE_MAX_NGRAM_ENTRIES {
+            self.en_word_trigrams.retain(|_, &mut c| c >= 2);
+        }
+        self.tokenizer.prune_freq_cache();
     }
 
     /// Deterministic non-zero 32-bit Wernicke token ID for a token string.
@@ -132,14 +406,35 @@ impl LanguageChannel {
         fnv1a_64(&bytes)
     }
 
-    /// Record a sequence of 32-bit Wernicke token IDs into bigram, trigram, BOS, and EOS
-    /// transition frequency tables (Ch24-capped, zero floats).
+    /// Record a sequence of 32-bit Wernicke token IDs into the Korean transition tables (v0.7 API).
     pub fn observe_syntax_tokens(&mut self, tokens: &[u32]) {
+        self.observe_syntax_tokens_for_lang(tokens, LangTag::Ko);
+    }
+
+    /// Record a sequence of 32-bit Wernicke token IDs into language-separated (`Ko` or `En`)
+    /// bigram, trigram, BOS, and EOS transition tables (Ch24-capped, zero floats).
+    pub fn observe_syntax_tokens_for_lang(&mut self, tokens: &[u32], lang: LangTag) {
         if tokens.is_empty() {
             return;
         }
-        self.syntax_sentences_seen = self
-            .syntax_sentences_seen
+        let (sentences_seen, bigrams, trigrams, out_totals, token_freq) = match lang {
+            LangTag::En => (
+                &mut self.en_syntax_sentences_seen,
+                &mut self.en_word_bigrams,
+                &mut self.en_word_trigrams,
+                &mut self.en_token_out_totals,
+                &mut self.en_token_freq_u32,
+            ),
+            LangTag::Ko | LangTag::Mixed => (
+                &mut self.syntax_sentences_seen,
+                &mut self.word_bigrams,
+                &mut self.word_trigrams,
+                &mut self.token_out_totals,
+                &mut self.token_freq_u32,
+            ),
+        };
+
+        *sentences_seen = sentences_seen
             .saturating_add(1)
             .min(WERNICKE_NGRAM_COUNT_MAX);
 
@@ -149,18 +444,22 @@ impl LanguageChannel {
             if tok == WERNICKE_BOUNDARY_ID {
                 continue;
             }
-            let f = self.token_freq_u32.entry(tok).or_insert(0);
+            let f = token_freq.entry(tok).or_insert(0);
             *f = f.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
 
             let bg_k = Self::word_bigram_key(prev, tok);
-            let bg = self.word_bigrams.entry(bg_k).or_insert(0);
-            *bg = bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            if bigrams.contains_key(&bg_k) || bigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
+                let bg = bigrams.entry(bg_k).or_insert(0);
+                *bg = bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            }
 
             let tg_k = Self::word_trigram_key(prev2, prev, tok);
-            let tg = self.word_trigrams.entry(tg_k).or_insert(0);
-            *tg = tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            if trigrams.contains_key(&tg_k) || trigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
+                let tg = trigrams.entry(tg_k).or_insert(0);
+                *tg = tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            }
 
-            let out_tot = self.token_out_totals.entry(prev).or_insert(0);
+            let out_tot = out_totals.entry(prev).or_insert(0);
             *out_tot = out_tot.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
 
             prev2 = prev;
@@ -170,14 +469,18 @@ impl LanguageChannel {
         // Record sentence-ending EOS transition `(prev2, prev -> EOS)`.
         if prev != WERNICKE_BOUNDARY_ID {
             let eos_bg_k = Self::word_bigram_key(prev, WERNICKE_BOUNDARY_ID);
-            let eos_bg = self.word_bigrams.entry(eos_bg_k).or_insert(0);
-            *eos_bg = eos_bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            if bigrams.contains_key(&eos_bg_k) || bigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
+                let eos_bg = bigrams.entry(eos_bg_k).or_insert(0);
+                *eos_bg = eos_bg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            }
 
             let eos_tg_k = Self::word_trigram_key(prev2, prev, WERNICKE_BOUNDARY_ID);
-            let eos_tg = self.word_trigrams.entry(eos_tg_k).or_insert(0);
-            *eos_tg = eos_tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            if trigrams.contains_key(&eos_tg_k) || trigrams.len() < WERNICKE_MAX_NGRAM_ENTRIES {
+                let eos_tg = trigrams.entry(eos_tg_k).or_insert(0);
+                *eos_tg = eos_tg.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
+            }
 
-            let out_tot = self.token_out_totals.entry(prev).or_insert(0);
+            let out_tot = out_totals.entry(prev).or_insert(0);
             *out_tot = out_tot.saturating_add(1).min(WERNICKE_NGRAM_COUNT_MAX);
         }
     }
@@ -206,37 +509,18 @@ impl LanguageChannel {
         let mut prev_content: Option<u64> = None;
 
         for tok in &tokens {
-            let h = Self::token_hash(tok);
+            let (h, coord, _) = self.upsert_lexeme_bounded(tok, LangTag::Ko, 48);
             let id32 = token_id_from_hash(h);
-            let coord = TorusCoord::from_hash(h);
             hashes.push(h);
             u32_ids.push(id32);
 
-            match self.lexicon.get_mut(&h) {
-                Some(entry) => {
-                    entry.count = entry.count.saturating_add(1);
-                    entry.familiarity = entry
-                        .familiarity
-                        .sat_add(Gear16::from_raw(48))
-                        .clamp(Gear16::ZERO, Gear16::ONE);
-                }
-                None => {
-                    self.lexicon.insert(
-                        h,
-                        LexemeEntry {
-                            hash: h,
-                            text: tok.clone(),
-                            coord,
-                            count: 1,
-                            familiarity: Gear16::from_raw(64),
-                            consolidated: false,
-                        },
-                    );
-                }
-            }
-
             if let Some(ph) = prev_hash {
-                let delta = TorusCoord::from_hash(ph).diff(coord);
+                let p_coord = self
+                    .lexicon
+                    .get(&ph)
+                    .map(|e| e.coord)
+                    .unwrap_or_else(|| TorusCoord::from_hash(ph));
+                let delta = p_coord.diff(coord);
                 cortex.synapses.update_weight(
                     LayerId::L2Concept,
                     ph,
@@ -251,7 +535,12 @@ impl LanguageChannel {
             if !is_connector_word(tok) {
                 if let Some(pc) = prev_content {
                     if pc != h {
-                        let delta = TorusCoord::from_hash(pc).diff(coord);
+                        let pc_coord = self
+                            .lexicon
+                            .get(&pc)
+                            .map(|e| e.coord)
+                            .unwrap_or_else(|| TorusCoord::from_hash(pc));
+                        let delta = pc_coord.diff(coord);
                         cortex.synapses.update_weight(
                             LayerId::L3Relation,
                             pc,
@@ -271,30 +560,468 @@ impl LanguageChannel {
             prev_hash = Some(h);
         }
 
-        self.observe_syntax_tokens(&u32_ids);
+        self.observe_syntax_tokens_for_lang(&u32_ids, LangTag::Ko);
         let tag = format!("syntax:{}", tokens[0]);
         cortex.apply_delayed_reward(Gear16::from_raw(144), Gear16::ZERO, Some(&tag));
         hashes
     }
 
-    /// Pure-integer Q8.8 (`0..=256`) local transition fluency score for `(prev2, prev -> next)`
-    /// based purely on Wernicke's learned corpus bigrams, trigrams, and EOS transitions.
+    /// Ingest a single Korean or English sentence using [`BilingualTokenizer`] (particle splitting /
+    /// English normalization), updating language-separated Wernicke n-gram tables and L2/L3 synapses
+    /// under strict `MAX_VOCAB` and `Ch24` bounds.
+    pub fn ingest_bilingual_sentence(
+        &mut self,
+        cortex: &mut PredictiveCortex,
+        sentence: &str,
+        lang: LangTag,
+    ) -> Vec<u64> {
+        let tokenized = self.tokenizer.tokenize(sentence, Some(lang));
+        if tokenized.tokens.is_empty() {
+            return Vec::new();
+        }
+        self.utterances_seen = self.utterances_seen.saturating_add(1);
+
+        let mut hashes = Vec::with_capacity(tokenized.tokens.len());
+        let mut u32_ids = Vec::with_capacity(tokenized.tokens.len());
+        let mut prev_hash: Option<u64> = None;
+        let mut prev_content: Option<u64> = None;
+        let mut sent_parts = Vec::with_capacity(tokenized.tokens.len());
+
+        for tok in &tokenized.tokens {
+            let (h, coord, _) = self.upsert_lexeme_bounded(tok, lang, 40);
+            let id32 = token_id_from_hash(h);
+            hashes.push(h);
+            u32_ids.push(id32);
+
+            if let Some(ph) = prev_hash {
+                let p_coord = self
+                    .lexicon
+                    .get(&ph)
+                    .map(|e| e.coord)
+                    .unwrap_or_else(|| TorusCoord::from_hash(ph));
+                let delta = p_coord.diff(coord);
+                cortex.synapses.update_weight(
+                    LayerId::L2Concept,
+                    ph,
+                    h,
+                    delta,
+                    Gear16::from_raw(56),
+                    true,
+                );
+                cortex.record_trace_step(LayerId::L2Concept, ph, h, delta, Gear16::HALF);
+            }
+
+            if !BilingualTokenizer::is_function_word(tok) {
+                sent_parts.push(MultiEpgTorus::encode_coord(coord, Gear16::from_raw(192)));
+                if let Some(pc) = prev_content {
+                    if pc != h {
+                        let pc_coord = self
+                            .lexicon
+                            .get(&pc)
+                            .map(|e| e.coord)
+                            .unwrap_or_else(|| TorusCoord::from_hash(pc));
+                        let delta = pc_coord.diff(coord);
+                        cortex.synapses.update_weight(
+                            LayerId::L3Relation,
+                            pc,
+                            h,
+                            delta,
+                            Gear16::from_raw(64),
+                            true,
+                        );
+                        cortex.record_trace_step(LayerId::L3Relation, pc, h, delta, Gear16::HALF);
+                    }
+                }
+                prev_content = Some(h);
+            }
+
+            prev_hash = Some(h);
+        }
+
+        // Single sentence-level closed-loop cortical update (fast O(1) per sentence for 20k+ streaming!).
+        let sent_torus = if sent_parts.is_empty() {
+            let first_c = self
+                .lexicon
+                .get(&hashes[0])
+                .map(|e| e.coord)
+                .unwrap_or_else(|| TorusCoord::from_hash(hashes[0]));
+            MultiEpgTorus::encode_coord(first_c, Gear16::ONE)
+        } else {
+            MultiEpgTorus::bundle(&sent_parts)
+        };
+        let sent_key = fnv1a_64(&sent_torus.dominant_coord().phases);
+        cortex.step_closed_loop_ex(&sent_torus, sent_key, Some(hashes[0]), None, false);
+
+        self.observe_syntax_tokens_for_lang(&u32_ids, lang);
+        let tag = format!("bi:{}:{}", lang.label(), tokenized.tokens[0]);
+        cortex.apply_delayed_reward(Gear16::from_raw(112), Gear16::ZERO, Some(&tag));
+        hashes
+    }
+
+    /// Encode a tokenized slice onto the 12-prime torus using each token's learned (potentially
+    /// cross-lingually aligned!) [`LexemeEntry::coord`], emphasizing content lexemes.
+    pub fn encode_tokens_torus(&self, tokens: &[String]) -> MultiEpgTorus {
+        if tokens.is_empty() {
+            return MultiEpgTorus::zero();
+        }
+        let mut content_parts = Vec::with_capacity(tokens.len());
+        let mut all_parts = Vec::with_capacity(tokens.len());
+        for tok in tokens {
+            let h = Self::token_hash(tok);
+            let coord = self
+                .lexicon
+                .get(&h)
+                .map(|e| e.coord)
+                .unwrap_or_else(|| TorusCoord::from_hash(h));
+            let t = MultiEpgTorus::encode_coord(coord, Gear16::from_raw(192));
+            if !BilingualTokenizer::is_function_word(tok) {
+                content_parts.push(t.clone());
+            }
+            all_parts.push(t);
+        }
+        if !content_parts.is_empty() {
+            MultiEpgTorus::bundle(&content_parts)
+        } else {
+            MultiEpgTorus::bundle(&all_parts)
+        }
+    }
+
+    /// Read-only semantic 12-prime torus encoding of raw text (tokenized with [`BilingualTokenizer`]).
+    pub fn encode_text_torus(&self, text: &str, lang_hint: Option<LangTag>) -> MultiEpgTorus {
+        let tok = self.tokenizer.tokenize_readonly(text, lang_hint);
+        self.encode_tokens_torus(&tok.tokens)
+    }
+
+    /// Measure Q8.8 (`-256..=256`) cross-lingual 12-prime torus cosine similarity between a Korean
+    /// sentence and an English sentence using their current learned semantic coordinates.
+    pub fn cross_lingual_similarity_q8(&self, ko: &str, en: &str) -> i32 {
+        let ko_t = self.encode_text_torus(ko, Some(LangTag::Ko));
+        let en_t = self.encode_text_torus(en, Some(LangTag::En));
+        ko_t.similarity_q8(&en_t).raw() as i32
+    }
+
+    /// Reinforce a bounded cross-lingual alignment link `src_hash -> dst_hash` (`weight_q8 <= 1024`).
+    fn reinforce_cross_link(&mut self, src_hash: u64, dst_hash: u64, delta: u16) -> u16 {
+        let list = self.cross_lingual_links.entry(src_hash).or_default();
+        if let Some(entry) = list.iter_mut().find(|(h, _)| *h == dst_hash) {
+            entry.1 = entry.1.saturating_add(delta).min(CROSS_LINGUAL_MAX_WEIGHT);
+            let w = entry.1;
+            list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            return w;
+        }
+        let w = delta.min(CROSS_LINGUAL_MAX_WEIGHT);
+        if list.len() < CROSS_LINGUAL_MAX_PARTNERS {
+            list.push((dst_hash, w));
+            list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            return w;
+        }
+        if let Some(last) = list.last_mut() {
+            if w > last.1 {
+                *last = (dst_hash, w);
+                list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+                return w;
+            }
+        }
+        0
+    }
+
+    /// Retrieve top cross-lingual aligned partner hashes `(partner_hash, weight_q8)` matching `target_lang`.
+    pub fn cross_lingual_partners(&self, src_hash: u64, target_lang: LangTag) -> Vec<(u64, u16)> {
+        let Some(links) = self.cross_lingual_links.get(&src_hash) else {
+            return Vec::new();
+        };
+        links
+            .iter()
+            .copied()
+            .filter(|&(dst_h, _)| {
+                self.lexicon.get(&dst_h).is_some_and(|e| {
+                    target_lang == LangTag::Mixed
+                        || e.lang_tag == target_lang
+                        || e.lang_tag == LangTag::Mixed
+                })
+            })
+            .collect()
+    }
+
+    /// Cross-Lingual Torus Grounding (`ingest_parallel_pair`):
+    /// 1. Learns Korean syntax transitions (`LangTag::Ko`) and English syntax transitions (`LangTag::En`)
+    ///    in separated Wernicke n-gram tables using [`BilingualTokenizer`].
+    /// 2. Computes the 12-prime **Shared Semantic Anchor** for the parallel `(ko, en)` pair and pulls
+    ///    aligned Korean/English content coordinates together along shortest circular prime geodesics
+    ///    while binding bidirectional `L3Relation` cross-lingual synapses with `PAM` reinforcement.
+    pub fn ingest_parallel_pair(
+        &mut self,
+        cortex: &mut PredictiveCortex,
+        ko: &str,
+        en: &str,
+    ) -> ParallelPairReport {
+        let ko_tok = self.tokenizer.tokenize(ko, Some(LangTag::Ko));
+        let en_tok = self.tokenizer.tokenize(en, Some(LangTag::En));
+        if ko_tok.tokens.is_empty() || en_tok.tokens.is_empty() {
+            return ParallelPairReport::default();
+        }
+        self.parallel_pairs_seen = self.parallel_pairs_seen.saturating_add(1);
+        self.utterances_seen = self.utterances_seen.saturating_add(2);
+
+        // 1. Register tokens in bounded lexicon & measure pre-alignment torus cosine similarity.
+        let mut ko_hashes = Vec::with_capacity(ko_tok.tokens.len());
+        let mut ko_u32 = Vec::with_capacity(ko_tok.tokens.len());
+        let mut ko_content: Vec<u64> = Vec::new();
+        for tok in &ko_tok.tokens {
+            let (h, _, _) = self.upsert_lexeme_bounded(tok, LangTag::Ko, 40);
+            ko_hashes.push(h);
+            ko_u32.push(token_id_from_hash(h));
+            if !BilingualTokenizer::is_function_word(tok) && !ko_content.contains(&h) {
+                ko_content.push(h);
+            }
+        }
+
+        let mut en_hashes = Vec::with_capacity(en_tok.tokens.len());
+        let mut en_u32 = Vec::with_capacity(en_tok.tokens.len());
+        let mut en_content: Vec<u64> = Vec::new();
+        for tok in &en_tok.tokens {
+            let (h, _, _) = self.upsert_lexeme_bounded(tok, LangTag::En, 40);
+            en_hashes.push(h);
+            en_u32.push(token_id_from_hash(h));
+            if !BilingualTokenizer::is_function_word(tok) && !en_content.contains(&h) {
+                en_content.push(h);
+            }
+        }
+
+        let pre_ko_torus = self.encode_tokens_torus(&ko_tok.tokens);
+        let pre_en_torus = self.encode_tokens_torus(&en_tok.tokens);
+        let pre_similarity_q8 = pre_ko_torus.similarity_q8(&pre_en_torus).raw() as i32;
+
+        // 2. Update language-separated Wernicke fluency tables + intra-lingual L2 transitions.
+        self.observe_syntax_tokens_for_lang(&ko_u32, LangTag::Ko);
+        self.observe_syntax_tokens_for_lang(&en_u32, LangTag::En);
+
+        for win in ko_hashes.windows(2) {
+            let c0 = self
+                .lexicon
+                .get(&win[0])
+                .map(|e| e.coord)
+                .unwrap_or_else(|| TorusCoord::from_hash(win[0]));
+            let c1 = self
+                .lexicon
+                .get(&win[1])
+                .map(|e| e.coord)
+                .unwrap_or_else(|| TorusCoord::from_hash(win[1]));
+            cortex.synapses.update_weight(
+                LayerId::L2Concept,
+                win[0],
+                win[1],
+                c0.diff(c1),
+                Gear16::from_raw(56),
+                true,
+            );
+        }
+        for win in en_hashes.windows(2) {
+            let c0 = self
+                .lexicon
+                .get(&win[0])
+                .map(|e| e.coord)
+                .unwrap_or_else(|| TorusCoord::from_hash(win[0]));
+            let c1 = self
+                .lexicon
+                .get(&win[1])
+                .map(|e| e.coord)
+                .unwrap_or_else(|| TorusCoord::from_hash(win[1]));
+            cortex.synapses.update_weight(
+                LayerId::L2Concept,
+                win[0],
+                win[1],
+                c0.diff(c1),
+                Gear16::from_raw(56),
+                true,
+            );
+        }
+
+        // 3. Cross-Lingual Shared Semantic Anchor alignment + L3Relation PAM binding.
+        let kc_slice = if ko_content.is_empty() {
+            &ko_hashes[..ko_hashes.len().min(3)]
+        } else {
+            &ko_content[..ko_content.len().min(5)]
+        };
+        let ec_slice = if en_content.is_empty() {
+            &en_hashes[..en_hashes.len().min(3)]
+        } else {
+            &en_content[..en_content.len().min(5)]
+        };
+
+        let mut aligned_links = 0usize;
+        let mut pull_updates: Vec<(u64, TorusCoord, i32)> = Vec::new();
+        let kc_len = kc_slice.len().max(1);
+        let ec_len = ec_slice.len().max(1);
+
+        // First strengthen co-occurrence links across content pairs (stronger on aligned positions).
+        for (ki, &kh) in kc_slice.iter().enumerate() {
+            let expected_ei = (ki * ec_len) / kc_len;
+            let mut best_partner: Option<(u64, u16)> = None;
+            for (ei, &eh) in ec_slice.iter().enumerate() {
+                let pos_dist = expected_ei.abs_diff(ei);
+                let delta: u16 = if pos_dist == 0 {
+                    48
+                } else if pos_dist == 1 {
+                    28
+                } else {
+                    16
+                };
+                let w = self.reinforce_cross_link(kh, eh, delta);
+                self.reinforce_cross_link(eh, kh, delta);
+                if best_partner.is_none_or(|(_, bw)| w > bw) {
+                    best_partner = Some((eh, w));
+                }
+            }
+
+            if let Some((best_eh, best_w)) = best_partner {
+                let k_coord = self
+                    .lexicon
+                    .get(&kh)
+                    .map(|e| e.coord)
+                    .unwrap_or_else(|| TorusCoord::from_hash(kh));
+                let e_coord = self
+                    .lexicon
+                    .get(&best_eh)
+                    .map(|e| e.coord)
+                    .unwrap_or_else(|| TorusCoord::from_hash(best_eh));
+
+                // Shared Semantic Anchor = exact 12-prime circular midpoint between paired concepts.
+                let pair_anchor = shared_semantic_anchor(k_coord, e_coord);
+                // Stronger geodesic pull as co-occurrence confidence grows, softly damped once
+                // already entrenched (`count > 24`) to prevent noisy long-subtitle drift!
+                let k_cnt = self.lexicon.get(&kh).map(|e| e.count).unwrap_or(1);
+                let e_cnt = self.lexicon.get(&best_eh).map(|e| e.count).unwrap_or(1);
+                let base_pull = if best_w >= 96 {
+                    4
+                } else if best_w >= 48 {
+                    3
+                } else {
+                    2
+                };
+                let k_pull = if k_cnt > 24 && best_w < 192 { 1 } else { base_pull };
+                let e_pull = if e_cnt > 24 && best_w < 192 { 1 } else { base_pull };
+                pull_updates.push((kh, pair_anchor, k_pull));
+                pull_updates.push((best_eh, pair_anchor, e_pull));
+
+                // Bidirectional L3Relation cross-lingual synapse + PAM trace binding!
+                let d_ke = k_coord.diff(e_coord);
+                let d_ek = e_coord.diff(k_coord);
+                cortex.synapses.update_weight(
+                    LayerId::L3Relation,
+                    kh,
+                    best_eh,
+                    d_ke,
+                    Gear16::from_raw(84),
+                    true,
+                );
+                cortex.synapses.update_weight(
+                    LayerId::L3Relation,
+                    best_eh,
+                    kh,
+                    d_ek,
+                    Gear16::from_raw(84),
+                    true,
+                );
+                cortex.record_trace_step(LayerId::L3Relation, kh, best_eh, d_ke, Gear16::ONE);
+                cortex.record_trace_step(LayerId::L3Relation, best_eh, kh, d_ek, Gear16::ONE);
+                aligned_links += 1;
+            }
+        }
+
+        // Apply geodesic pulls symmetrically onto `self.lexicon` coordinates.
+        for (h, target_anchor, pull_num) in pull_updates {
+            if let Some(entry) = self.lexicon.get_mut(&h) {
+                entry.coord = step_coord_toward(entry.coord, target_anchor, pull_num, 4);
+            }
+        }
+
+        // Compute post-alignment shared sentence anchor torus & reinforce cortical attractor.
+        let post_ko_torus = self.encode_tokens_torus(&ko_tok.tokens);
+        let post_en_torus = self.encode_tokens_torus(&en_tok.tokens);
+        let post_similarity_q8 = post_ko_torus.similarity_q8(&post_en_torus).raw() as i32;
+        let anchor_torus = MultiEpgTorus::bundle(&[post_ko_torus, post_en_torus]);
+        let anchor_coord = anchor_torus.dominant_coord();
+        let anchor_key = fnv1a_64(&anchor_coord.phases);
+
+        // Bind sentence-level role-filler anchor for both languages onto the same torus key.
+        let ko_sent_key = fnv1a_64(ko.as_bytes());
+        let en_sent_key = fnv1a_64(en.as_bytes());
+        let bind_delta = [0i16; NUM_PRIMES];
+        cortex.synapses.update_weight(
+            LayerId::L3Relation,
+            ko_sent_key,
+            anchor_key,
+            bind_delta,
+            Gear16::from_raw(96),
+            true,
+        );
+        cortex.synapses.update_weight(
+            LayerId::L3Relation,
+            en_sent_key,
+            anchor_key,
+            bind_delta,
+            Gear16::from_raw(96),
+            true,
+        );
+
+        cortex.step_closed_loop_ex(&anchor_torus, anchor_key, Some(anchor_key), None, false);
+        let pam_raw = (128 + (post_similarity_q8.max(0) / 3)).clamp(128, 224) as i16;
+        cortex.apply_delayed_reward(Gear16::from_raw(pam_raw), Gear16::ZERO, Some("xling_pair"));
+
+        ParallelPairReport {
+            ko_tokens: ko_tok.tokens.len(),
+            en_tokens: en_tok.tokens.len(),
+            aligned_links,
+            pre_similarity_q8,
+            post_similarity_q8,
+            anchor_coord,
+        }
+    }
+
+    /// Pure-integer Q8.8 (`0..=256`) local transition fluency score for Korean `(prev2, prev -> next)`.
     pub fn score_transition_q8(&self, prev2: u32, prev: u32, next: u32) -> i32 {
+        self.score_transition_q8_for_lang(prev2, prev, next, LangTag::Ko)
+    }
+
+    /// Language-aware Q8.8 (`0..=256`) local transition fluency score for `(prev2, prev -> next)`.
+    pub fn score_transition_q8_for_lang(
+        &self,
+        prev2: u32,
+        prev: u32,
+        next: u32,
+        lang: LangTag,
+    ) -> i32 {
         if prev != WERNICKE_BOUNDARY_ID && prev == next {
-            // Immediate identical-token repetition (e.g. "달 달") is maximally surprising.
+            // Immediate identical-token repetition (e.g. "달 달" / "water water") is maximally surprising.
             return 0;
         }
-        let bg = self
-            .word_bigrams
+        if lang == LangTag::Mixed {
+            let ko_s = self.score_transition_q8_for_lang(prev2, prev, next, LangTag::Ko);
+            let en_s = self.score_transition_q8_for_lang(prev2, prev, next, LangTag::En);
+            return ko_s.max(en_s);
+        }
+        let (bigrams, trigrams, out_totals) = match lang {
+            LangTag::En => (
+                &self.en_word_bigrams,
+                &self.en_word_trigrams,
+                &self.en_token_out_totals,
+            ),
+            LangTag::Ko | LangTag::Mixed => (
+                &self.word_bigrams,
+                &self.word_trigrams,
+                &self.token_out_totals,
+            ),
+        };
+        let bg = bigrams
             .get(&Self::word_bigram_key(prev, next))
             .copied()
             .unwrap_or(0);
-        let tg = self
-            .word_trigrams
+        let tg = trigrams
             .get(&Self::word_trigram_key(prev2, prev, next))
             .copied()
             .unwrap_or(0);
-        let out_tot = self.token_out_totals.get(&prev).copied().unwrap_or(0);
+        let out_tot = out_totals.get(&prev).copied().unwrap_or(0);
 
         let bg_score = if bg > 0 && out_tot > 0 {
             let cond = (((bg as i64) * 256) / (out_tot as i64)).min(256) as i32;
@@ -313,16 +1040,19 @@ impl LanguageChannel {
         (bg_score + tg_bonus).clamp(0, 256)
     }
 
-    /// Pure-integer Wernicke Syntactic Fluency Scorer (`0..=256` in Q8.8).
-    ///
-    /// Evaluates how naturally `tokens` conforms to Wernicke's corpus-learned Korean
-    /// token bigram, 2nd-order trigram, BOS, and EOS transition distribution — with zero
-    /// hardcoded grammar rules or templates:
-    /// - Consecutive duplicates (e.g. `"달 달"`) suffer severe transition surprise + penalty.
-    /// - Telegraphic noun lists without learned connecting/ending transitions yield low fluency.
-    /// - Natural particle/connective/predicate sequences matching learned transitions score high.
+    /// Pure-integer Wernicke Syntactic Fluency Scorer (`0..=256` in Q8.8) for Korean (v0.7 API).
     pub fn score_syntactic_fluency_q8(&self, tokens: &[u32]) -> i32 {
-        if tokens.is_empty() || self.word_bigrams.is_empty() {
+        self.score_syntactic_fluency_q8_for_lang(tokens, LangTag::Ko)
+    }
+
+    /// Language-aware Pure-Integer Wernicke Syntactic Fluency Scorer (`0..=256` in Q8.8).
+    pub fn score_syntactic_fluency_q8_for_lang(&self, tokens: &[u32], lang: LangTag) -> i32 {
+        let has_data = match lang {
+            LangTag::Ko => !self.word_bigrams.is_empty(),
+            LangTag::En => !self.en_word_bigrams.is_empty(),
+            LangTag::Mixed => !self.word_bigrams.is_empty() || !self.en_word_bigrams.is_empty(),
+        };
+        if tokens.is_empty() || !has_data {
             return 0;
         }
         let mut weighted_sum: i64 = 0;
@@ -340,7 +1070,7 @@ impl LanguageChannel {
             if idx > 1 && tokens[..idx].contains(&tok) {
                 total_repeats += 1;
             }
-            let step_q8 = self.score_transition_q8(prev2, prev, tok);
+            let step_q8 = self.score_transition_q8_for_lang(prev2, prev, tok, lang);
             let w: i64 = if idx == 0 { 1 } else { 2 };
             if idx > 0 && step_q8 > 0 {
                 attested_internal += 1;
@@ -352,7 +1082,7 @@ impl LanguageChannel {
         }
 
         // Evaluate natural sentence ending `(prev2, prev -> EOS)` (weight 2).
-        let eos_q8 = self.score_transition_q8(prev2, prev, WERNICKE_BOUNDARY_ID);
+        let eos_q8 = self.score_transition_q8_for_lang(prev2, prev, WERNICKE_BOUNDARY_ID, lang);
         weighted_sum += (eos_q8 as i64) * 2;
         weight_total += 2;
 
@@ -375,33 +1105,78 @@ impl LanguageChannel {
         score.clamp(0, 256)
     }
 
-    /// Convenience adapter evaluating Wernicke syntactic fluency on 64-bit token hashes.
+    /// Convenience adapter evaluating Korean Wernicke syntactic fluency on 64-bit token hashes.
     pub fn score_syntactic_fluency_hashes_q8(&self, token_hashes: &[u64]) -> i32 {
+        self.score_syntactic_fluency_hashes_q8_for_lang(token_hashes, LangTag::Ko)
+    }
+
+    /// Convenience adapter evaluating language-specific Wernicke syntactic fluency on 64-bit token hashes.
+    pub fn score_syntactic_fluency_hashes_q8_for_lang(
+        &self,
+        token_hashes: &[u64],
+        lang: LangTag,
+    ) -> i32 {
         let ids: Vec<u32> = token_hashes
             .iter()
             .filter(|&&h| h != 0)
             .map(|&h| token_id_from_hash(h))
             .collect();
-        self.score_syntactic_fluency_q8(&ids)
+        self.score_syntactic_fluency_q8_for_lang(&ids, lang)
     }
 
-    /// Check whether `token_hash` has been observed closing a sentence (`token -> EOS`) in corpus.
+    /// Check whether `token_hash` has been observed closing a Korean sentence (`token -> EOS`).
     pub fn is_corpus_eos_token(&self, token_hash: u64) -> bool {
+        self.is_corpus_eos_token_for_lang(token_hash, LangTag::Ko)
+    }
+
+    /// Check whether `token_hash` has been observed closing a sentence in `lang` (`token -> EOS`).
+    pub fn is_corpus_eos_token_for_lang(&self, token_hash: u64, lang: LangTag) -> bool {
         if token_hash == 0 {
             return false;
         }
         let id = token_id_from_hash(token_hash);
-        self.word_bigrams
-            .get(&Self::word_bigram_key(id, WERNICKE_BOUNDARY_ID))
-            .copied()
-            .unwrap_or(0)
-            > 0
+        let key = Self::word_bigram_key(id, WERNICKE_BOUNDARY_ID);
+        match lang {
+            LangTag::Ko => self.word_bigrams.get(&key).copied().unwrap_or(0) > 0,
+            LangTag::En => self.en_word_bigrams.get(&key).copied().unwrap_or(0) > 0,
+            LangTag::Mixed => {
+                self.word_bigrams.get(&key).copied().unwrap_or(0) > 0
+                    || self.en_word_bigrams.get(&key).copied().unwrap_or(0) > 0
+            }
+        }
     }
 
-    /// Resolve a 32-bit Wernicke token ID back to its 64-bit lexicon hash (if present).
+    /// Check whether Wernicke has learned any syntax prior for `lang` at `(prev, next)`.
+    pub fn has_syntax_prior_for_lang(&self, prev: u32, next: u32, lang: LangTag) -> bool {
+        let (out_totals, token_freq) = match lang {
+            LangTag::En => (&self.en_token_out_totals, &self.en_token_freq_u32),
+            LangTag::Ko | LangTag::Mixed => (&self.token_out_totals, &self.token_freq_u32),
+        };
+        let p1_has = prev != WERNICKE_BOUNDARY_ID && out_totals.get(&prev).copied().unwrap_or(0) > 0;
+        let bos_has = prev == WERNICKE_BOUNDARY_ID
+            && next != WERNICKE_BOUNDARY_ID
+            && token_freq.get(&next).copied().unwrap_or(0) > 0;
+        p1_has || bos_has
+    }
+
+    /// Check whether Wernicke has learned any n-gram transitions for `lang`.
+    pub fn has_syntax_tables_for_lang(&self, lang: LangTag) -> bool {
+        match lang {
+            LangTag::Ko => !self.word_bigrams.is_empty(),
+            LangTag::En => !self.en_word_bigrams.is_empty(),
+            LangTag::Mixed => !self.word_bigrams.is_empty() || !self.en_word_bigrams.is_empty(),
+        }
+    }
+
+    /// Resolve a 32-bit Wernicke token ID back to its 64-bit lexicon hash (O(1) via reverse cache).
     pub fn hash_for_u32(&self, id: u32) -> Option<u64> {
         if id == WERNICKE_BOUNDARY_ID {
             return Some(0);
+        }
+        if let Some(&h) = self.u32_to_hash.get(&id) {
+            if self.lexicon.contains_key(&h) {
+                return Some(h);
+            }
         }
         self.lexicon
             .keys()
@@ -409,18 +1184,32 @@ impl LanguageChannel {
             .find(|&h| token_id_from_hash(h) == id)
     }
 
-    /// Return corpus-learned next-token continuations `(next_hash, score_q8)` leaving `(prev2, prev)`,
-    /// sorted by descending Wernicke fluency score (purely data-driven, zero hardcoded rules).
+    /// Return Korean corpus-learned next-token continuations leaving `(prev2, prev)`.
     pub fn predicted_continuations(&self, prev2: u32, prev: u32) -> Vec<(u64, i32)> {
+        self.predicted_continuations_for_lang(prev2, prev, LangTag::Ko)
+    }
+
+    /// Return language-specific corpus-learned next-token continuations `(next_hash, score_q8)`
+    /// leaving `(prev2, prev)`, sorted by descending Wernicke fluency score.
+    pub fn predicted_continuations_for_lang(
+        &self,
+        prev2: u32,
+        prev: u32,
+        lang: LangTag,
+    ) -> Vec<(u64, i32)> {
+        let bigrams = match lang {
+            LangTag::En => &self.en_word_bigrams,
+            LangTag::Ko | LangTag::Mixed => &self.word_bigrams,
+        };
         let lo = (prev as u64) << 32;
         let hi = lo | 0xFFFF_FFFF;
         let mut out = Vec::new();
-        for (&k, &cnt) in self.word_bigrams.range(lo..=hi) {
+        for (&k, &cnt) in bigrams.range(lo..=hi) {
             if cnt == 0 {
                 continue;
             }
             let next_id = (k & 0xFFFF_FFFF) as u32;
-            let score = self.score_transition_q8(prev2, prev, next_id);
+            let score = self.score_transition_q8_for_lang(prev2, prev, next_id, lang);
             if score > 0 {
                 if let Some(h) = self.hash_for_u32(next_id) {
                     out.push((h, score));
@@ -431,10 +1220,19 @@ impl LanguageChannel {
         out
     }
 
-    /// Extract grounded lexicon token hashes matching raw or particle-stripped substrings of `text`
-    /// (supports attached Korean queries like `"달의 인력으로 파도가 왜 발생해?"`).
+    /// Extract grounded lexicon token hashes matching raw, tokenizer-split, or particle-stripped
+    /// forms of `text` (supports both attached Korean and inflected English queries).
     pub fn extract_matching_lexemes(&self, text: &str) -> Vec<u64> {
         let mut out = Vec::new();
+        // 1. Check BilingualTokenizer split/normalized tokens first (handles "운동량은" -> "운동량", "apples" -> "apple").
+        let tok_res = self.tokenizer.tokenize_readonly(text, None);
+        for t in &tok_res.tokens {
+            let h = Self::token_hash(t);
+            if self.lexicon.contains_key(&h) && !out.contains(&h) {
+                out.push(h);
+            }
+        }
+        // 2. Also check raw whitespace-delimited tokens & 1-2 char surface cuts (preserves v0.7 behavior e.g. "달의" -> "달").
         for raw in text.split(|c: char| c.is_whitespace() || is_delimiter(c)) {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -451,7 +1249,6 @@ impl LanguageChannel {
                 out.push(h_norm);
                 continue;
             }
-            // Strip 1-2 char trailing Korean surface case markers to match grounded stems (e.g. "달의" -> "달").
             let chars: Vec<char> = trimmed.chars().collect();
             for cut in [2usize, 1usize] {
                 if chars.len() > cut {
@@ -467,9 +1264,13 @@ impl LanguageChannel {
         out
     }
 
-    /// Verify all Wernicke transition counters remain within Ch24 saturation bounds.
+    /// Verify all bilingual Wernicke transition counters, vocabulary cap, cross-lingual weights,
+    /// and tokenizer state remain within strict Ch24 saturation bounds.
     pub fn verify_ch24(&self) -> bool {
-        self.syntax_sentences_seen <= WERNICKE_NGRAM_COUNT_MAX
+        self.lexicon.len() <= self.tokenizer.max_vocab.clamp(16, MAX_VOCAB)
+            && self.tokenizer.verify_ch24()
+            && self.syntax_sentences_seen <= WERNICKE_NGRAM_COUNT_MAX
+            && self.en_syntax_sentences_seen <= WERNICKE_NGRAM_COUNT_MAX
             && self
                 .word_bigrams
                 .values()
@@ -486,6 +1287,26 @@ impl LanguageChannel {
                 .token_freq_u32
                 .values()
                 .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .en_word_bigrams
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .en_word_trigrams
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .en_token_out_totals
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .en_token_freq_u32
+                .values()
+                .all(|&c| c <= WERNICKE_NGRAM_COUNT_MAX)
+            && self
+                .cross_lingual_links
+                .values()
+                .all(|v| v.len() <= CROSS_LINGUAL_MAX_PARTNERS && v.iter().all(|&(_, w)| w <= CROSS_LINGUAL_MAX_WEIGHT))
     }
 
     /// Read-only next-token prediction error (integer surprise / log2-perplexity proxy in Q8.8)
@@ -561,31 +1382,8 @@ impl LanguageChannel {
         let mut pred_hits: u32 = 0;
 
         for tok in &tokens {
-            let h = Self::token_hash(tok);
-            let coord = TorusCoord::from_hash(h);
-
-            match self.lexicon.get_mut(&h) {
-                Some(entry) => {
-                    entry.count = entry.count.saturating_add(1);
-                    entry.familiarity = entry
-                        .familiarity
-                        .sat_add(Gear16::from_raw(40))
-                        .clamp(Gear16::ZERO, Gear16::ONE);
-                }
-                None => {
-                    self.lexicon.insert(
-                        h,
-                        LexemeEntry {
-                            hash: h,
-                            text: tok.clone(),
-                            coord,
-                            count: 1,
-                            familiarity: Gear16::from_raw(40),
-                            consolidated: false,
-                        },
-                    );
-                }
-            }
+            let tok_lang = BilingualTokenizer::detect_token_lang(tok);
+            let (h, coord, _) = self.upsert_lexeme_bounded(tok, tok_lang, 40);
 
             if let Some(ph) = prev_hash {
                 if cortex
@@ -793,32 +1591,9 @@ impl LanguageChannel {
         let mut prev_hash: Option<u64> = None;
 
         for tok in &tokens {
-            let h = Self::token_hash(tok);
-            let coord = TorusCoord::from_hash(h);
-            let is_novel = match self.lexicon.get_mut(&h) {
-                Some(entry) => {
-                    entry.count = entry.count.saturating_add(1);
-                    entry.familiarity = entry
-                        .familiarity
-                        .sat_add(Gear16::from_raw(56))
-                        .clamp(Gear16::ZERO, Gear16::ONE);
-                    entry.count <= 1
-                }
-                None => {
-                    self.lexicon.insert(
-                        h,
-                        LexemeEntry {
-                            hash: h,
-                            text: tok.clone(),
-                            coord,
-                            count: 1,
-                            familiarity: Gear16::from_raw(48),
-                            consolidated: false,
-                        },
-                    );
-                    true
-                }
-            };
+            let tok_lang = BilingualTokenizer::detect_token_lang(tok);
+            let (h, coord, inserted) = self.upsert_lexeme_bounded(tok, tok_lang, 56);
+            let is_novel = inserted || self.lexicon.get(&h).is_some_and(|e| e.count <= 1);
             if is_novel {
                 novel_tokens.push(tok.clone());
             }

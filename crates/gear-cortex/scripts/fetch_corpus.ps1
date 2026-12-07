@@ -1,0 +1,182 @@
+﻿<#
+.SYNOPSIS
+  Download and clean open-license Korean-English parallel corpora (OPUS Tatoeba v2023-04-12 &
+  ManyThings/Tatoeba CC-BY-2.0, with optional OPUS TED2020 supplement) into `crates/gear-cortex/data/`.
+
+.DESCRIPTION
+  Outputs UTF-8 (no BOM) files ready for `gear-cortex` v0.8 CLI:
+    - data/kor_eng.tsv        : `ko<TAB>en` deduplicated parallel sentence pairs
+    - data/ko_sentences.txt   : monolingual Korean sentences (1 per line)
+    - data/en_sentences.txt   : monolingual English sentences (1 per line)
+#>
+param(
+    [int]$MaxPairs = 25000,
+    [switch]$IncludeTed
+)
+
+$ErrorActionPreference = 'Stop'
+
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$CrateDir = Split-Path -Parent $ScriptDir
+$DataDir = Join-Path $CrateDir 'data'
+$RawDir = Join-Path $DataDir 'raw'
+
+New-Item -ItemType Directory -Force -Path $RawDir | Out-Null
+
+$TatoebaUrl = 'https://object.pouta.csc.fi/OPUS-Tatoeba/v2023-04-12/moses/en-ko.txt.zip'
+$ManyThingsUrl = 'https://www.manythings.org/anki/kor-eng.zip'
+$TedUrl = 'https://object.pouta.csc.fi/OPUS-TED2020/v1/moses/en-ko.txt.zip'
+
+$seen = New-Object 'System.Collections.Generic.HashSet[string]'
+$pairs = New-Object 'System.Collections.Generic.List[string]'
+$koLines = New-Object 'System.Collections.Generic.List[string]'
+$enLines = New-Object 'System.Collections.Generic.List[string]'
+
+$reHangul = [regex]'[\uAC00-\uD7A3]'
+$reLatin = [regex]'[A-Za-z]'
+$reSpaces = [regex]'\s+'
+
+function Add-CleanPair([string]$koRaw, [string]$enRaw) {
+    if ($pairs.Count -ge $MaxPairs) { return }
+    if ([string]::IsNullOrWhiteSpace($koRaw) -or [string]::IsNullOrWhiteSpace($enRaw)) { return }
+    $ko = $reSpaces.Replace($koRaw.Trim(), ' ')
+    $en = $reSpaces.Replace($enRaw.Trim(), ' ')
+    if ($ko.Length -lt 2 -or $ko.Length -gt 180 -or $en.Length -lt 3 -or $en.Length -gt 180) { return }
+    if (-not $reHangul.IsMatch($ko)) { return }
+    if (-not $reLatin.IsMatch($en)) { return }
+    if ($ko.Contains("`t") -or $en.Contains("`t")) { return }
+    $key = "$ko`t$en"
+    if ($seen.Add($key)) {
+        $pairs.Add($key)
+        $koLines.Add($ko)
+        $enLines.Add($en)
+    }
+}
+
+# 1. OPUS Tatoeba v2023-04-12 (CC-BY-2.0) — Moses parallel files (`Tatoeba.en-ko.en` + `Tatoeba.en-ko.ko`)
+$tatoebaZip = Join-Path $RawDir 'opus_tatoeba_en_ko.zip'
+$tatoebaExtract = Join-Path $RawDir 'opus_tatoeba'
+Write-Host "[1/3] Downloading OPUS Tatoeba v2023-04-12 (en-ko)..."
+try {
+    & curl.exe -fsSL --retry 2 --max-time 60 -o $tatoebaZip $TatoebaUrl
+    if (Test-Path $tatoebaZip) {
+        if (Test-Path $tatoebaExtract) { Remove-Item -Recurse -Force $tatoebaExtract }
+        Expand-Archive -Path $tatoebaZip -DestinationPath $tatoebaExtract -Force
+        $enFile = Get-ChildItem -Path $tatoebaExtract -Filter '*.en' | Select-Object -First 1
+        $koFile = Get-ChildItem -Path $tatoebaExtract -Filter '*.ko' | Select-Object -First 1
+        if ($enFile -and $koFile) {
+            $enReader = [System.IO.StreamReader]::new($enFile.FullName, [System.Text.Encoding]::UTF8)
+            $koReader = [System.IO.StreamReader]::new($koFile.FullName, [System.Text.Encoding]::UTF8)
+            try {
+                while ($pairs.Count -lt $MaxPairs) {
+                    $eLine = $enReader.ReadLine()
+                    $kLine = $koReader.ReadLine()
+                    if ($null -eq $eLine -or $null -eq $kLine) { break }
+                    Add-CleanPair $kLine $eLine
+                }
+            } finally {
+                $enReader.Dispose()
+                $koReader.Dispose()
+            }
+            Write-Host "  -> OPUS Tatoeba loaded: total pairs = $($pairs.Count)"
+        }
+    }
+} catch {
+    Write-Warning "OPUS Tatoeba download skipped: $($_.Exception.Message)"
+}
+
+# 2. ManyThings / Tatoeba curated conversational pairs (`kor.txt`: `en<TAB>ko<TAB>attribution`)
+if ($pairs.Count -lt $MaxPairs) {
+    $manyZip = Join-Path $RawDir 'manythings_kor_eng.zip'
+    $manyExtract = Join-Path $RawDir 'manythings'
+    Write-Host "[2/3] Downloading ManyThings/Tatoeba kor-eng.zip..."
+    try {
+        & curl.exe -fsSL --retry 2 --max-time 60 -A 'Mozilla/5.0' -o $manyZip $ManyThingsUrl
+        if (Test-Path $manyZip) {
+            if (Test-Path $manyExtract) { Remove-Item -Recurse -Force $manyExtract }
+            Expand-Archive -Path $manyZip -DestinationPath $manyExtract -Force
+            $korTxt = Get-ChildItem -Path $manyExtract -Filter 'kor.txt' | Select-Object -First 1
+            if ($korTxt) {
+                $reader = [System.IO.StreamReader]::new($korTxt.FullName, [System.Text.Encoding]::UTF8)
+                try {
+                    while ($pairs.Count -lt $MaxPairs) {
+                        $line = $reader.ReadLine()
+                        if ($null -eq $line) { break }
+                        $cols = $line.Split("`t")
+                        if ($cols.Length -ge 2) {
+                            Add-CleanPair $cols[1] $cols[0]
+                        }
+                    }
+                } finally {
+                    $reader.Dispose()
+                }
+                Write-Host "  -> After ManyThings merge: total pairs = $($pairs.Count)"
+            }
+        }
+    } catch {
+        Write-Warning "ManyThings download skipped: $($_.Exception.Message)"
+    }
+}
+
+# 3. Optional / Auto-supplement from OPUS TED2020 if total pairs < 12,000 or `-IncludeTed` specified
+if ($IncludeTed -or $pairs.Count -lt 12000) {
+    $tedZip = Join-Path $RawDir 'opus_ted2020_en_ko.zip'
+    $tedExtract = Join-Path $RawDir 'opus_ted2020'
+    Write-Host "[3/3] Supplementing with OPUS TED2020 (en-ko) up to $MaxPairs pairs..."
+    try {
+        & curl.exe -fsSL --retry 2 --max-time 120 -o $tedZip $TedUrl
+        if (Test-Path $tedZip) {
+            if (Test-Path $tedExtract) { Remove-Item -Recurse -Force $tedExtract }
+            Expand-Archive -Path $tedZip -DestinationPath $tedExtract -Force
+            $enFile = Get-ChildItem -Path $tedExtract -Filter '*.en' | Select-Object -First 1
+            $koFile = Get-ChildItem -Path $tedExtract -Filter '*.ko' | Select-Object -First 1
+            if ($enFile -and $koFile) {
+                $enReader = [System.IO.StreamReader]::new($enFile.FullName, [System.Text.Encoding]::UTF8)
+                $koReader = [System.IO.StreamReader]::new($koFile.FullName, [System.Text.Encoding]::UTF8)
+                try {
+                    while ($pairs.Count -lt $MaxPairs) {
+                        $eLine = $enReader.ReadLine()
+                        $kLine = $koReader.ReadLine()
+                        if ($null -eq $eLine -or $null -eq $kLine) { break }
+                        # Prefer concise, well-aligned sentences for fast syntax/torus grounding
+                        if ($kLine.Length -le 110 -and $eLine.Length -le 120) {
+                            Add-CleanPair $kLine $eLine
+                        }
+                    }
+                } finally {
+                    $enReader.Dispose()
+                    $koReader.Dispose()
+                }
+                Write-Host "  -> After OPUS TED2020 supplement: total pairs = $($pairs.Count)"
+            }
+        }
+    } catch {
+        Write-Warning "OPUS TED2020 supplement skipped: $($_.Exception.Message)"
+    }
+} else {
+    Write-Host "[3/3] Already reached $($pairs.Count) clean Tatoeba pairs (TED2020 supplement skipped)."
+}
+
+if ($pairs.Count -eq 0) {
+    throw "Failed to collect any KO-EN parallel pairs. Check network access."
+}
+
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$tsvPath = Join-Path $DataDir 'kor_eng.tsv'
+$koPath = Join-Path $DataDir 'ko_sentences.txt'
+$enPath = Join-Path $DataDir 'en_sentences.txt'
+
+[System.IO.File]::WriteAllLines($tsvPath, $pairs, $utf8NoBom)
+[System.IO.File]::WriteAllLines($koPath, $koLines, $utf8NoBom)
+[System.IO.File]::WriteAllLines($enPath, $enLines, $utf8NoBom)
+
+$tsvBytes = (Get-Item $tsvPath).Length
+Write-Host ""
+Write-Host "=== Corpus Ready ==="
+Write-Host "  TSV : $tsvPath ($($pairs.Count) pairs, $tsvBytes B)"
+Write-Host "  KO  : $koPath ($($koLines.Count) lines)"
+Write-Host "  EN  : $enPath ($($enLines.Count) lines)"
+Write-Host "  Sample pairs:"
+for ($i = 0; $i -lt [Math]::Min(5, $pairs.Count); $i++) {
+    Write-Host "    [$($i + 1)] $($pairs[$i])"
+}

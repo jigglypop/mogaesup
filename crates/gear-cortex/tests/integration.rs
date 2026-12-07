@@ -1833,3 +1833,386 @@ fn pet_brain_affordances_social_bonding_and_broca_emergence() {
     assert!(restored.verify_ch24());
     assert_eq!(restored.peer_bond_of(peer_id), last_bond);
 }
+
+#[test]
+fn bilingual_tokenizer_korean_particle_split_and_en_norm() {
+    use gear_cortex::tokenizer::{split_korean_eojeol, BilingualTokenizer, LangTag};
+    use std::collections::BTreeSet;
+
+    // 1. Pure-integer script-ratio language detection (`Ko` / `En` / `Mixed`).
+    assert_eq!(
+        BilingualTokenizer::detect_lang("외력이 없기 때문에 운동량은 보존된다"),
+        LangTag::Ko
+    );
+    assert_eq!(
+        BilingualTokenizer::detect_lang("Momentum is conserved in a closed system."),
+        LangTag::En
+    );
+    assert_eq!(
+        BilingualTokenizer::detect_lang("원환면 torus homology 증명"),
+        LangTag::Mixed
+    );
+
+    // 2. Korean agglutinative particle & ending splitting + 1-syllable over-splitting guard.
+    let forms = [
+        "운동량은",
+        "운동량이",
+        "운동량을",
+        "운동량의",
+        "운동량에서",
+        "운동량으로",
+        "운동량까지",
+        "운동량부터",
+        "운동량만",
+        "운동량도",
+    ];
+    let mut split_vocab = BTreeSet::new();
+    for f in forms {
+        let parts = split_korean_eojeol(f);
+        assert_eq!(parts[0], "운동량", "stem must collapse for {f}: {parts:?}");
+        assert_eq!(parts.len(), 2, "particle must split cleanly for {f}: {parts:?}");
+        for p in parts {
+            split_vocab.insert(p);
+        }
+    }
+    assert_eq!(split_korean_eojeol("보존된다"), vec!["보존", "된다"]);
+    assert_eq!(split_korean_eojeol("발생합니다"), vec!["발생", "합니다"]);
+    // 1-syllable stems must NOT be over-split on 2-char Korean words!
+    for protected in ["아이", "우리", "바로", "소리", "고기", "도로"] {
+        assert_eq!(
+            split_korean_eojeol(protected),
+            vec![protected],
+            "1-syllable guard must protect '{protected}'"
+        );
+    }
+
+    // 3. Vocabulary explosion suppression across agglutinative KO + inflected EN corpus.
+    let mut tok = BilingualTokenizer::new();
+    let sample_sentences = [
+        "운동량은 보존된다 운동량이 커진다 운동량을 계산한다 운동량에서 시작한다 운동량으로 변환된다 운동량의 크기",
+        "에너지는 보존된다 에너지가 커진다 에너지를 계산한다 에너지에서 시작한다 에너지로 변환된다 에너지의 크기",
+        "강아지는 달린다 강아지가 웃는다 강아지를 부른다 강아지에서 시작한다 강아지로 향한다 강아지의 꼬리",
+        "바다에서 파도가 일어난다 바다는 넓다 바다를 본다 바다의 물결 바다로 흐른다",
+        "Apples are sweet! I'm eating apples, walking, walked, playing, played, running, and studies stories.",
+        "She plays with dogs, walks by the river, studies books, and runs every morning.",
+    ];
+    let mut raw_unique = BTreeSet::new();
+    let mut norm_unique = BTreeSet::new();
+    for s in sample_sentences {
+        for w in s.split_whitespace() {
+            raw_unique.insert(w.to_lowercase());
+        }
+        let out = tok.tokenize(s, None);
+        for t in out.tokens {
+            norm_unique.insert(t);
+        }
+    }
+    assert!(tok.ko_splits_performed >= 20);
+    assert!(tok.en_norms_performed >= 8);
+    assert!(
+        norm_unique.contains("운동량")
+            && norm_unique.contains("에너지")
+            && norm_unique.contains("강아지")
+            && norm_unique.contains("apple")
+            && norm_unique.contains("walk")
+            && norm_unique.contains("play")
+            && norm_unique.contains("study"),
+        "normalized stems must be present: {norm_unique:?}"
+    );
+    // Repeated agglutinative variants across multiple nouns & inflected verbs compress vocabulary sharply!
+    assert!(
+        norm_unique.len() < raw_unique.len(),
+        "bilingual tokenizer must prevent vocab explosion (norm={} vs raw={})",
+        norm_unique.len(),
+        raw_unique.len()
+    );
+
+    // 4. Hard vocabulary cap (`max_vocab`) + frequency pruning + hash fallback keeps memory bounded.
+    let mut brain = GearCortex::new(808_001);
+    brain.lang.tokenizer = BilingualTokenizer::with_max_vocab(32);
+    for i in 0..80u32 {
+        let sent = format!("novelword{i} alpha beta");
+        brain
+            .lang
+            .ingest_bilingual_sentence(&mut brain.cortex, &sent, LangTag::En);
+    }
+    assert!(
+        brain.lang.vocab_size() <= 32,
+        "lexicon must never exceed max_vocab=32 (got {})",
+        brain.lang.vocab_size()
+    );
+    assert!(
+        brain.lang.tokenizer.pruned_vocab_count > 0 || brain.lang.tokenizer.hash_fallback_count > 0,
+        "pruning or hash fallback must activate under small cap"
+    );
+    assert!(brain.lang.verify_ch24());
+}
+
+#[test]
+fn cross_lingual_torus_alignment_and_bilingual_broca() {
+    use gear_cortex::tokenizer::{BilingualTokenizer, LangTag};
+
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("kor_eng_sample_200.tsv");
+    assert!(
+        fixture_path.is_file(),
+        "offline 200-pair CI fixture must exist: {}",
+        fixture_path.display()
+    );
+
+    let mut brain = GearCortex::new(808_002);
+
+    // Measure unaligned baseline cosine similarity on target KO-EN pairs BEFORE ingestion.
+    let probe_pairs = [
+        (
+            "사과는 나무에서 자라는 달콤한 과일이다",
+            "an apple is a sweet fruit that grows on a tree",
+        ),
+        (
+            "달의 인력 때문에 바다에서 파도가 발생한다",
+            "the gravity of the moon creates waves in the ocean",
+        ),
+        (
+            "외력이 없기 때문에 운동량은 보존된다",
+            "momentum is conserved when no external force acts",
+        ),
+    ];
+    let pre_avg: i32 = probe_pairs
+        .iter()
+        .map(|(k, e)| brain.lang.cross_lingual_similarity_q8(k, e))
+        .sum::<i32>()
+        / (probe_pairs.len() as i32);
+
+    // 1. Ingest the 200-pair offline parallel TSV twice so cross-lingual Shared Semantic Anchors lock in.
+    let rep1 = brain
+        .ingest_parallel_file(&fixture_path, None)
+        .expect("ingest 200-pair parallel fixture");
+    assert_eq!(rep1.pairs_processed, 200);
+    assert!(rep1.all_ch24_stable);
+    assert!(rep1.ko_bigrams > 50);
+    assert!(rep1.en_bigrams > 50);
+    assert!(rep1.cross_lingual_entries > 40);
+
+    let rep2 = brain
+        .ingest_parallel_file(&fixture_path, None)
+        .expect("second pass reinforcement");
+    assert!(rep2.all_ch24_stable);
+
+    let post_avg: i32 = probe_pairs
+        .iter()
+        .map(|(k, e)| brain.lang.cross_lingual_similarity_q8(k, e))
+        .sum::<i32>()
+        / (probe_pairs.len() as i32);
+    let unrelated_sim = brain.lang.cross_lingual_similarity_q8(
+        "사과는 나무에서 자라는 달콤한 과일이다",
+        "a train crosses the bridge at high speed",
+    );
+    assert!(
+        post_avg > pre_avg + 40,
+        "cross-lingual torus cosine similarity must rise significantly: pre={pre_avg}, post={post_avg}"
+    );
+    assert!(
+        post_avg > unrelated_sim + 30,
+        "aligned KO-EN pair sim ({post_avg}) must exceed unrelated pair sim ({unrelated_sim})"
+    );
+
+    // 2. Bilingual Dual-Reward Broca babbling: BOTH Korean and English rise in fidelity & fluency!
+    let babble_ko = brain.babble_train_for_lang(48, LangTag::Ko);
+    assert!(babble_ko.all_ch24_stable);
+    assert!(
+        babble_ko.late_avg_fidelity_q8 > babble_ko.early_avg_fidelity_q8,
+        "KO Broca fidelity must rise: {babble_ko:?}"
+    );
+    assert!(
+        babble_ko.late_avg_fluency_q8 > babble_ko.early_avg_fluency_q8,
+        "KO Broca fluency must rise: {babble_ko:?}"
+    );
+
+    let babble_en = brain.babble_train_for_lang(48, LangTag::En);
+    assert!(babble_en.all_ch24_stable);
+    assert!(
+        babble_en.late_avg_fidelity_q8 > babble_en.early_avg_fidelity_q8,
+        "EN Broca fidelity must rise: {babble_en:?}"
+    );
+    assert!(
+        babble_en.late_avg_fluency_q8 > babble_en.early_avg_fluency_q8,
+        "EN Broca fluency must rise: {babble_en:?}"
+    );
+
+    // 3. Direct coordinate-to-language speech (`speak_in_lang`) for BOTH Ko and En.
+    let anchor_coord = brain
+        .lang
+        .encode_text_torus(probe_pairs[0].0, Some(LangTag::Ko))
+        .dominant_coord();
+    let spk_ko = brain.speak_in_lang(&anchor_coord, LangTag::Ko);
+    let spk_en = brain.speak_in_lang(&anchor_coord, LangTag::En);
+    assert!(!spk_ko.utterance.text.is_empty());
+    assert!(!spk_en.utterance.text.is_empty());
+    assert_eq!(
+        BilingualTokenizer::detect_lang(&spk_ko.utterance.text),
+        LangTag::Ko,
+        "speak_in_lang(Ko) must emit Korean: {}",
+        spk_ko.utterance.text
+    );
+    assert_eq!(
+        BilingualTokenizer::detect_lang(&spk_en.utterance.text),
+        LangTag::En,
+        "speak_in_lang(En) must emit English: {}",
+        spk_en.utterance.text
+    );
+
+    // 4. Cross-lingual 12-prime torus translation (`translate_via_torus` KO->EN and EN->KO).
+    let tr_en = brain.translate_via_torus("사과는 나무에서 자라는 달콤한 과일이다", LangTag::En);
+    assert!(tr_en.all_ch24_stable);
+    assert_eq!(tr_en.target_lang, LangTag::En);
+    assert!(!tr_en.utterance.is_empty());
+    assert_eq!(
+        BilingualTokenizer::detect_lang(&tr_en.utterance),
+        LangTag::En,
+        "translate KO->EN must emit English: {}",
+        tr_en.utterance
+    );
+    assert!(tr_en.fidelity_q8 >= 120, "KO->EN fidelity too low: {tr_en:?}");
+    assert!(tr_en.fluency_q8 >= 110, "KO->EN fluency too low: {tr_en:?}");
+
+    let tr_ko = brain.translate_via_torus(
+        "the gravity of the moon creates waves in the ocean",
+        LangTag::Ko,
+    );
+    assert!(tr_ko.all_ch24_stable);
+    assert_eq!(tr_ko.target_lang, LangTag::Ko);
+    assert!(!tr_ko.utterance.is_empty());
+    assert_eq!(
+        BilingualTokenizer::detect_lang(&tr_ko.utterance),
+        LangTag::Ko,
+        "translate EN->KO must emit Korean: {}",
+        tr_ko.utterance
+    );
+    assert!(tr_ko.fidelity_q8 >= 120, "EN->KO fidelity too low: {tr_ko:?}");
+    assert!(tr_ko.fluency_q8 >= 110, "EN->KO fluency too low: {tr_ko:?}");
+}
+
+#[test]
+fn streaming_ingest_ch24_stability_and_v08_serde_compat() {
+    use gear_cortex::tokenizer::{LangTag, MAX_VOCAB};
+
+    let fixture_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("kor_eng_sample_200.tsv");
+    let raw_fixture = fs::read_to_string(&fixture_path).expect("read 200-pair fixture");
+    let base_lines: Vec<&str> = raw_fixture
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    assert_eq!(base_lines.len(), 200);
+
+    // 1. Build a 2,400-pair parallel TSV & 2,400-line EN monolingual file in temp dir
+    //    to verify multi-thousand streaming ingest + periodic auto-sleep + strict Ch24 stability!
+    let tmp_dir = std::env::temp_dir().join("gear_cortex_v08_stream_test");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).expect("create temp test dir");
+    let big_tsv = tmp_dir.join("stream_2400.tsv");
+    let big_en = tmp_dir.join("stream_en_2400.txt");
+
+    let mut tsv_buf = String::new();
+    let mut en_buf = String::new();
+    for cycle in 0..12usize {
+        for (i, line) in base_lines.iter().enumerate() {
+            let Some((ko, en)) = line.split_once('\t') else {
+                continue;
+            };
+            tsv_buf.push_str(ko);
+            tsv_buf.push('\t');
+            tsv_buf.push_str(en);
+            tsv_buf.push('\n');
+            if cycle % 2 == 0 {
+                en_buf.push_str(en);
+                en_buf.push('\n');
+            } else {
+                en_buf.push_str(&format!("{en} note{}_{}\n", cycle, i % 17));
+            }
+        }
+    }
+    fs::write(&big_tsv, &tsv_buf).expect("write 2400-line tsv");
+    fs::write(&big_en, &en_buf).expect("write 2400-line en txt");
+
+    let mut brain = GearCortex::new(808_003);
+    let par_rep = brain
+        .ingest_parallel_file(&big_tsv, Some(2_400))
+        .expect("stream 2400 parallel pairs");
+    assert_eq!(par_rep.pairs_processed, 2_400);
+    assert!(par_rep.auto_sleep_runs >= 2, "auto sleep must run every 1,000 pairs: {par_rep:?}");
+    assert!(par_rep.vocab_after <= MAX_VOCAB);
+    assert!(par_rep.all_ch24_stable);
+
+    let mono_rep = brain
+        .ingest_corpus_file(&big_en, LangTag::En, Some(2_200))
+        .expect("stream 2200 monolingual EN sentences");
+    assert_eq!(mono_rep.lines_processed, 2_200);
+    assert!(mono_rep.auto_sleep_runs >= 2);
+    assert!(mono_rep.vocab_after <= MAX_VOCAB);
+    assert!(mono_rep.all_ch24_stable);
+    assert!(brain.stats().all_ch24_stable);
+
+    // 2. Full v0.8 JSON round-trip preserves bilingual n-gram tables, cross-lingual links, & Broca lang tags.
+    let _ = brain.babble_train_for_lang(16, LangTag::En);
+    let json_v08 = brain.to_json().expect("serialize v0.8 brain");
+    let restored_v08 = GearCortex::from_json(&json_v08).expect("deserialize v0.8 brain");
+    assert_eq!(brain.lang.parallel_pairs_seen, restored_v08.lang.parallel_pairs_seen);
+    assert_eq!(brain.lang.en_word_bigrams.len(), restored_v08.lang.en_word_bigrams.len());
+    assert_eq!(
+        brain.lang.cross_lingual_links.len(),
+        restored_v08.lang.cross_lingual_links.len()
+    );
+    assert!(restored_v08.stats().all_ch24_stable);
+
+    // 3. v0.7 legacy JSON (completely missing v0.8 fields: en_word_bigrams, tokenizer, cross_lingual_links,
+    //    LexemeEntry::lang_tag, BrocaSynapse::lang) deserializes cleanly via `#[serde(default)]`!
+    let legacy_v07_json = r#"{
+        "cortex": { "tick": 42 },
+        "lang": {
+            "lexicon": {
+                "12345": {
+                    "hash": 12345,
+                    "text": "운동량",
+                    "coord": { "phases": [1,2,3,4,5,6,7,8,9,10,11,12] },
+                    "count": 3,
+                    "familiarity": 128,
+                    "consolidated": true
+                }
+            },
+            "syntax_sentences_seen": 5,
+            "utterances_seen": 10
+        },
+        "broca": {
+            "motor_syntax_synapses": [
+                {
+                    "residual_hash": 99,
+                    "prev2_token_id": 0,
+                    "prev_token_id": 12345,
+                    "next_token_id": 0,
+                    "weight_q8": 180,
+                    "hits": 3,
+                    "consolidated": true
+                }
+            ],
+            "total_utterances": 4
+        },
+        "sleep_sessions": 2
+    }"#;
+    let legacy_brain = GearCortex::from_json(legacy_v07_json).expect("v0.7 legacy JSON compat");
+    assert_eq!(legacy_brain.cortex.tick, 42);
+    assert_eq!(legacy_brain.lang.vocab_size(), 1);
+    assert_eq!(
+        legacy_brain.lang.lexicon.get(&12345).map(|e| e.lang_tag),
+        Some(LangTag::Ko)
+    );
+    assert_eq!(legacy_brain.broca.motor_syntax_synapses.len(), 1);
+    assert_eq!(legacy_brain.broca.motor_syntax_synapses[0].lang, LangTag::Ko);
+    assert!(legacy_brain.stats().all_ch24_stable);
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+}

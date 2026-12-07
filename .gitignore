@@ -30,3 +30,6 @@ __pycache__/
 *.egg-info/
 backend/data/
 backend/build/
+
+# Downloaded gear-cortex v0.8 external corpora (generated via scripts/fetch_corpus.ps1)
+crates/gear-cortex/data/
