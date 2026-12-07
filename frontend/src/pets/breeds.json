@@ -6,14 +6,14 @@
     "order": 1,
     "model": "/gltf/pets/golden-retriever.glb",
     "thumbnail": "/gltf/pets/golden-retriever.webp",
-    "sha256": "201ddba0b17476453013fe5fa48bac09c055bf7b019b56c24c74777b1150d0ad",
-    "bytes": 940672,
+    "sha256": "3342631239f553aaebd99c23f774d3b5f60344456a1679fee4d3dcf9d0591636",
+    "bytes": 572448,
     "height_m": 0.55,
-    "length_m": 0.54,
-    "width_m": 0.566,
+    "length_m": 0.407,
+    "width_m": 0.552,
     "stride_mps": {
-      "walk": 0.353,
-      "run": 0.55
+      "walk": 0.31,
+      "run": 0.658
     },
     "clips": {
       "bark": 1,
@@ -34,14 +34,14 @@
     "order": 2,
     "model": "/gltf/pets/bichon-frise.glb",
     "thumbnail": "/gltf/pets/bichon-frise.webp",
-    "sha256": "9b1d896581cd979b8d925137c0cf3e3620569a4c756e4c9a160e3a51cb0031d2",
-    "bytes": 846936,
+    "sha256": "d2315ad98369e710c2f318d2e4f471ddb5ef95ef12fca691f4ab5ce33aec75fe",
+    "bytes": 494828,
     "height_m": 0.55,
-    "length_m": 0.587,
-    "width_m": 0.513,
+    "length_m": 0.476,
+    "width_m": 0.455,
     "stride_mps": {
-      "walk": 0.265,
-      "run": 0.412
+      "walk": 0.278,
+      "run": 0.588
     },
     "clips": {
       "bark": 1,
@@ -62,14 +62,14 @@
     "order": 3,
     "model": "/gltf/pets/poodle.glb",
     "thumbnail": "/gltf/pets/poodle.webp",
-    "sha256": "427b3b81242a39a8d51635bd028fadc3fc9e0f42f755fade03e2f18b4adcfe02",
-    "bytes": 1025252,
+    "sha256": "813aef13c7c689b7ccf5b01be6cba6ecd097a344a32407d07190154a6c5c94d0",
+    "bytes": 562136,
     "height_m": 0.55,
-    "length_m": 0.541,
-    "width_m": 0.565,
+    "length_m": 0.441,
+    "width_m": 0.574,
     "stride_mps": {
-      "walk": 0.259,
-      "run": 0.578
+      "walk": 0.322,
+      "run": 0.882
     },
     "clips": {
       "bark": 1,
@@ -90,14 +90,14 @@
     "order": 4,
     "model": "/gltf/pets/welsh-corgi.glb",
     "thumbnail": "/gltf/pets/welsh-corgi.webp",
-    "sha256": "4b7b1d4c03fbd2e997dd825dddeb04308521d48028d888e366582d784c7bf9e5",
-    "bytes": 728160,
+    "sha256": "a285f383b414d75bbf662b76d7e23ebfadceb0a90688cdefaca512d8e239e766",
+    "bytes": 603132,
     "height_m": 0.55,
-    "length_m": 0.546,
-    "width_m": 0.43,
+    "length_m": 0.425,
+    "width_m": 0.439,
     "stride_mps": {
-      "walk": 0.211,
-      "run": 0.329
+      "walk": 0.236,
+      "run": 0.452
     },
     "clips": {
       "bark": 1,
@@ -118,14 +118,14 @@
     "order": 5,
     "model": "/gltf/pets/samoyed.glb",
     "thumbnail": "/gltf/pets/samoyed.webp",
-    "sha256": "5b462eb0baf0bed9af5fa6c9d346426aec40b77413f508562f66f9e8bec905f2",
-    "bytes": 1185240,
+    "sha256": "e08ec8d0ae5b8d1b87accb57838fad6f981a3a738cd470900be535447280e431",
+    "bytes": 594856,
     "height_m": 0.55,
-    "length_m": 0.57,
-    "width_m": 0.435,
+    "length_m": 0.432,
+    "width_m": 0.453,
     "stride_mps": {
-      "walk": 0.39,
-      "run": 0.708
+      "walk": 0.329,
+      "run": 0.513
     },
     "clips": {
       "bark": 1,
@@ -146,14 +146,14 @@
     "order": 6,
     "model": "/gltf/pets/siberian-husky.glb",
     "thumbnail": "/gltf/pets/siberian-husky.webp",
-    "sha256": "7819bcb1094f827b3ccb5eaf0f114c0e0b144782ab076a5e6f8e0d92bbca706e",
-    "bytes": 1293568,
+    "sha256": "36147ec7414bd374bcfa901c5ee0b14d4ceefc553328bde618bb1fe4c66d85b9",
+    "bytes": 646988,
     "height_m": 0.55,
-    "length_m": 0.559,
-    "width_m": 0.38,
+    "length_m": 0.438,
+    "width_m": 0.435,
     "stride_mps": {
-      "walk": 0.432,
-      "run": 0.918
+      "walk": 0.268,
+      "run": 0.418
     },
     "clips": {
       "bark": 1,
@@ -174,14 +174,14 @@
     "order": 7,
     "model": "/gltf/pets/shiba-inu.glb",
     "thumbnail": "/gltf/pets/shiba-inu.webp",
-    "sha256": "1a9e5b7c2d8517eeae171676b86131771c17ce4cb15e0c6d8c060dda2635bb42",
-    "bytes": 867532,
+    "sha256": "a7b1c85d8f7944128cba1481ea2efb92057ce795e4c6f9f4891a07a31fb8e131",
+    "bytes": 608792,
     "height_m": 0.55,
-    "length_m": 0.495,
-    "width_m": 0.42,
+    "length_m": 0.491,
+    "width_m": 0.449,
     "stride_mps": {
-      "walk": 0.468,
-      "run": 0.943
+      "walk": 0.326,
+      "run": 0.693
     },
     "clips": {
       "bark": 1,
@@ -202,14 +202,14 @@
     "order": 8,
     "model": "/gltf/pets/dachshund.glb",
     "thumbnail": "/gltf/pets/dachshund.webp",
-    "sha256": "ed8472ea593a08f0f39c9877bf3b294af1c1524b4cab8bdde9b9f82b72c0c438",
-    "bytes": 762800,
+    "sha256": "56050951abce2d05309af264689a81690a9f43d5a104ecec9fb1f94fad29a268",
+    "bytes": 579568,
     "height_m": 0.55,
-    "length_m": 0.538,
-    "width_m": 0.614,
+    "length_m": 0.47,
+    "width_m": 0.584,
     "stride_mps": {
-      "walk": 0.268,
-      "run": 0.341
+      "walk": 0.331,
+      "run": 0.739
     },
     "clips": {
       "bark": 1,
@@ -230,14 +230,14 @@
     "order": 9,
     "model": "/gltf/pets/maltese.glb",
     "thumbnail": "/gltf/pets/maltese.webp",
-    "sha256": "05ae54f51259efa0dae080a39ed7dc7d4364b4d9d0835de3677271bdb48493d6",
-    "bytes": 1009792,
+    "sha256": "444b2453533daf9724920c62919f5ad22cb242c151662a242f23850c1468c2fb",
+    "bytes": 505292,
     "height_m": 0.55,
-    "length_m": 0.553,
-    "width_m": 0.598,
+    "length_m": 0.451,
+    "width_m": 0.519,
     "stride_mps": {
-      "walk": 0.333,
-      "run": 0.605
+      "walk": 0.31,
+      "run": 0.625
     },
     "clips": {
       "bark": 1,
@@ -258,14 +258,14 @@
     "order": 10,
     "model": "/gltf/pets/french-bulldog.glb",
     "thumbnail": "/gltf/pets/french-bulldog.webp",
-    "sha256": "ccff8ac8dfcfd5d712aabcf28fa2705438a222adf9888a54de23e46bf79341eb",
-    "bytes": 762208,
+    "sha256": "19b3f0eee2355c41f2f5b6bdbe121ccaab1455a112b02491eb0c22f6860eaced",
+    "bytes": 558780,
     "height_m": 0.55,
-    "length_m": 0.488,
-    "width_m": 0.423,
+    "length_m": 0.395,
+    "width_m": 0.431,
     "stride_mps": {
-      "walk": 0.425,
-      "run": 0.999
+      "walk": 0.204,
+      "run": 0.371
     },
     "clips": {
       "bark": 1,
@@ -286,14 +286,14 @@
     "order": 11,
     "model": "/gltf/pets/pug.glb",
     "thumbnail": "/gltf/pets/pug.webp",
-    "sha256": "90670fb6ecdd65565e247f456fd31f54c40c5b1bd229bf3f503745e4d3db63e7",
-    "bytes": 1027752,
+    "sha256": "583c46dce6fdd84c7d8062bd0849fe405d7d64d638a6111ea234f016a694a185",
+    "bytes": 524592,
     "height_m": 0.55,
-    "length_m": 0.604,
-    "width_m": 0.562,
+    "length_m": 0.532,
+    "width_m": 0.584,
     "stride_mps": {
-      "walk": 0.436,
-      "run": 0.926
+      "walk": 0.324,
+      "run": 0.48
     },
     "clips": {
       "bark": 1,
@@ -314,14 +314,14 @@
     "order": 12,
     "model": "/gltf/pets/dalmatian.glb",
     "thumbnail": "/gltf/pets/dalmatian.webp",
-    "sha256": "e942a3e96090a89ba5116fbe81c20ba32e7ecc62edfa3636d89b53302a56eb79",
-    "bytes": 801812,
+    "sha256": "0dd356f0ecda396b9af3318da3fb3f518998dd65e3aa94df95981f22ebfd8d64",
+    "bytes": 588988,
     "height_m": 0.55,
-    "length_m": 0.54,
-    "width_m": 0.666,
+    "length_m": 0.444,
+    "width_m": 0.575,
     "stride_mps": {
-      "walk": 0.261,
-      "run": 0.499
+      "walk": 0.414,
+      "run": 1.145
     },
     "clips": {
       "bark": 1,
@@ -342,14 +342,14 @@
     "order": 13,
     "model": "/gltf/pets/pomeranian.glb",
     "thumbnail": "/gltf/pets/pomeranian.webp",
-    "sha256": "c2401935d12bd578eee2f1531225a10291b10bc9f6759c7a6a5a1777d88b870f",
-    "bytes": 1230228,
+    "sha256": "d5ad551a10f778b2a3e9b74aa16e8e623b3a266789829efa4b52cc030196468f",
+    "bytes": 581780,
     "height_m": 0.55,
-    "length_m": 0.591,
-    "width_m": 0.442,
+    "length_m": 0.533,
+    "width_m": 0.449,
     "stride_mps": {
-      "walk": 0.549,
-      "run": 1.106
+      "walk": 0.444,
+      "run": 0.624
     },
     "clips": {
       "bark": 1,
@@ -398,14 +398,14 @@
     "order": 15,
     "model": "/gltf/pets/cocker-spaniel.glb",
     "thumbnail": "/gltf/pets/cocker-spaniel.webp",
-    "sha256": "c978c75bfd2ad9785a57d51d92709c3603d5a7cb04b3e75e0664d4dc976fd9bc",
-    "bytes": 1205140,
+    "sha256": "17a0df14f5c853cebb4ac86bd3f9cf2e522d67a3fda25b1f8f56fbbd66490609",
+    "bytes": 593384,
     "height_m": 0.55,
-    "length_m": 0.575,
-    "width_m": 0.632,
+    "length_m": 0.45,
+    "width_m": 0.628,
     "stride_mps": {
-      "walk": 0.186,
-      "run": 0.321
+      "walk": 0.323,
+      "run": 0.53
     },
     "clips": {
       "bark": 1,
@@ -426,14 +426,14 @@
     "order": 17,
     "model": "/gltf/pets/chihuahua.glb",
     "thumbnail": "/gltf/pets/chihuahua.webp",
-    "sha256": "9653cf438dc4206414ce9659e4f815695675edf1c2f05d71ce9e0339382dc6df",
-    "bytes": 898492,
+    "sha256": "c86259545ad6fdaf14a9ea8157e7312ef75f396a93bfe7d04ee4f9afbc8153c5",
+    "bytes": 497868,
     "height_m": 0.55,
-    "length_m": 0.465,
-    "width_m": 0.459,
+    "length_m": 0.445,
+    "width_m": 0.571,
     "stride_mps": {
-      "walk": 0.377,
-      "run": 0.759
+      "walk": 0.35,
+      "run": 0.822
     },
     "clips": {
       "bark": 1,
@@ -482,14 +482,14 @@
     "order": 19,
     "model": "/gltf/pets/papillon.glb",
     "thumbnail": "/gltf/pets/papillon.webp",
-    "sha256": "b272f582d2a22d1b6cc2b2c722aca52a12c8707ca530eba26bc9a347a20f0867",
-    "bytes": 962428,
+    "sha256": "682274797ad183f6884982283a9f5688ba5639b64fc34c671108488eec7c5b24",
+    "bytes": 569968,
     "height_m": 0.55,
-    "length_m": 0.522,
-    "width_m": 0.613,
+    "length_m": 0.508,
+    "width_m": 0.6,
     "stride_mps": {
-      "walk": 0.135,
-      "run": 0.245
+      "walk": 0.313,
+      "run": 0.599
     },
     "clips": {
       "bark": 1,
@@ -510,14 +510,14 @@
     "order": 20,
     "model": "/gltf/pets/bulldog.glb",
     "thumbnail": "/gltf/pets/bulldog.webp",
-    "sha256": "4546f35ad3f3f77de725f027967726a8b1f40b37dbf383e599ab2f277a2b56d7",
-    "bytes": 776392,
+    "sha256": "e9b5cb5e59da332a10f73857fa671d24b0043b5741e1e69ef59aa13e62e9cc59",
+    "bytes": 574792,
     "height_m": 0.55,
-    "length_m": 0.555,
-    "width_m": 0.48,
+    "length_m": 0.506,
+    "width_m": 0.457,
     "stride_mps": {
-      "walk": 0.455,
-      "run": 1.128
+      "walk": 0.364,
+      "run": 0.661
     },
     "clips": {
       "bark": 1,

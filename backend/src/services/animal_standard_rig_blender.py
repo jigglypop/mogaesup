@@ -9,6 +9,7 @@ for the walk) as the completion seal: it repeats the attempt and the digests of 
 A shape the rig cannot fit writes error.json with a fixed code instead; the caller words the message.
 """
 import hashlib
+import heapq
 import json
 import math
 import sys
@@ -99,29 +100,66 @@ cell_radius = {key: .5 * min(np.linalg.norm(foot[key] - foot[o]) for o in foot i
 
 # 2. Leg columns: slice every 1 % of the height; the leg ends where its slice widens into the body
 #    or reaches the midline (the two legs merge).
-legs = {}
-for index, key in enumerate(('fore_L', 'fore_R', 'hind_L', 'hind_R')):
-    samples = []
-    for step in range(2, 50):
-        z = lo[2] + step * .01 * H
-        sel = (np.abs(co[:, 2] - z) < .006 * H) & (cell == index) & (np.linalg.norm(xy - foot[key], axis=1) < 1.3 * cell_radius[key])
-        if sel.sum() < 6:
-            break
-        c = xy[sel].mean(0)
-        r = np.linalg.norm(xy[sel] - c, axis=1).mean()
-        merged = (np.abs(co[sel, 0] - cx) < .04 * W).any()
-        samples.append((z, c, r, merged))
-    # A leg needs three slices (paw, ankle, knee) before it may merge into the body.
-    if len(samples) < 3:
+def leg_columns(points, least):
+    """Each leg's slices from `points` on the skin, and whether a scan was cut short: it ran out of points before
+    the leg widened into the body or met the other leg. A leg with fewer than three slices (paw, ankle, knee)
+    is None."""
+    point_xy = points[:, :2]
+    point_cell = np.argmin(((point_xy[:, None, :] - foot_xy[None]) ** 2).sum(-1), 1)
+    found, cut = {}, False
+    for index, key in enumerate(('fore_L', 'fore_R', 'hind_L', 'hind_R')):
+        samples = []
+        for step in range(2, 50):
+            z = lo[2] + step * .01 * H
+            sel = (np.abs(points[:, 2] - z) < .006 * H) & (point_cell == index) & (np.linalg.norm(point_xy - foot[key], axis=1) < 1.3 * cell_radius[key])
+            if sel.sum() < least:
+                break
+            c = point_xy[sel].mean(0)
+            r = np.linalg.norm(point_xy[sel] - c, axis=1).mean()
+            samples.append((z, c, r, np.abs(points[sel, 0] - cx).min()))
+        if len(samples) < 3:
+            found[key], cut = None, True
+            continue
+        base_r = np.median([s[2] for s in samples[:max(3, len(samples) // 3)]])
+        # The legs have merged where the skin comes to the midline: within 4 % of the width, or, for thick legs that
+        # stand closer together than that, within half of what the paws leave between them and the midline.
+        midline = min(.04 * W, .5 * np.median([s[3] for s in samples[:3]]))
+        top, ended = len(samples) - 1, len(samples) == 48
+        for i, (z, c, r, inner) in enumerate(samples[3:], start=3):
+            if r > 1.6 * base_r or inner < midline:
+                top, ended = i - 1, True
+                break
+        cut = cut or not ended
+        top = max(top, 2)
+        found[key] = {'z_top': samples[top][0], 'samples': samples[:top + 1], 'radius': base_r}
+    return found, cut
+
+
+def skin_points(count=200_000):
+    """Points spread evenly over the skin, the same ones every run: its triangles by area."""
+    mesh.data.calc_loop_triangles()
+    corners = np.empty(len(mesh.data.loop_triangles) * 3, dtype=np.int64)
+    mesh.data.loop_triangles.foreach_get('vertices', corners)
+    a, b, c = (co[corners.reshape(-1, 3)[:, k]] for k in range(3))
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    if area.sum() <= 0:
+        return co
+    rng = np.random.default_rng(0)
+    picked = rng.choice(len(area), count, p=area / area.sum())
+    u, v = np.sqrt(rng.random(count))[:, None], rng.random(count)[:, None]
+    return (1 - u) * a[picked] + u * (1 - v) * b[picked] + u * v * c[picked]
+
+
+# The vertices are the points while every slice of a leg holds some. A smooth plush leg is a few long triangles, with
+# slices that hold none: such a skin is sliced by points spread over its surface instead (also for the torso below).
+pts = co
+legs, cut = leg_columns(pts, 6)
+if cut:
+    pts = skin_points()
+    legs, cut = leg_columns(pts, max(6, round(6 * len(pts) / n)))
+for key, leg in legs.items():
+    if leg is None:
         fail('leg_not_found', leg=key)
-    base_r = np.median([s[2] for s in samples[:max(3, len(samples) // 3)]])
-    top = len(samples) - 1
-    for i, (z, c, r, merged) in enumerate(samples[3:], start=3):
-        if r > 1.6 * base_r or merged:
-            top = i - 1
-            break
-    top = max(top, 2)
-    legs[key] = {'z_top': samples[top][0], 'samples': samples[:top + 1], 'radius': base_r}
 
 
 def centroid_at(key, z):
@@ -139,14 +177,36 @@ leg_top = (fore_top + hind_top) / 2
 backs = []
 for offset in np.arange(-.15, .151, .03):
     y = mid_y + offset * L
-    sel = (np.abs(co[:, 1] - y) < .02 * L) & (np.abs(co[:, 0] - cx) < .12 * W) & (co[:, 2] > leg_top - .02 * H)
-    z = np.sort(co[sel, 2])
+    sel = (np.abs(pts[:, 1] - y) < .02 * L) & (np.abs(pts[:, 0] - cx) < .12 * W) & (pts[:, 2] > leg_top - .02 * H)
+    z = np.sort(pts[sel, 2])
     gaps = np.nonzero(np.diff(z) > .04 * H)[0]
     if len(gaps):
         backs.append(z[gaps[0] + 1])
-# Where the hood covers the midline the gap lands on the hood, so the lowest back found wins.
-backs = [b for b in backs if b > leg_top + .12 * H]
-back = min(float(min(backs)) if backs else leg_top + .25 * H, lo[2] + .6 * H)
+def chin():
+    """The height under the chin, seen from the front along the midline: where the skin has come halfway forward
+    from the chest to the front of the face. None when no face stands out in front of the chest."""
+    points = pts if pts is not co else skin_points()
+    strip = np.abs(points[:, 0] - cx) < .12 * W
+    front = {}
+    for step in range(100):
+        band = strip & (np.abs(points[:, 2] - (lo[2] + step * .01 * H)) < .006 * H)
+        if band.sum() >= 12:
+            front[step] = points[band, 1].min()
+    first = int(round((leg_top - lo[2]) / H * 100))
+    chest = [front[step] for step in range(first + 4, first + 13) if step in front]
+    face = [front[step] for step in range(first + 13, 90) if step in front]
+    if not chest or not face or np.median(chest) - min(face) < .06 * L:
+        return None
+    halfway = (np.median(chest) + min(face)) / 2
+    return next((lo[2] + step * .01 * H for step in range(first + 8, 90) if step in front and front[step] <= halfway), None)
+
+
+# Where the hood covers the midline the gap lands on the hood, so the lowest back found wins. A hood or long hair that
+# covers the whole back leaves no back to find (every gap lands above the middle of the animal): the torso then ends
+# where the head begins seen from the front, under the chin. (Taken for the hood's top, the torso reached up through
+# the face, and only the crown of the head followed the head.)
+backs = [b for b in backs if leg_top + .12 * H < b < lo[2] + .5 * H]
+back = float(min(backs)) if backs else chin() or min(leg_top + .25 * H, lo[2] + .6 * H)
 torso_c = (leg_top + back) / 2
 torso_top = back
 hip = Vector((cx, hind_y, torso_c))
@@ -162,26 +222,101 @@ hind_bottom = hind_top
 neck_z = torso_top
 neck = Vector((cx, fore_y, neck_z))
 head_mask = ((co[:, 2] > neck_z) & (co[:, 1] < mid_y)) | ((co[:, 2] > torso_top + .1 * H) & (co[:, 1] < hind_y))
+
+
+def over_skin(sources):
+    """How far every vertex is from the nearest of `sources` (a mask) going over the skin: along its edges, the
+    vertices at one place being one (a seam of the texture splits them). inf where no edge leads."""
+    _, place = np.unique(np.round(co / (1e-5 * H)).astype(np.int64), axis=0, return_inverse=True)
+    place = place.reshape(-1)
+    ends = np.empty(len(mesh.data.edges) * 2, dtype=np.int64)
+    mesh.data.edges.foreach_get('vertices', ends)
+    ends = ends.reshape(-1, 2)
+    steps = np.linalg.norm(co[ends[:, 0]] - co[ends[:, 1]], axis=1)
+    near = [[] for _ in range(int(place.max()) + 1)]
+    for (a, b), step in zip(place[ends].tolist(), steps.tolist()):
+        if a != b:
+            near[a].append((b, step))
+            near[b].append((a, step))
+    far = np.full(len(near), np.inf)
+    queue = [(0.0, int(a)) for a in np.unique(place[sources])]
+    for _, a in queue:
+        far[a] = 0.0
+    heapq.heapify(queue)
+    while queue:
+        d, a = heapq.heappop(queue)
+        if d > far[a]:
+            continue
+        for b, step in near[a]:
+            if d + step < far[b]:
+                far[b] = d + step
+                heapq.heappush(queue, (d + step, b))
+    return far[place]
+
+
+# A hood, a beret or long hair may reach back past the hind paws, where the tail is too. What is there goes with what
+# it is joined to: the head, when the way to it over the skin is shorter than the way to the tail's side (the rearmost
+# of what is behind the hind legs and below the torso's top). Up high it is head. Lower down it is only kept from the
+# tail (`hood`): taken for tail, the back of a hood or of a cloud of hair shaped the tail's bones, wagged with them and
+# stretched out behind the head.
+behind = (co[:, 1] >= hind_y) & (co[:, 2] > hind_bottom)
+tail_side = behind & (co[:, 1] > hind_y + .06 * L) & (co[:, 2] < torso_top)
+if tail_side.any():
+    tail_side &= co[:, 1] >= np.quantile(co[tail_side, 1], .75)
+    joined = behind & (over_skin(head_mask) < over_skin(tail_side))
+else:
+    joined = behind
+high = co[:, 2] > torso_top + .1 * H
+hood = joined & ~high & ~head_mask
+head_mask = head_mask | (joined & high)
 if head_mask.sum() < 4:
     fail('head_not_found')
 head_c = Vector(co[head_mask].mean(0))
 head_c.x = cx
 head_r = np.median(np.linalg.norm(co[head_mask] - np.array(head_c), axis=1))
 
-# 5. Ears: the farthest head vertex on each side; kept only when it clearly sticks out.
-ears = {}
+# 5. Ears: the farthest head vertex on each side; kept only when it clearly sticks out. Long hair or a hood reaches
+#    farthest at the back of the head, where no ear is, so an ear is looked for up, down, forward and to the side of
+#    the head's middle, not mostly behind it. A side without one still gets its joint (every dog has the standard
+#    joints): a short bone high on that side that moves nothing.
+ears, earless = {}, []
 for side, sign in (('L', 1), ('R', -1)):
     side_mask = head_mask & ((co[:, 0] - cx) * sign > .1 * W)
-    if not side_mask.any():
-        continue
-    d = np.linalg.norm(co[side_mask] - np.array(head_c), axis=1)
-    tip = co[side_mask][d.argmax()]
+    outward = co[side_mask] - np.array(head_c)
+    d = np.linalg.norm(outward, axis=1)
+    side_mask[side_mask] = outward[:, 1] < .6 * d
+    d = d[outward[:, 1] < .6 * d] if side_mask.any() else np.zeros(1)
     if d.max() > 1.3 * head_r:
+        tip = co[side_mask][d.argmax()]
         direction = (Vector(tip) - head_c).normalized()
         ears[side] = (head_c + direction * head_r * .9, Vector(tip))
+    else:
+        ears[side] = (head_c + Vector((sign * .55, 0, .6)) * head_r, head_c + Vector((sign * .75, 0, .9)) * head_r)
+        earless.append(side)
 
 # 6. Tail: vertices behind the hind legs above the torso's lower edge, split into three segments.
-tail_mask = (co[:, 1] > hind_y + .06 * L) & (co[:, 2] > hind_bottom) & ~head_mask
+tail_mask = (co[:, 1] > hind_y + .06 * L) & (co[:, 2] > hind_bottom) & ~head_mask & ~hood
+# Where hair or a hood rests on the tail the two are one skin, and the rule above takes the rim of the hair for tail:
+# the tail's last bone then points into the hair and wags it. Below the torso's top there is only tail (and rump) at
+# the midline, so the tail is what lies along that part: within its thickness of the line from the hip through the
+# middle of its outer half, on beyond its end (a tail that rises straight on is all tail; one that curls away is tail
+# as far as it follows the line, and beyond that moves with the tail's last bone like any skin near it).
+low = tail_mask & (co[:, 2] < torso_top) & (np.abs(co[:, 0] - cx) < .1 * W)
+if low.sum() > 20:
+    origin = np.array(hip)
+    low_pts = co[low]
+    d = np.linalg.norm(low_pts - origin, axis=1)
+    outer = low_pts[d >= np.median(d)]
+    along = (outer.mean(0) - origin) * (0, 1, 1)
+    if np.linalg.norm(along) > 1e-6:
+        along = along / np.linalg.norm(along)
+
+        def off_line(points):
+            """How far each point is from the line that starts at the hip."""
+            t = np.maximum((points - origin) @ along, 0)
+            return np.linalg.norm(points - origin - t[:, None] * along, axis=1)
+
+        tail_mask &= off_line(co) <= 1.15 * off_line(outer).max()
 tail = None
 if tail_mask.sum() > 40:
     tail_pts = co[tail_mask]
@@ -281,10 +416,11 @@ for index, key in enumerate(('fore_L', 'fore_R', 'hind_L', 'hind_R')):
 ear_bones = [bone_index[f'ear_{s}'] for s in ears]
 head_bones = [bone_index['head']] + ear_bones
 tail_bones = [bone_index[f'tail_{i}'] for i in (1, 2, 3)] if tail else []
-in_head = head_mask & (region == 'torso')
+in_head = (head_mask | hood) & (region == 'torso')
 region[in_head] = 'head'
 allowed[np.ix_(in_head, all_leg_bones + tail_bones)] = False
 allowed[np.ix_(~in_head, ear_bones)] = False
+allowed[:, [bone_index[f'ear_{s}'] for s in earless]] = False
 if tail:
     in_tail = tail_mask & (region == 'torso')
     region[in_tail] = 'tail'
@@ -369,7 +505,11 @@ for key in legs:
     limb, side = key.split('_')
     upper, lower = rig.data.bones[f'{limb}_upper_{side}'], rig.data.bones[f'{limb}_lower_{side}']
     J0, K0, A0 = upper.head_local.copy(), upper.tail_local.copy(), lower.tail_local.copy()
-    leg_info[key] = {'J0': J0, 'K0': K0, 'A0': A0, 'a': (K0 - J0).length, 'b': (A0 - K0).length, 'reach': J0.z - lo[2]}
+    # A leg turns about X only, so what reaches a target is each bone's length in the Y-Z plane. The hip sits nearer
+    # the midline than the knee: with the bone's whole length the solver took a standing leg for too long, bent it
+    # (some 50 degrees at the knee of a short, wide-set leg) and left its paw off the ground.
+    leg_info[key] = {'J0': J0, 'K0': K0, 'A0': A0, 'a': math.hypot(K0.y - J0.y, K0.z - J0.z),
+                     'b': math.hypot(A0.y - K0.y, A0.z - K0.z), 'reach': J0.z - lo[2]}
 reach = min(info['reach'] for info in leg_info.values())
 hind_reach = min(leg_info[k]['reach'] for k in ('hind_L', 'hind_R'))
 body_span = ((leg_info['fore_L']['J0'] + leg_info['fore_R']['J0']) / 2 - (leg_info['hind_L']['J0'] + leg_info['hind_R']['J0']) / 2).length
@@ -628,7 +768,7 @@ for frame in range(FRAMES):
             stretch[name] = max(stretch.get(name, 0), float(np.percentile(np.abs(ratio[sel] - 1), 99)))
 report = {
     'landmarks': {'leg_top_pct': {k: round(float(100 * (v['z_top'] - lo[2]) / H), 1) for k, v in legs.items()},
-                  'neck_pct': round(float(100 * (neck_z - lo[2]) / H), 1), 'ears': sorted(ears), 'tail': bool(tail),
+                  'neck_pct': round(float(100 * (neck_z - lo[2]) / H), 1), 'ears': sorted(side for side in ears if side not in earless), 'tail': bool(tail),
                   'hip_pct': round(float(100 * (hip.z - lo[2]) / H), 1), 'shoulder_pct': round(float(100 * (shoulder.z - lo[2]) / H), 1),
                   'joint_pct': {k: round(float(100 * (v.z - lo[2]) / H), 1) for k, v in joints.items()}},
     'bones': len(rig.data.bones), 'vertices': n,

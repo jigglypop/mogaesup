@@ -4,9 +4,12 @@
 // Input: a folder with one sub-folder per studio animal, named by its 24-hex id, holding the studio's own files
 // (library/animals/<id>/ in the studio bucket, read only):
 //   record.json            the studio record: Korean name, species, stages and each file's sha256
-//   motions-standard.glb   the dog with the standard skeleton and its seven in-place clips
+//   motions-standard.glb   the dog with the standard skeleton and its seven in-place clips (and, from a rig made since
+//                          2026-10, two holds, which are made again here)
 //   front.png              the front view the dog was modelled from (the picture)
 //   aws s3 cp s3://<studio bucket>/assets/avatar-factory/1/library/animals/<id>/<file> <folder>/<id>/<file>
+// The same three files, under the studio id of the breed each replaces, are what scripts/pets/models.py lays out in
+// scripts/pets/out/animals from the models it makes on this machine.
 //
 // Each model is checked (the studio's sha256, the 24 standard joints, the seven clips and their lengths, facing +Z as
 // the engine's NPCs do), stood on the origin at HEIGHT metres in the first frame of `idle` (the pose the engine
@@ -88,8 +91,10 @@ const GAITS = {
  * Keys a cycle; a paw in the air rises `lift` of the leg's height (at least `least`); a knee bends at most `bend`
  * degrees from how it stands and never quite straight (`straight` of its length); the body pitches at most `pitch`
  * radians (the head stays level) and the head rises and falls at most `bob` metres (more jiggles at the island's pace).
+ * A step is held `spare` metres above FLOOR on its keys: the pose between two keys and the written file's rounding
+ * take a little (a poodle's run, accepted at FLOOR to the micrometre, was written 3 micrometres under it).
  */
-const STEP = { keys: 24, least: 0.04, bend: 75, straight: 0.995, pitch: 0.05, bob: 0.02 };
+const STEP = { keys: 24, least: 0.04, bend: 75, straight: 0.995, pitch: 0.05, bob: 0.02, spare: 0.0005 };
 /**
  * The studio lowers the body by most of the leg's length to sit, lie and crouch for a jump. These dogs' legs are short
  * and thick, with the thigh and upper arm about 7 cm long at HEIGHT, so the rump, belly, folded thighs and elbows go
@@ -104,6 +109,9 @@ const FLOOR = -0.003;
 const AIM = -0.0015;
 /** Keys a second in a corrected clip (the studio's 24, twice over, so the corrected motion holds between keys). */
 const KEYS = 48;
+/** Where a corrected clip is read between two keys (shares of the way), what it must clear there (between AIM and
+ *  FLOOR, which the written file is held to), and how often its keys may be raised for it. */
+const BETWEEN = { shares: [0.25, 0.5, 0.75], aim: -0.0022, rounds: 8 };
 /** A paw whose ankle is no more than this above its height in idle (or anywhere below it) stands on the ground. */
 const PLANTED = 0.01;
 /**
@@ -913,7 +921,7 @@ function gait(document, rig, name) {
       // A leg whose skin goes into the ground steps around a point a little before or behind.
       let moved = false;
       for (const [k, l] of legs.entries()) {
-        const clears = (centre) => us.every((u, i) => rig.skinning.lowest(legWorld(list[i], l, targetOf(l, u, stride, centre, lifts[k])), l.key) >= FLOOR);
+        const clears = (centre) => us.every((u, i) => rig.skinning.lowest(legWorld(list[i], l, targetOf(l, u, stride, centre, lifts[k])), l.key) >= FLOOR + STEP.spare);
         if (clears(centres[k])) continue;
         const next = shifts.map((shift) => l.ankle[2] + shift).find((centre) => {
           const bounds = corridor(stride, centres.map((value, j) => (j === k ? centre : value)), lifts);
@@ -947,7 +955,7 @@ function gait(document, rig, name) {
     const lowest = Math.min(...poses.map((pose) => rig.skinning.box(pose.world).min[1]));
     const pitch = Math.max(...bodies.map(([, angle]) => Math.abs(angle)));
     const heads = poses.map((pose) => positionOf(pose.world, head)[1]);
-    if (missed > 0.001 || lowest < FLOOR || pitch > 1.25 * STEP.pitch || Math.max(...heads) - Math.min(...heads) > STEP.bob) continue;
+    if (missed > 0.001 || lowest < FLOOR + STEP.spare || pitch > 1.25 * STEP.pitch || Math.max(...heads) - Math.min(...heads) > STEP.bob) continue;
     found = { stride, centres, lifts, bodies, poses, lowest, bob: Math.max(...heads) - Math.min(...heads) };
   }
   if (!found) throw new Error(`${name}: no stride the legs reach`);
@@ -1005,6 +1013,9 @@ function gait(document, rig, name) {
  * frame's body and legs move the least share of the way back to the clip's first, standing frame that clears the
  * ground (see `towards`), smoothed to at most SHARE_RATE a key; a frame that still dips standing up (paws the studio
  * slid forward) rises a little. A sit or lie that no re-planting can clear crouches less the same way.
+ * Between two keys a player turns each joint the short way, which is not the way the legs were solved: on short legs
+ * (a lower leg of a centimetre and a half turns far for a small move) the pose halfway can dip below both keys. So the
+ * clip is read again between its keys, and the keys either side of a dip rise by what it lacks, until none is left.
  * Returns the clip's lowest point before and after, the most the body rose, the paws slid and rose, a planted paw ended
  * above the ground and the pose went back towards standing, and how much of its depth the deepest frame `kept`.
  */
@@ -1018,6 +1029,8 @@ function ground(document, rig, name) {
   const stats = { before, after: before, lift: 0, slide: 0, raise: 0, float: 0, upright: 0, kept: 1 };
   if (before >= FLOOR) return stats;
   let poses;
+  /** The pose of key `key` with the body `extra` metres higher than its correction put it. */
+  let lifted;
   if (REPLANT[name].fore || REPLANT[name].hind) {
     const plants = originals.map((locals) => planting(document, rig, locals, locals, false, true));
     const heights = plants.map((plant) => positionOf(plant.world, rig.joints.pelvis)[1]);
@@ -1040,11 +1053,15 @@ function ground(document, rig, name) {
         plan.map(({ lift, moves, tilt }, key) => lift + extraLift(rig, plants[key], lift, moves, tilt)),
         LIFT.rate,
       );
+      lifted = (key, extra) => {
+        const { moves, tilt } = plan[key];
+        const pose = plants[key].posed(lifts[key] + extra, moves, tilt);
+        return { ...pose, misses: plants[key].missed(pose, moves) };
+      };
       poses = plants.map((plant, key) => {
         const { moves, tilt } = plan[key];
         if (lifts[key] === 0 && !tilt && !Object.values(moves).some((move) => move.some(Boolean))) return { locals: originals[key], world: plant.world, misses: [] };
-        const pose = plant.posed(lifts[key], moves, tilt);
-        return { ...pose, misses: plant.missed(pose, moves) };
+        return lifted(key, 0);
       });
       const moved = plan.flatMap(({ moves }) => Object.values(moves));
       stats.lift = Math.max(...lifts);
@@ -1086,21 +1103,48 @@ function ground(document, rig, name) {
     });
     const shares = envelope(needed.map(({ share }) => share), SHARE_RATE);
     const lifts = envelope(needed.map(({ lift }) => lift), LIFT.rate);
-    poses = originals.map((locals, key) => {
-      if (shares[key] === 0 && lifts[key] === 0) return { locals, world: worldOf(document, locals), misses: [] };
+    lifted = (key, extra) => {
       // How far each paw that stood on the ground in the studio's frame ends above where it stood.
-      const before = worldOf(document, locals);
-      const pose = upright(locals, shares[key], lifts[key]);
+      const before = worldOf(document, originals[key]);
+      const pose = upright(originals[key], shares[key], lifts[key] + extra);
       const misses = PAWS.filter((paw) => positionOf(before, rig.joints[paw])[1] <= rig.ankles[paw] + PLANTED).map((paw) => ({
         above: positionOf(pose.world, rig.joints[paw])[1] - Math.max(rig.ankles[paw], positionOf(before, rig.joints[paw])[1]),
       }));
       return { ...pose, misses };
+    };
+    poses = originals.map((locals, key) => {
+      if (shares[key] === 0 && lifts[key] === 0) return { locals, world: worldOf(document, locals), misses: [] };
+      return lifted(key, 0);
     });
     stats.lift = Math.max(...lifts);
     stats.upright = Math.max(...shares);
     stats.kept = 1 - stats.upright;
   }
-  rekey(document, rig, animation, times, poses.map((pose) => pose.locals));
+  const extras = times.map(() => 0);
+  for (let round = 0; ; round++) {
+    rekey(document, rig, animation, times, poses.map((pose) => pose.locals));
+    const lacking = times.map(() => 0);
+    for (let key = 0; key <= keys; key++) {
+      // A key too: its share of the way back to standing was smoothed with its neighbours', and a leg folded flat
+      // sweeps through the ground on its way back.
+      lacking[key] = Math.max(lacking[key], BETWEEN.aim - lowest(poses[key].world));
+      if (key === keys) break;
+      for (const share of BETWEEN.shares) {
+        const lacks = BETWEEN.aim - lowest(pose(document, animation, (key + share) / KEYS));
+        for (const side of [key, key + 1]) lacking[side] = Math.max(lacking[side], lacks);
+      }
+    }
+    if (!lacking.some((lacks) => lacks > 0)) break;
+    if (round === BETWEEN.rounds) throw new Error(`${name}: still ${Math.max(...lacking)} m into the ground between its keys`);
+    // Each key rises by what it lacks and a little, and its neighbours with it, at most LIFT.rate a key.
+    const wanted = envelope(extras.map((extra, key) => extra + (lacking[key] > 0 ? lacking[key] + 0.0003 : 0)), LIFT.rate);
+    wanted.forEach((extra, key) => {
+      if (extra <= extras[key]) return;
+      extras[key] = extra;
+      poses[key] = lifted(key, extra);
+    });
+  }
+  stats.lift += Math.max(...extras);
   stats.after = Math.min(...poses.map((pose) => lowest(pose.world)));
   stats.float = Math.max(0, ...poses.flatMap((pose) => pose.misses.map((miss) => miss.above)));
   return stats;
@@ -1169,6 +1213,15 @@ async function normalize(folder, id) {
   const document = await io.readBinary(bytes);
   const { joints, problem } = check(document);
   if (problem) return `${id} ${name}: ${problem}`;
+  // The studio's rig records holds of its own since 2026-10, cut from its sit and lie, which go into the ground. The
+  // holds made below from the grounded clips take their place; two clips of one name would play the studio's.
+  for (const hold of HOLDS) {
+    const studioHold = clipOf(document, hold.name);
+    if (!studioHold) continue;
+    for (const channel of studioHold.listChannels()) channel.dispose();
+    for (const sampler of studioHold.listSamplers()) sampler.dispose();
+    studioHold.dispose();
+  }
   const idle = pose(document, clipOf(document, 'idle'), 0);
   if (!facesForward(idle, joints)) return `${id} ${name}: does not face +Z`;
 
@@ -1236,7 +1289,7 @@ async function normalize(folder, id) {
   // The lowest point of every clip as written, on its keys and between them (a hold is one pose).
   const lowest = Object.fromEntries(written.getRoot().listAnimations().map((animation) => [animation.getName(), lowestOf(written, skinning, animation)]));
   for (const [clip, min] of Object.entries(lowest)) {
-    if (min < FLOOR) throw new Error(`${slug}: written ${clip} goes ${min} m into the ground`);
+    if (min < FLOOR) throw new Error(`${slug}: written ${clip} goes ${min} m into the ground (${JSON.stringify(grounded[clip] ?? {})})`);
   }
 
   mkdirSync(modelDir, { recursive: true });

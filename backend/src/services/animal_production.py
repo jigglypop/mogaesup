@@ -37,18 +37,28 @@ PAWS_Y = round(CANVAS * .93)
 MAX_HEIGHT, MAX_WIDTH = round(CANVAS * .84), round(CANVAS * .92)
 # Figure heights within this many pixels already share one scale (alpha edges move by a pixel on resize).
 SCALE_TOLERANCE = 2
-# The face is painted on the front of the head only. A side view that turns it toward the camera puts a
-# second face on the side of the head, and the 3D model fuses the views into extra eyes and mouths.
+# Alpha below this is ground, not figure. A drawn view has pixels at 1-3/255 scattered round the figure (hundreds with
+# gpt-image-2.5, tens of thousands with 2.6), and scaling leaves crumbs of them up to 13/255: nothing to the eye, but
+# matter to whatever reads the alpha as a mask.
+GROUND_ALPHA = 16
+# The face is painted on the front of the head only. Whatever of it a side view shows, the 3D model fuses with the
+# front view: a mouth drawn at the front edge of a profile came out as more mouths beside the real one (six of the
+# first nineteen dogs had a mouth three or four curves wide). So a profile shows no mouth, nose or blush at all, and
+# of the near eye at most a sliver.
 PROFILE = ('The camera is exactly perpendicular to the spine: a true 90-degree profile, not a three-quarter view. '
-           'The head points straight along the body, not turned toward the camera. The face is on the front of the '
-           'head, so it is seen edge-on: the nose and mouth appear only once, on the front silhouette edge, the near '
-           'eye is small and right behind that edge, and the far eye is hidden. The side of the head shows only '
-           'cheek, fur, ear or hood; never paint a whole face (eyes, mouth, blush) on the side of the head. The '
-           'far-side legs are mostly hidden behind the near-side legs.')
+           'The head points straight along the body, not turned toward the camera. The face is on the FRONT of the '
+           'head and looks away from this camera, so it is not seen from here: draw NO mouth line, NO nose mark and '
+           'NO blush anywhere in this view, not even at the front edge of the head (a muzzle that sticks out shows '
+           'only as the outline of that edge). The near eye, if it shows at all, is one thin dark sliver on the very '
+           'front edge; the far eye is hidden. The side of the head shows only cheek, fur, ear or hood. The far-side '
+           'legs are mostly hidden behind the near-side legs.')
 CAMERA = {
     'front': 'Exact orthographic FRONT view: camera straight in front of the animal, at body height. It faces the '
              'viewer squarely, head and body not turned, left and right symmetric. Its own left side appears on '
-             'IMAGE-RIGHT. Both eyes, the nose and the mouth appear once, centred on the front of the head.',
+             'IMAGE-RIGHT. Both eyes, the nose and the mouth appear once, centred on the front of the head. The '
+             'mouth is the one in image 1: ONE small mouth centred under the eyes, the same shape and the same '
+             'width; never widened, never repeated, never continued toward the cheeks, and closed if image 1 shows '
+             'it closed.',
     'left': "Exact orthographic LEFT side profile: camera at the animal's own LEFT side, at body height. The nose "
             f'points IMAGE-LEFT, the tail points IMAGE-RIGHT. Only its left eye is visible. {PROFILE}',
     'back': "Exact orthographic BACK view: camera straight behind the animal, at body height. Its own left side "
@@ -56,8 +66,8 @@ CAMERA = {
             'nose, mouth or other face detail is visible.',
     'right': "Exact orthographic RIGHT side profile: camera at the animal's own RIGHT side, at body height. The nose "
              f'points IMAGE-RIGHT, the tail points IMAGE-LEFT. Only its right eye is visible. {PROFILE} Rotate the '
-             'same model; never mirror the left view: one-sided details (bags, bows, flowers, markings) stay on '
-             'their true side and are hidden when on the far side.',
+             "same model; never mirror the left view: one-sided details (bags, bows, flowers, a scarf's loose end, "
+             'markings) stay on their true side and are hidden when on the far side.',
 }
 # No pose_mode: a quadruped is generated in its four-legged stance, never a humanoid T/A-pose.
 MESHY_OPTIONS = {'ai_model': 'meshy-7', 'should_texture': True, 'enable_pbr': True, 'should_remesh': True,
@@ -90,16 +100,32 @@ class StepBlocked(Exception):
     """A paid request's acceptance is uncertain; nothing is sent again automatically."""
 
 
-def view_prompt(design, view, earlier, note):
+# How a view is rendered. A model is made from plush views: an outline drawn round a figure is baked into the model's
+# texture as a dark line, so a picture drawn as line art is still rendered as the plush toy it shows. `original` keeps
+# the picture's own rendering, for looking at a turnaround in the style it was drawn in.
+STYLE = {
+    'plush': 'Rendered as a soft plush toy, the way a 3D model of it looks: fluffy felt-like fur with gentle, even '
+             "shading, in the original's colours. No drawn outlines and no line art round the figure or its parts, "
+             'however the original is drawn. Eyes, mouth and blush are flat marks on the face, as in the original. '
+             'A clean, readable silhouette.',
+    'original': 'Same illustration style as the original, with a clean, readable silhouette.',
+}
+
+
+def view_prompt(design, view, earlier, note, style='plush'):
     roles = ['Image 1: original character art (appearance reference only; ignore its pose, held items, name label '
              'and background).']
     roles += [f'Image {index + 2}: ACCEPTED {name.upper()} VIEW of the same model. Match its design exactly, but '
               'not its camera angle.' for index, name in enumerate(earlier)]
     worn, held = design.get('worn'), design.get('held')
     parts = [
-        'Turnaround view for 3D modeling of ONE cute chibi animal character.', *roles,
+        # Given the views drawn so far as references, the model sometimes answers with a sheet of all of them.
+        'One view of a turnaround for 3D modeling of ONE cute chibi animal character: this image shows the character '
+        'exactly once, from one camera; never a sheet, a grid or a collage of several views.', *roles,
         'Keep the identity exactly: the same face, fur colours, markings, ear shape, costume and worn accessories'
-        + (f': {worn}.' if worn else '.') + ' Eyes open with the same happy expression.',
+        # A wink in the picture would stay on the model for good.
+        + (f': {worn}.' if worn else '.') + ' Both eyes are open, round and the same size, even where the original '
+        'winks or closes one; otherwise the same happy expression.',
         'Pose: standing on all four legs in a neutral stance: body horizontal, four short legs straight down and '
         'slightly apart, all four paws flat on the ground, clearly visible and separated, head level and pointing '
         'the same way as the body, tail visible. Keep the chibi proportions: large head, small round body, short '
@@ -108,8 +134,8 @@ def view_prompt(design, view, earlier, note):
         CAMERA[view],
         'Full body centred with margin, nothing cropped. The paws rest on the same horizontal line and the model has '
         'the same size in every view. Transparent background, soft even lighting, no cast shadow, no ground, no added '
-        'text, no name label, no background decorations. Same soft plush illustration style as the original, with a '
-        'clean, readable silhouette.',
+        'text, no name label, no background decorations.',
+        STYLE[style],
     ]
     if note:
         parts.append(f'Correction requested for this view: {note}')
@@ -144,13 +170,15 @@ def common_height(figures, kept=(), anchor=None):
 
 
 def align_view(content, height):
-    """The figure at `height` (the common height of every view), paws on one line, centred on a square canvas."""
+    """The figure at `height` (the common height of every view), paws on one line, centred on a square canvas whose
+    ground is empty: what is fainter than GROUND_ALPHA is cleared."""
     figure = _figure(content)
     height = min(height, fit_height(figure))
     resized = figure.resize((max(1, round(figure.width * height / figure.height)), max(1, round(height))),
                             Image.Resampling.LANCZOS)
     canvas = Image.new('RGBA', (CANVAS, CANVAS), (0, 0, 0, 0))
     canvas.alpha_composite(resized, ((CANVAS - resized.width) // 2, PAWS_Y - resized.height))
+    canvas.paste((0, 0, 0, 0), mask=canvas.getchannel('A').point(lambda value: 255 if value < GROUND_ALPHA else 0))
     output = io.BytesIO()
     canvas.save(output, format='PNG')
     return output.getvalue()

@@ -438,3 +438,43 @@ def test_the_rig_script_records_every_clip_the_stage_keeps():
     assert set(recorded) == set(animal_production.CLIPS)
     # Two seconds of sitting and three of lying at 24 fps, each looping back to its first frame.
     assert (recorded['sit_hold'], recorded['lie_hold']) == ('48', '72')
+
+
+def test_an_aligned_view_stands_on_an_empty_ground():
+    """A drawn view has pixels at a few 255ths of alpha scattered round the figure. None of them is in the view a
+    model is made from, and the figure's own soft edge is."""
+    drawn = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+    drawn.paste((230, 150, 80, 255), (48, 128, 208, 208))    # body
+    drawn.paste((230, 150, 80, 255), (96, 48, 160, 128))     # head: the figure's box has empty corners beside it
+    drawn.paste((230, 150, 80, 120), (160, 60, 162, 120))    # a soft edge of the head
+    for x, y in ((60, 60), (200, 70), (52, 100)):
+        drawn.putpixel((x, y), (255, 0, 0, 3))               # in the corners, where cropping to the figure keeps them
+    content = io.BytesIO()
+    drawn.save(content, format='PNG')
+    aligned = Image.open(io.BytesIO(animal_production.align_view(content.getvalue(), 400))).convert('RGBA')
+    alphas = {alpha for _, (_, _, _, alpha) in aligned.getcolors(maxcolors=1 << 20)}
+    assert 255 in alphas and any(animal_production.GROUND_ALPHA <= alpha < 255 for alpha in alphas)
+    assert not any(0 < alpha < animal_production.GROUND_ALPHA for alpha in alphas)
+    # What is cleared is cleared whole: no colour is left under an alpha of zero.
+    assert {colour for _, colour in aligned.getcolors(maxcolors=1 << 20) if colour[3] == 0} == {(0, 0, 0, 0)}
+    # Without the clearing the same view keeps its stray pixels, so this test is about them.
+    kept = animal_production._figure(content.getvalue())
+    assert any(0 < alpha < animal_production.GROUND_ALPHA for _, (_, _, _, alpha) in kept.getcolors(maxcolors=1 << 20))
+
+
+def test_a_profile_view_is_asked_for_without_a_mouth_and_the_front_view_with_one():
+    """Whatever of the face a profile shows, the 3D model fuses with the front view: dogs came out with a mouth three
+    and four curves wide. A profile is asked for with no mouth, nose or blush, and the front with the one mouth."""
+    views = animal_production.VIEWS
+    for view in ('left', 'right'):
+        prompt = animal_production.view_prompt({}, view, list(views[:views.index(view)]), '')
+        assert 'NO mouth line, NO nose mark and NO blush' in prompt
+        assert 'mouth appear only once' not in prompt
+    front = animal_production.view_prompt({}, 'front', [], '')
+    assert 'ONE small mouth centred under the eyes' in front
+    assert 'never widened, never repeated' in front
+    assert 'Both eyes are open, round and the same size, even where the original winks' in front
+    assert 'no eye, nose, mouth' in animal_production.view_prompt({}, 'back', ['front', 'left'], '')
+    # Rendered as the plush toy a model is made from, whatever the picture is drawn like.
+    assert 'No drawn outlines and no line art' in front
+    assert 'Same illustration style as the original' in animal_production.view_prompt({}, 'front', [], '', 'original')
