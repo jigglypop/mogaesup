@@ -58,13 +58,33 @@ import { adaptGlbRig, applyPhenotypeToGlbRig } from '../petRig';
 import { type GeneticShaderUniforms } from '../geneticShader';
 import {
   clampPetToIsland,
+  computeStandoffTarget,
   flyPetHeadingToYaw,
   flyPetToIslandWorld,
   islandWorldToFlyPet,
+  separateFromCircle,
   steerAroundRects,
   type IslandRoamLimits,
   type IslandYardBounds,
 } from '../islandBridge';
+import {
+  bindTorusRoleFiller,
+  classifyUtteranceIntent,
+  converseWithIslandPet,
+  encodeTorusCoord,
+  normalizeKoreanStem,
+  torusMatchScore,
+  unbindTorusRole,
+} from '../petCortexLexicon';
+import {
+  addCompanionToRoster,
+  applyAppearanceInRoster,
+  buildMountedIslandPets,
+  emptyIslandRoster,
+  getPetCatalog,
+  registerCustomPetModel,
+  removeCompanionFromRoster,
+} from '../petRoster';
 import { FlyPet, initSync } from '../pkg/flypet_wasm';
 import {
   AVIAN_BONES,
@@ -2028,5 +2048,197 @@ describe('flypet-wasm JS/TS runtime, multi-island manager & UI', () => {
 
     await plainView.unmount();
     flyPetManager.release('plain-island', 'pet-plain');
+  });
+
+  it('enforces owner personal space, responsive "맘마" food cues, Gear-Torus language cortex, extensible multi-pet roster & full FlyPet panel', async () => {
+    // 1. Owner-pet non-overlap geometry (never overlaps player avatar even when starting on top of player)
+    const [sx, sz] = separateFromCircle(2.0, 3.0, 2.0, 3.0, 1.05, 0.5);
+    expect(Math.hypot(sx - 2.0, sz - 3.0)).toBeCloseTo(1.05, 4);
+    const [sx2, sz2] = separateFromCircle(2.2, 3.1, 2.0, 3.0, 1.05);
+    expect(Math.hypot(sx2 - 2.0, sz2 - 3.0)).toBeGreaterThanOrEqual(1.049);
+    const [tx, tz] = computeStandoffTarget(5.0, 3.0, 2.0, 3.0, 1.32);
+    expect(tx).toBeCloseTo(3.32, 4);
+    expect(tz).toBeCloseTo(3.0, 4);
+
+    // 2. Pure-integer 6-prime torus role-filler binding & Korean stem normalization
+    const role = encodeTorusCoord('ROLE:SUBJECT');
+    const filler = encodeTorusCoord('사과');
+    const bound = bindTorusRoleFiller(role, filler);
+    const unbound = unbindTorusRole(bound, role);
+    expect(torusMatchScore(unbound, filler)).toBe(6);
+    expect(normalizeKoreanStem('맘마를')).toBe('맘마');
+    expect(normalizeKoreanStem('맘마줘!')).toBe('맘마');
+    expect(normalizeKoreanStem('산책가자')).toBe('산책');
+    expect(classifyUtteranceIntent('맘마 먹자!').kind).toBe('food');
+    expect(classifyUtteranceIntent('내 이름은 동현이야').kind).toBe('owner_name_teach');
+    expect(classifyUtteranceIntent('사과는 과일이야').kind).toBe('fact_teach');
+
+    // 3. Responsive "맘마" cue (empty bowl vs filled bowl) + fact learning/recall via converseWithIslandPet
+    flyPetManager.acquire('cortex-island', 'pet-1', { preset: 'dog', displayName: '소금' });
+    flyPetManager.step('cortex-island', 'pet-1', { dt: 0.05, ownerX: 0, ownerY: 0, userIdHash: 1 });
+    flyPetManager.setHunger('cortex-island', 'pet-1', 0.08); // low hunger initially
+
+    const emptyFoodRes = await converseWithIslandPet({
+      islandId: 'cortex-island',
+      petId: 'pet-1',
+      species: 'dog',
+      petName: '소금',
+      utterance: '맘마!',
+      langMode: 'broca',
+      isOwner: true,
+      userId: 'u-1',
+    });
+    expect(emptyFoodRes?.intent.kind).toBe('food');
+    expect(emptyFoodRes?.reply.text).toContain('맘마');
+    expect(emptyFoodRes?.reply.text).toContain('비어');
+    const cueAfterEmpty = flyPetManager.getFoodCueState('cortex-island', 'pet-1');
+    expect(cueAfterEmpty.fillSeq).toBeGreaterThanOrEqual(1);
+    expect(cueAfterEmpty.cueActive).toBe(true);
+
+    // Fill bowl preserving coords & say "맘마 먹자!" -> boosts appetite & joyfully announces eating!
+    flyPetManager.fillFoodBowlPreservingCoords('cortex-island', 'pet-1', 1.0, { stimulateAppetite: true });
+    const fullFoodRes = await converseWithIslandPet({
+      islandId: 'cortex-island',
+      petId: 'pet-1',
+      species: 'dog',
+      petName: '소금',
+      utterance: '맘마 먹자!',
+      langMode: 'broca',
+      isOwner: true,
+      userId: 'u-1',
+    });
+    expect(fullFoodRes?.reply.text).toContain('맘마');
+    expect(fullFoodRes?.snapshot?.hunger).toBeGreaterThanOrEqual(0.24);
+    expect(fullFoodRes?.snapshot?.food_amount).toBeGreaterThan(0.5);
+
+    // Teach multi-clause owner name & rich factual association in UNRESTRICTED PURE-BRAIN mode, then verify full recall
+    const multiLearn = await converseWithIslandPet({
+      islandId: 'cortex-island',
+      petId: 'pet-1',
+      species: 'dog',
+      petName: '소금',
+      utterance: '내 이름은 동현이야. 사과는 빨갛고 달콤한 가을 과일이야',
+      langMode: 'pure',
+      isOwner: true,
+      userId: 'u-1',
+    });
+    expect(multiLearn?.reply.source).toBe('pure');
+    expect(multiLearn?.reply.text).toContain('동현');
+    expect(multiLearn?.reply.text).toContain('빨갛고 달콤한 가을 과일');
+    expect(multiLearn?.reply.text.length).toBeGreaterThan(35);
+
+    const recallOwner = await converseWithIslandPet({
+      islandId: 'cortex-island',
+      petId: 'pet-1',
+      species: 'dog',
+      petName: '소금',
+      utterance: '내 이름이 뭐야?',
+      langMode: 'pure',
+      isOwner: true,
+      userId: 'u-1',
+    });
+    expect(recallOwner?.reply.source).toBe('pure');
+    expect(recallOwner?.reply.text).toContain('동현');
+
+    const recallFact = await converseWithIslandPet({
+      islandId: 'cortex-island',
+      petId: 'pet-1',
+      species: 'dog',
+      petName: '소금',
+      utterance: '사과가 뭐야?',
+      langMode: 'pure',
+      isOwner: true,
+      userId: 'u-1',
+    });
+    expect(recallFact?.reply.source).toBe('pure');
+    expect(recallFact?.reply.text).toContain('사과는 빨갛고 달콤한 가을 과일');
+
+    // Pure-brain neuro-introspection explains why it won't eat when bladder is high!
+    flyPetManager.setBladder('cortex-island', 'pet-1', 0.82);
+    const whyReply = await converseWithIslandPet({
+      islandId: 'cortex-island',
+      petId: 'pet-1',
+      species: 'dog',
+      petName: '소금',
+      utterance: '지금 왜 밥 안 먹어?',
+      langMode: 'pure',
+      isOwner: true,
+      userId: 'u-1',
+    });
+    expect(whyReply?.reply.source).toBe('pure');
+    expect(whyReply?.reply.text).toContain('배변');
+    expect(whyReply?.reply.text).not.toContain('초파리');
+
+    // 4. Dogs-only extensible multi-pet catalog (19 shipped dog breeds + custom .glb registration + multi-dog roster)
+    const builtin = getPetCatalog();
+    expect(builtin.length).toBe(19);
+    expect(builtin.every((c) => c.species === 'dog')).toBe(true);
+
+    const custom = registerCustomPetModel({
+      name: '북극여우강아지',
+      species: 'dog',
+      modelUrl: '/gltf/pets/custom-fox.glb',
+    });
+    expect(getPetCatalog().some((c) => c.slug === custom.slug)).toBe(true);
+
+    let roster = emptyIslandRoster();
+    const corgiEntry = builtin.find((c) => c.slug === 'welsh-corgi')!;
+    const pomEntry = builtin.find((c) => c.slug === 'pomeranian')!;
+    roster = addCompanionToRoster('cortex-island', roster, { entry: corgiEntry, name: '코기' }).roster;
+    roster = addCompanionToRoster('cortex-island', roster, { entry: pomEntry, name: '포메' }).roster;
+    expect(roster.companions).toHaveLength(2);
+    roster = applyAppearanceInRoster('cortex-island', roster, 'primary-1', true, custom);
+    const mounted = buildMountedIslandPets(
+      {
+        id: 'primary-1',
+        name: '소금',
+        breed: '시바견',
+        species: 'dog',
+        modelUrl: '/gltf/pets/shiba-inu.glb',
+        thumbnailUrl: null,
+        emoji: '🐶',
+        fedToday: false,
+        pattedToday: false,
+        careDays: 3,
+      },
+      roster,
+    );
+    expect(mounted).toHaveLength(3);
+    expect(mounted[0]!.modelUrl).toBe('/gltf/pets/custom-fox.glb');
+    roster = removeCompanionFromRoster('cortex-island', roster, roster.companions[0]!.id);
+    expect(roster.companions).toHaveLength(1);
+
+    // 5. Full island panel mode exposes 2 clean sub-tabs (교감·대화 & 유전자·관리) — NO hunger/bladder sliders, NO X-Ray!
+    const fullView = await mount(
+      <FlyPetConnectomeControls
+        islandId="cortex-island"
+        petId="pet-1"
+        breed="시바견"
+        species="dog"
+        petName="소금"
+        userId="u-1"
+        defaultLangMode="pure"
+        fullPanel
+      />,
+    );
+    expect(fullView.container.querySelector('[data-flypet-metrics]')).not.toBeNull();
+    expect(fullView.container.querySelector('[data-flypet-extra="absent"]')).not.toBeNull();
+    expect(fullView.container.querySelector('[data-quick-phrase="맘마"]')).not.toBeNull();
+    expect(fullView.container.querySelector('[data-pet-subtab="care"]')).toBeNull();
+    expect(fullView.container.querySelector('[data-pet-subtab="xray"]')).toBeNull();
+    expect(fullView.container.querySelector('[aria-label="배고픔 수치"]')).toBeNull();
+    expect(fullView.container.querySelector('[aria-label="배변 수치"]')).toBeNull();
+    expect(fullView.container.querySelector('.flypet-brain-overlay')).toBeNull();
+
+    // Switch to 유전자·관리 tab -> genetics + manual save + reset exist
+    await act(async () => {
+      fullView.container.querySelector<HTMLButtonElement>('[data-pet-subtab="genetics"]')!.click();
+    });
+    expect(fullView.container.querySelector('[data-embed-genetics]')).not.toBeNull();
+    expect(fullView.container.querySelector('[data-flypet-save]')).not.toBeNull();
+    expect(fullView.container.querySelector('[data-flypet-reset]')).not.toBeNull();
+
+    await fullView.unmount();
+    flyPetManager.release('cortex-island', 'pet-1');
   });
 });

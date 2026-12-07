@@ -199,41 +199,49 @@ describe('섬 화면', () => {
     expect(button(own.container, '물 주기')?.disabled).toBe(true);
     expect(own.container.textContent).toContain('새싹');
 
-    // 펫은 독립된 '펫' 탭에서 입양하고 돌본다.
-    await act(async () => link(own.container, '펫')!.click());
+    // 펫은 좌측 독립 '펫' 탭과 좌측 슬라이드 패널에서 입양하고 돌본다.
+    const leftPetTab = own.container.querySelector<HTMLButtonElement>('[data-pet-tab]')!;
+    expect(leftPetTab).not.toBeNull();
+    await act(async () => leftPetTab.click());
     await settle();
-    expect(where(own.container)).toBe('/@sol?view=pet');
-    await type(own.container.querySelector<HTMLInputElement>('[aria-label="이름"]')!, '소금');
+    const petPanel = own.container.querySelector<HTMLElement>('.mg-saju-pet-panel')!;
+    expect(petPanel.hidden).toBe(false);
+    await type(petPanel.querySelector<HTMLInputElement>('[aria-label="이름"]')!, '소금');
     for (const label of ['입양하기', '먹이 주기', '쓰다듬기']) {
-      await act(async () => button(own.container, label)!.click());
+      await act(async () => button(petPanel, label)!.click());
       await settle();
     }
     expect(api.adopt).toHaveBeenCalledWith({ expectedOwnerId: sol.id, name: '소금', breedId: 'shiba-inu', home: { x: 0, z: 0 } });
     expect(change).toHaveBeenCalledWith(sol.id, { action: 'feed', petId: 'pet-a' });
     expect(change).toHaveBeenCalledWith(sol.id, { action: 'pat', petId: 'pet-a' });
-    expect(button(own.container, '먹이 주기')?.disabled).toBe(true);
+    expect(button(petPanel, '먹이 주기')?.disabled).toBe(true);
     expect(garden()).toEqual(saved);
-    await act(async () => own.container.querySelector<HTMLButtonElement>('.mg-saju-panel-close')!.click());
+    await act(async () => own.container.querySelector<HTMLButtonElement>('.mg-saju-pet-panel-close')!.click());
+    expect(petPanel.hidden).toBe(true);
     expect(garden().pet?.modelUrl).toBe(breed.modelUrl);
     await own.unmount();
     auth = { status: 'signedIn', user: noeul };
     const guest = await open('/@sol?view=pet');
-    expect(guest.container.querySelector('.mg-saju-care')?.textContent).toContain('소금');
+    const guestPetPanel = guest.container.querySelector<HTMLElement>('.mg-saju-pet-panel')!;
+    expect(guestPetPanel.hidden).toBe(false);
+    expect(guestPetPanel.textContent).toContain('소금');
     expect(button(guest.container, '물 주기')).toBeUndefined();
-    expect(button(guest.container, '먹이 주기')).toBeUndefined();
-    expect(guest.container.querySelector('[data-pet-manage]')).toBeNull();
-    expect(guest.container.querySelector('[data-pet-rename]')).toBeNull();
-    expect(guest.container.querySelector('[data-genetics-toggle]')).toBeNull();
-    expect(guest.container.querySelector('[data-flypet-clicker="reward"]')).toBeNull();
+    expect(button(guestPetPanel, '먹이 주기')).toBeUndefined();
+    expect(guestPetPanel.querySelector('[data-pet-manage]')).toBeNull();
+    expect(guestPetPanel.querySelector('[data-pet-rename]')).toBeNull();
+    expect(guestPetPanel.querySelector('[data-genetics-toggle]')).toBeNull();
+    expect(guestPetPanel.querySelector('[data-flypet-clicker="reward"]')).toBeNull();
+    expect(guestPetPanel.querySelector('[data-pet-mount-toggle]')).toBeNull();
     expect(garden().plant?.wateredDays).toBe(1);
     await guest.unmount();
   });
 
-  it('내 섬에서 독립 펫 탭으로 입양·부르기 모션·이름 변경·동료 펫 초대·떠나보내기를 수행한다', async () => {
+  it('좌측 펫 패널에서 강아지 전용 입양·부르기 모션·이름 변경·다른 강아지 탑재·동료 초대를 수행하며 고양이/새·배고픔/배변 조절·뇌 X-Ray·떠나보내기는 노출하지 않는다', async () => {
     const nextDayAt = new Date(Date.now() + 3600_000).toISOString();
     let saved: HomeCare = { nextDayAt, pet: null, plant: null, lastHarvest: null };
     const breeds = [
       { id: 'shiba-inu', species: 'dog' as const, label: '시바견', emoji: '🐶', modelUrl: '/gltf/pets/shiba-inu.glb', thumbnailUrl: null },
+      { id: 'bichon-frise', species: 'dog' as const, label: '비숑 프리제', emoji: '🐶', modelUrl: '/gltf/pets/bichon-frise.glb', thumbnailUrl: null },
       { id: 'cheese-tabby', species: 'cat' as const, label: '치즈태비', emoji: '🐱', modelUrl: '/gltf/pets/cheese-tabby.glb', thumbnailUrl: null },
       { id: 'sparrow', species: 'bird' as const, label: '참새', emoji: '🐦', modelUrl: '/gltf/pets/sparrow.glb', thumbnailUrl: null },
     ];
@@ -244,7 +252,7 @@ describe('섬 화면', () => {
       saved = {
         ...saved,
         pet: {
-          id: 'pet-cat-1',
+          id: 'pet-dog-1',
           name,
           breed: picked.label,
           species: picked.species,
@@ -262,14 +270,18 @@ describe('섬 화면', () => {
       saved = { ...saved, pet: { ...saved.pet!, name } };
       return { pet: saved.pet };
     });
-    api.releasePet.mockImplementation(async () => {
-      saved = { ...saved, pet: null };
-    });
     const gardenProps = () => {
       const layer = stage.props?.decor;
       if (!isValidElement<{ children: ReactNode }>(layer)) throw new Error('마당 레이어 없음');
       for (const node of Children.toArray(layer.props.children)) {
-        if (isValidElement<{ care: HomeCare; peerPets?: ReadonlyArray<{ id: string; species?: string; primarchId?: number }> }>(node) && node.type === CareGarden) {
+        if (
+          isValidElement<{
+            care: HomeCare;
+            mountedPets?: ReadonlyArray<{ id: string; name: string; species?: string }>;
+            peerPets?: ReadonlyArray<{ id: string; species?: string; primarchId?: number }>;
+          }>(node) &&
+          node.type === CareGarden
+        ) {
           return node.props;
         }
       }
@@ -287,52 +299,84 @@ describe('섬 화면', () => {
     };
 
     const own = await open('/@sol?view=pet');
-    expect(menu(own.container)).toEqual(['홈 /@sol', '펫* /@sol?view=pet', '사주보기 /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을 /@sol/village']);
+    // 펫 탭은 우측 메뉴에서 빠져 좌측 독립 패널(.mg-saju-pet-panel)로 분리됐다.
+    expect(menu(own.container)).toEqual(['홈* /@sol', '사주보기 /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을 /@sol/village']);
+    const petPanel = own.container.querySelector<HTMLElement>('.mg-saju-pet-panel')!;
+    expect(petPanel).not.toBeNull();
+    expect(petPanel.hidden).toBe(false);
+    expect(own.container.querySelector('.mg-saju-world')?.classList.contains('has-pet-panel')).toBe(true);
     // Trimmed bottom dock: no redundant pet shortcut and no call button until a pet is adopted.
     expect(own.container.querySelector('[data-dock-pet]')).toBeNull();
     expect(own.container.querySelector('[data-dock-call]')).toBeNull();
 
-    // Switch species tab to 고양이 and adopt 치즈태비
-    await act(async () => button(own.container, '고양이')!.click());
-    await type(own.container.querySelector<HTMLInputElement>('[aria-label="이름"]')!, '치즈');
-    await act(async () => button(own.container, '입양하기')!.click());
+    // Dogs only: cats & birds are filtered out of adoption choices
+    expect(button(petPanel, '고양이')).toBeUndefined();
+    expect(button(petPanel, '새')).toBeUndefined();
+    expect(petPanel.textContent).not.toContain('치즈태비');
+    expect(petPanel.textContent).not.toContain('참새');
+
+    // Adopt 비숑 프리제
+    const bichonBtn = Array.from(petPanel.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((el) =>
+      el.textContent?.includes('비숑 프리제'),
+    )!;
+    await act(async () => bichonBtn.click());
+    await type(petPanel.querySelector<HTMLInputElement>('[aria-label="이름"]')!, '구름');
+    await act(async () => button(petPanel, '입양하기')!.click());
     await settle();
-    expect(api.adopt).toHaveBeenCalledWith({ expectedOwnerId: sol.id, name: '치즈', breedId: 'cheese-tabby', home: { x: 0, z: 0 } });
+    expect(api.adopt).toHaveBeenCalledWith({ expectedOwnerId: sol.id, name: '구름', breedId: 'bichon-frise', home: { x: 0, z: 0 } });
     // Compact quick-call button appears on the dock once adopted.
     expect(own.container.querySelector('[data-dock-call]')?.textContent).toContain('부르기');
 
     // Pressing 부르기 triggers owner avatar call motion (wave + face + golden ripple + speech balloon).
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-flypet-action="1"]')!.click());
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-flypet-action="1"]')!.click());
     await settle();
     const wp = walkersProps();
     expect(wp.control.current.asked?.action).toBe('wave');
     expect(wp.control.current.callPulseAt).toBeGreaterThan(0);
     expect(wp.control.current.face).not.toBeNull();
-    expect(wp.room.said.get(SELF)?.text).toBe('치즈, 이리 와!');
+    expect(wp.room.said.get(SELF)?.text).toBe('구름, 이리 와!');
 
-    // Open 관리 drawer and rename pet inline
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-manage]')!.click());
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-rename]')!.click());
-    await type(own.container.querySelector<HTMLInputElement>('[aria-label="새 이름"]')!, '망고');
-    await act(async () => button(own.container, '저장')!.click());
+    // Open 관리 drawer: rename pet inline and confirm "떠나보내기" is completely absent!
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-pet-manage]')!.click());
+    expect(petPanel.querySelector('[data-pet-release]')).toBeNull();
+    expect(petPanel.textContent).not.toContain('떠나보내기');
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-pet-rename]')!.click());
+    await type(petPanel.querySelector<HTMLInputElement>('[aria-label="새 이름"]')!, '망고');
+    await act(async () => button(petPanel, '저장')!.click());
     await settle();
-    expect(api.updatePet).toHaveBeenCalledWith({ name: '망고', expectedOwnerId: sol.id, petId: 'pet-cat-1' });
-    expect(own.container.querySelector('.mg-saju-care')?.textContent).toContain('망고');
+    expect(api.updatePet).toHaveBeenCalledWith({ name: '망고', expectedOwnerId: sol.id, petId: 'pet-dog-1' });
+    expect(petPanel.textContent).toContain('망고');
 
-    // Open genetics drawer and invite an island peer pet into CareGarden
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-genetics-toggle]')!.click());
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-island-peer-toggle]')!.click());
+    // Streamlined 2-tab island pet panel: 교감·대화 & 유전자·관리 only (no manual hunger/bladder sliders, no X-Ray!)
+    expect(petPanel.querySelector('[data-pet-subtab="interact"]')).not.toBeNull();
+    expect(petPanel.querySelector('[data-pet-subtab="genetics"]')).not.toBeNull();
+    expect(petPanel.querySelector('[data-pet-subtab="care"]')).toBeNull();
+    expect(petPanel.querySelector('[data-pet-subtab="xray"]')).toBeNull();
+    expect(petPanel.querySelector('[aria-label="배고픔 수치"]')).toBeNull();
+    expect(petPanel.querySelector('[aria-label="배변 수치"]')).toBeNull();
+    expect(petPanel.querySelector('[data-lang-mode="pure"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(petPanel.querySelector('[data-flypet-extra="absent"]')).not.toBeNull();
+    expect(petPanel.querySelector('[data-stage5-toggle]')).not.toBeNull();
+
+    // Open 유전자·관리 sub-tab and invite an island peer dog into CareGarden
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-genetics-toggle]')!.click());
+    expect(petPanel.querySelector('[data-flypet-save]')).not.toBeNull();
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-island-peer-toggle]')!.click());
     await settle();
     expect(gardenProps().peerPets).toHaveLength(1);
-    expect(gardenProps().peerPets?.[0]?.species).toBe('cat');
+    expect(gardenProps().peerPets?.[0]?.species).toBe('dog');
 
-    // Release pet with confirmation -> returns to adoption form and hides dock call button
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-manage]')!.click());
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-release]')!.click());
-    await act(async () => own.container.querySelector<HTMLButtonElement>('[data-pet-release-submit]')!.click());
+    // Mount an additional dog (웰시 코기) via "+ 다른 펫" drawer -> 2 live dogs roaming CareGarden!
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-pet-mount-toggle]')!.click());
+    expect(petPanel.querySelector('[data-mount-species="cat"]')).toBeNull();
+    expect(petPanel.querySelector('[data-mount-species="bird"]')).toBeNull();
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-catalog-slug="welsh-corgi"]')!.click());
+    await type(petPanel.querySelector<HTMLInputElement>('[aria-label="추가할 펫 이름"]')!, '코기');
+    await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-mount-add-btn]')!.click());
     await settle();
-    expect(api.releasePet).toHaveBeenCalledWith({ expectedOwnerId: sol.id, petId: 'pet-cat-1' });
-    expect(own.container.querySelector('[data-dock-call]')).toBeNull();
+    expect(gardenProps().mountedPets).toHaveLength(2);
+    expect(gardenProps().mountedPets?.map((p) => p.name)).toEqual(['망고', '코기']);
+    expect(petPanel.querySelector('[data-pet-roster]')?.textContent).toContain('코기');
     await own.unmount();
   });
 
@@ -469,7 +513,8 @@ describe('섬 화면', () => {
     expect(container.querySelector('.mg-saju-form')).toBeNull();
     expect(container.querySelector('.mg-saju-badge')?.textContent).toBe('곧게 뻗는 큰 나무 같은 갑목(甲木) 일간');
     expect(stage.props?.focus).toBe('sol');
-    expect(menu(container)).toEqual(['홈* /@sol', '펫 /@sol?view=pet', '사주보기 /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을 /@sol/village']);
+    expect(menu(container)).toEqual(['홈* /@sol', '사주보기 /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을 /@sol/village']);
+    expect(container.querySelector('[data-pet-tab]')).not.toBeNull();
     await unmount();
   });
 
@@ -510,13 +555,13 @@ describe('섬 화면', () => {
 
   it('사주보기와 마을은 같은 틀 안에서 열린다', async () => {
     const chart = await open('/@sol?view=chart');
-    expect(menu(chart.container)).toEqual(['홈 /@sol', '펫 /@sol?view=pet', '사주보기* /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을 /@sol/village']);
+    expect(menu(chart.container)).toEqual(['홈 /@sol', '사주보기* /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을 /@sol/village']);
     expect(chart.container.querySelector('.mg-saju-pillars')).not.toBeNull();
     expect(chart.container.querySelector('.guestbook')).toBeNull();
     await chart.unmount();
 
     const village = await open('/@sol/village');
-    expect(menu(village.container)).toEqual(['홈 /@sol', '펫 /@sol?view=pet', '사주보기 /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을* /@sol/village']);
+    expect(menu(village.container)).toEqual(['홈 /@sol', '사주보기 /@sol?view=chart', '자미두수 /@sol?view=ziwei', '마을* /@sol/village']);
     expect(stage.props?.focus).toBeNull();
     expect(stage.props!.frame.halfWidth).toBeGreaterThan(alone().halfWidth);
     expect(pins(village.container)).toEqual(['sol /@sol 솔내 집', 'bori /@bori 보리', 'noeul /@noeul 노을']);
@@ -711,7 +756,7 @@ describe('섬 화면', () => {
   it('탭을 바꾸면 패널은 처음부터 보여 준다', async () => {
     const { container, unmount } = await open('/@sol');
     const side = container.querySelector<HTMLElement>('.mg-saju-side')!;
-    for (const tab of ['펫', '사주보기', '자미두수', '홈', '마을']) {
+    for (const tab of ['사주보기', '자미두수', '홈', '마을']) {
       side.scrollTop = 120;
       await act(async () => link(container, tab)!.click());
       await settle();
@@ -725,7 +770,7 @@ describe('섬 화면', () => {
 
   it('자미두수는 같은 틀 안에서 명반을 열고, 그 탭에서만 패널을 넓힌다', async () => {
     const { container, unmount } = await open('/@sol?view=ziwei');
-    expect(menu(container)).toEqual(['홈 /@sol', '펫 /@sol?view=pet', '사주보기 /@sol?view=chart', '자미두수* /@sol?view=ziwei', '마을 /@sol/village']);
+    expect(menu(container)).toEqual(['홈 /@sol', '사주보기 /@sol?view=chart', '자미두수* /@sol?view=ziwei', '마을 /@sol/village']);
     expect(container.querySelector('.mg-saju-side [aria-label="자미두수 명반"]')).not.toBeNull();
     const world = container.querySelector('.mg-saju-world')!;
     const widen = () => container.querySelector<HTMLButtonElement>('.mg-saju-panel-roomy');

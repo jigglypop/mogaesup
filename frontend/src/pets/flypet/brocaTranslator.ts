@@ -281,7 +281,7 @@ export function buildBrocaInput(
     wtaWinner,
     isSleeping: snap.is_sleeping,
     heardWord: (opts.heardWord ?? snap.heard_word ?? '').trim(),
-    ownerUtterance: (opts.ownerUtterance ?? '').trim().slice(0, 64),
+    ownerUtterance: (opts.ownerUtterance ?? '').trim().slice(0, 240),
     matchedSlot,
     learnedVocab,
     languageStage,
@@ -339,7 +339,8 @@ export function translatePure(input: BrocaSnapshotInput): BrocaTranslation {
   }
   if (input.sezActive) {
     const eatSound = sp.rigType === 'avian' ? '콕콕!' : '냠냠!';
-    return { text: eatSound, mode: 'pure', source: 'pure', languageStage: stage };
+    const text = input.matchedSlot && input.heardWord ? `${eatSound} ${input.heardWord}!` : eatSound;
+    return { text, mode: 'pure', source: 'pure', languageStage: stage };
   }
   if (input.matchedSlot && input.heardWord) {
     return {

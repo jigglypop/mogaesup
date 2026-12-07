@@ -1,0 +1,17 @@
+[package]
+name = "gear-cortex"
+version = "0.3.0"
+edition = "2021"
+description = "Gear16/Ch24 pure-integer unified cognitive kernel (language, reasoning, and tool interface)"
+
+[lib]
+name = "gear_cortex"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gear-cortex"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

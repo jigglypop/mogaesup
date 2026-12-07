@@ -17,6 +17,7 @@
    a column and `--mg-side` how wide it is now (the 명반 widens it). */
 .mg-saju-world {
   --mg-column: 392px;
+  --mg-pet-column: 372px;
   --mg-side: var(--mg-column);
   position: fixed;
   inset: 0;
@@ -40,7 +41,7 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-world .mg-topbar-left { flex: 0 1 auto; }
 .mg-saju-world .mg-topbar-right { flex: none; }
 /* Over a picture the glass is the stronger one: muted and tinted text on it keeps its contrast whatever lies behind. */
-.mg-saju-world .mg-saju-bar, .mg-saju-world .mg-search, .mg-saju-world .mg-saju-panel { background: var(--mg-glass-strong); }
+.mg-saju-world .mg-saju-bar, .mg-saju-world .mg-search, .mg-saju-world .mg-saju-panel, .mg-saju-world .mg-saju-pet-panel { background: var(--mg-glass-strong); }
 
 /* The canvas, edge to edge. */
 .mg-saju-stage { position: absolute; inset: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -306,7 +307,10 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 }
 .mg-saju-dock > * { pointer-events: auto; }
 .mg-saju-world.has-panel .mg-saju-dock { right: calc(var(--mg-side) + var(--mg-edge) * 2); }
+.mg-saju-world.has-pet-panel .mg-saju-dock { left: calc(var(--mg-pet-column) + var(--mg-edge) * 2); }
 .mg-saju-world.has-panel .mg-saju-say { left: calc(50% - (var(--mg-side) + var(--mg-edge)) / 2); max-width: calc(100% - var(--mg-side) - var(--mg-edge) * 4); }
+.mg-saju-world.has-pet-panel .mg-saju-say { left: calc(50% + (var(--mg-pet-column) + var(--mg-edge)) / 2); max-width: calc(100% - var(--mg-pet-column) - var(--mg-edge) * 4); }
+.mg-saju-world.has-panel.has-pet-panel .mg-saju-say { left: calc(50% + (var(--mg-pet-column) - var(--mg-side)) / 2); max-width: calc(100% - var(--mg-side) - var(--mg-pet-column) - var(--mg-edge) * 5); }
 /* The row's buttons are one glass, the strong one over the picture, and one height. */
 .mg-saju-dock > .mg-btn, .mg-saju-zoom {
   height: 48px;
@@ -402,8 +406,103 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 :root[data-theme='dark'] .mg-saju-card {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
+/* Dedicated Left-Side Pet Tab button and Left Slide-Out Pet Panel (separated cleanly from the right island panel). */
+.mg-saju-pet-tab {
+  position: fixed;
+  z-index: 18;
+  top: calc(var(--mg-edge) + 72px);
+  left: var(--mg-edge);
+  height: 46px;
+  padding: 0 16px;
+  gap: 7px;
+  border: 1px solid var(--mg-line);
+  border-radius: 999px;
+  background: var(--mg-glass-strong);
+  box-shadow: var(--mg-shadow-soft);
+  backdrop-filter: var(--mg-blur);
+  -webkit-backdrop-filter: var(--mg-blur);
+  font-weight: var(--mg-w-heavy);
+}
+.mg-saju-pet-tab small {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--mg-primary);
+  color: var(--mg-primary-ink);
+  font-size: 11px;
+  font-weight: var(--mg-w-heavy);
+}
+.mg-saju-pet-panel {
+  --pad: 14px;
+  position: absolute;
+  z-index: 18;
+  top: calc(var(--mg-edge) + 72px);
+  left: var(--mg-edge);
+  bottom: var(--mg-edge);
+  width: var(--mg-pet-column);
+  max-width: calc(100vw - var(--mg-edge) * 2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--pad);
+}
+.mg-saju-pet-panel[hidden] { display: none; }
+.mg-saju-pet-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mg-saju-pet-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--mg-t-lead);
+  color: var(--mg-ink);
+  min-width: 0;
+}
+.mg-saju-pet-panel-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mg-saju-pet-panel-title small {
+  font-size: var(--mg-t-note);
+  color: var(--mg-muted);
+  font-weight: var(--mg-w-bold);
+}
+.mg-saju-pet-side {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  margin: 0 calc(var(--pad) * -1) calc(var(--pad) * -1);
+  padding: 2px var(--pad) var(--pad);
+  border-radius: 0 0 var(--mg-r-panel) var(--mg-r-panel);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.mg-saju-pet-side > .mg-saju-care {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 0;
+}
+
 .mg-care-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mg-care-head-actions { display: inline-flex; align-items: center; gap: 6px; }
 .mg-care-head .mg-heading { margin: 0; }
+.mg-care-roster-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 0; scrollbar-width: none; -ms-overflow-style: none; }
+.mg-care-roster-strip::-webkit-scrollbar { display: none; }
+.mg-care-mount-drawer { display: grid; gap: 8px; padding: 10px; border-radius: var(--mg-r-control); background: var(--mg-tint); border: 1px solid var(--mg-hair-strong); }
+.mg-care-mount-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
+.mg-care-mount-head small { color: var(--mg-muted); font-family: var(--mg-mono); font-size: 11px; }
+.mg-care-custom-form { display: grid; gap: 6px; }
 .mg-care-item { display: grid; gap: 8px; padding-block-start: 10px; border-block-start: 1px solid var(--mg-hair); }
 .mg-care-item h3, .mg-care-item p { margin: 0; }
 .mg-care-item h3 { font-size: var(--mg-t-lead); }
@@ -689,17 +788,19 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
   @supports (height: 1dvh) {
     .mg-saju-world { --mg-sheet: min(46dvh, calc(100dvh - 126px - 150px)); }
   }
-  .mg-saju-panel { --pad: 14px; top: auto; left: var(--mg-edge); right: var(--mg-edge); bottom: var(--mg-edge); width: auto; height: var(--mg-sheet); }
+  .mg-saju-panel, .mg-saju-pet-panel { --pad: 14px; top: auto; left: var(--mg-edge); right: var(--mg-edge); bottom: var(--mg-edge); width: auto; height: var(--mg-sheet); }
+  .mg-saju-pet-tab { top: calc(var(--mg-edge) + 60px); height: 40px; padding: 0 12px; font-size: var(--mg-t-aside); }
   /* The sheet folds down, not to the side. */
   .mg-saju-panel-close svg { transform: rotate(90deg); }
+  .mg-saju-pet-panel-close svg { transform: rotate(-90deg); }
   /* Folded, the sheet opens from the end of the row, where it folded away; the save button keeps its icon alone first. */
   .mg-saju-panel-open { position: static; min-width: 0; max-width: none; margin-left: auto; }
   @container mg-saju-dock (max-width: 559px) {
     .mg-saju-save:has(~ .mg-saju-panel-open) { width: 48px; padding: 0; }
     .mg-saju-save:has(~ .mg-saju-panel-open) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
-  .mg-saju-world.has-panel .mg-saju-dock { right: var(--mg-edge); bottom: calc(var(--mg-edge) + var(--mg-sheet) + 8px); }
-  .mg-saju-say, .mg-saju-world.has-panel .mg-saju-say { top: calc(var(--mg-edge) + 60px); left: 50%; max-width: calc(100% - var(--mg-edge) * 2); font-size: var(--mg-t-body); }
+  .mg-saju-world.has-panel .mg-saju-dock, .mg-saju-world.has-pet-panel .mg-saju-dock { left: var(--mg-edge); right: var(--mg-edge); bottom: calc(var(--mg-edge) + var(--mg-sheet) + 8px); }
+  .mg-saju-say, .mg-saju-world.has-panel .mg-saju-say, .mg-saju-world.has-pet-panel .mg-saju-say { top: calc(var(--mg-edge) + 60px); left: 50%; max-width: calc(100% - var(--mg-edge) * 2); font-size: var(--mg-t-body); }
 }
 /* An upright tablet: a column would leave the picture a strip beside it, so the panel lies as a sheet along the
    bottom, and the dock sits on it. Folded, the sheet opens from the end of the row, as on a phone. */
@@ -708,11 +809,12 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
   @supports (height: 1dvh) {
     .mg-saju-world { --mg-sheet: 46dvh; }
   }
-  .mg-saju-panel { top: auto; left: var(--mg-edge); width: auto; height: var(--mg-sheet); }
+  .mg-saju-panel, .mg-saju-pet-panel { top: auto; left: var(--mg-edge); right: var(--mg-edge); width: auto; height: var(--mg-sheet); }
   .mg-saju-panel-close svg { transform: rotate(90deg); }
+  .mg-saju-pet-panel-close svg { transform: rotate(-90deg); }
   .mg-saju-panel-open { position: static; min-width: 0; max-width: none; margin-left: auto; }
-  .mg-saju-world.has-panel .mg-saju-dock { right: var(--mg-edge); bottom: calc(var(--mg-edge) + var(--mg-sheet) + 8px); }
-  .mg-saju-world.has-panel .mg-saju-say { left: 50%; max-width: calc(100% - var(--mg-edge) * 3); }
+  .mg-saju-world.has-panel .mg-saju-dock, .mg-saju-world.has-pet-panel .mg-saju-dock { left: var(--mg-edge); right: var(--mg-edge); bottom: calc(var(--mg-edge) + var(--mg-sheet) + 8px); }
+  .mg-saju-world.has-panel .mg-saju-say, .mg-saju-world.has-pet-panel .mg-saju-say { left: 50%; max-width: calc(100% - var(--mg-edge) * 3); }
 }
 /* A short window (a phone on its side): slim bars (see the shell) and a narrower column. */
 @media (max-height: 500px) and (orientation: landscape) {

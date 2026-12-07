@@ -655,6 +655,12 @@ interface ManagedPetRecord {
   refs: number;
   snapshot: FlyPetSnapshot | null;
   foodAmount: number;
+  foodFillSeq: number;
+  foodCueUntilMs: number;
+  lastBowlX: number;
+  lastBowlY: number;
+  bowlCoordsSynced: boolean;
+  ownerAbsent: boolean;
   phenotype: PetPhenotype | null;
   savedBytes: number | null;
   pulse: FlyPetActionPulse | null;
@@ -785,6 +791,12 @@ export class FlyPetManager {
       refs: 1,
       snapshot: null,
       foodAmount: 0,
+      foodFillSeq: 0,
+      foodCueUntilMs: 0,
+      lastBowlX: 0,
+      lastBowlY: 0,
+      bowlCoordsSynced: false,
+      ownerAbsent: false,
       phenotype: readPetPhenotype(pet),
       savedBytes,
       pulse: pendingPulse,
@@ -871,6 +883,10 @@ export class FlyPetManager {
         record.pulse = null;
         pulseExpired = true;
       }
+    }
+    if (record.ownerAbsent && actionCode === ACTION.IDLE) {
+      actionCode = ACTION.ABSENT;
+      stimStrength = 0;
     }
 
     const prev = record.snapshot;
@@ -979,6 +995,9 @@ export class FlyPetManager {
   syncFoodBowlCoords(islandId: string, petId: string, x: number, y: number): void {
     const record = this.pets.get(this.keyOf(islandId, petId));
     if (!record) return;
+    record.lastBowlX = x;
+    record.lastBowlY = y;
+    record.bowlCoordsSynced = true;
     const amt = record.snapshot ? record.snapshot.food_amount : record.foodAmount;
     record.pet.set_food_bowl(x, y, amt);
   }
@@ -1007,12 +1026,22 @@ export class FlyPetManager {
   }
 
   /** Fill the island pet's food bowl at `(x, y)` (`amount` in `0..1`) for SEZ/sNPF feeding. */
-  fillFoodBowl(islandId: string, petId: string, x: number, y: number, amount = 1.0): void {
+  fillFoodBowl(islandId: string, petId: string, x: number, y: number, amount = 1.0, nowMs?: number): void {
     const record = this.pets.get(this.keyOf(islandId, petId));
     if (!record) return;
     const clamped = Math.max(0, Math.min(1, amount));
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    record.lastBowlX = x;
+    record.lastBowlY = y;
+    record.bowlCoordsSynced = true;
     record.pet.set_food_bowl(x, y, clamped);
     record.foodAmount = clamped;
+    if (clamped > 0.01) {
+      record.foodFillSeq += 1;
+      record.foodCueUntilMs = Math.max(record.foodCueUntilMs, now + 10_000);
+    } else {
+      record.foodCueUntilMs = 0;
+    }
     if (record.snapshot) {
       record.snapshot = {
         ...record.snapshot,
@@ -1025,9 +1054,164 @@ export class FlyPetManager {
     this.notify(record);
   }
 
+  /**
+   * Fill or adjust the bowl amount while keeping its last synced 3D coordinates intact.
+   * When `stimulateAppetite` is true and `amount > 0.01`, ensures enough appetite (`>= 0.26`)
+   * so the pet excitedly trots over and takes joyful bites right away.
+   */
+  fillFoodBowlPreservingCoords(
+    islandId: string,
+    petId: string,
+    amount = 1.0,
+    options: { fallbackX?: number; fallbackY?: number; stimulateAppetite?: boolean; nowMs?: number } = {},
+  ): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const bx = record.bowlCoordsSynced ? record.lastBowlX : (options.fallbackX ?? 0);
+    const by = record.bowlCoordsSynced ? record.lastBowlY : (options.fallbackY ?? 0);
+    if (options.stimulateAppetite && amount > 0.01) {
+      const curHunger = record.snapshot?.hunger ?? 0.25;
+      if (curHunger < 0.26) {
+        record.pet.set_hunger(0.28);
+        if (record.snapshot) {
+          record.snapshot = { ...record.snapshot, hunger: 0.28 };
+        }
+      }
+      if (record.snapshot?.is_sleeping) {
+        record.pet.set_sleep_pressure(0.08);
+      }
+    }
+    this.fillFoodBowl(islandId, petId, bx, by, amount, options.nowMs);
+  }
+
+  /**
+   * Trigger a responsive vocal/meal cue (e.g. when the owner says "맘마", "밥 먹자", "간식").
+   * Immediately alerts CareGarden (`foodFillSeq` + `foodCueUntilMs`), wakes a sleeping pet,
+   * and boosts appetite slightly if the bowl has kibble so the pet trots straight to eat.
+   */
+  triggerFoodCue(
+    islandId: string,
+    petId: string,
+    options: { durationMs?: number; minHungerIfBowlFilled?: number; userIdHash?: number; nowMs?: number } = {},
+  ): { bowlHasFood: boolean; hunger: number } {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return { bowlHasFood: false, hunger: 0 };
+    const now = options.nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const durationMs = options.durationMs ?? 10_000;
+    const foodAmount = record.snapshot ? record.snapshot.food_amount : record.foodAmount;
+    const bowlHasFood = foodAmount > 0.01;
+    let hunger = record.snapshot?.hunger ?? 0.25;
+
+    if (record.snapshot?.is_sleeping) {
+      record.pet.set_sleep_pressure(0.06);
+    }
+    if (bowlHasFood) {
+      const minH = options.minHungerIfBowlFilled ?? 0.28;
+      if (hunger < minH) {
+        hunger = minH;
+        record.pet.set_hunger(hunger);
+      }
+    }
+    record.foodFillSeq += 1;
+    record.foodCueUntilMs = Math.max(record.foodCueUntilMs, now + durationMs);
+    if (record.snapshot) {
+      record.snapshot = {
+        ...record.snapshot,
+        hunger,
+      };
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+    return { bowlHasFood, hunger };
+  }
+
+  /** Read live meal/food-cue signaling state for CareGarden's 3D locomotion loop. */
+  getFoodCueState(
+    islandId: string,
+    petId: string,
+    nowMs?: number,
+  ): { fillSeq: number; cueActive: boolean; foodAmount: number } {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return { fillSeq: 0, cueActive: false, foodAmount: 0 };
+    const now = nowMs ?? (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    return {
+      fillSeq: record.foodFillSeq,
+      cueActive: now < record.foodCueUntilMs,
+      foodAmount: record.snapshot ? record.snapshot.food_amount : record.foodAmount,
+    };
+  }
+
   /** Empty the island pet's food bowl immediately (`amount = 0.0`) and halt any active feeding. */
   emptyFoodBowl(islandId: string, petId: string, x: number, y: number): void {
     this.fillFoodBowl(islandId, petId, x, y, 0.0);
+  }
+
+  /** Directly adjust internal hunger (`0..1`) from live care/lab controls. */
+  setHunger(islandId: string, petId: string, hunger: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const clamped = Math.max(0, Math.min(1, hunger));
+    record.pet.set_hunger(clamped);
+    if (record.snapshot) {
+      record.snapshot = { ...record.snapshot, hunger: clamped };
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** Directly adjust internal bladder need (`0..1`) from live care/lab controls. */
+  setBladder(islandId: string, petId: string, bladder: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const clamped = Math.max(0, Math.min(1, bladder));
+    record.pet.set_bladder(clamped);
+    if (record.snapshot) {
+      record.snapshot = { ...record.snapshot, bladder: clamped };
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** Directly adjust circadian sleep pressure (`0..1`, >= 0.72 enters sleep, <= 0.1 wakes). */
+  setSleepPressure(islandId: string, petId: string, pressure: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const clamped = Math.max(0, Math.min(1, pressure));
+    record.pet.set_sleep_pressure(clamped);
+    if (record.snapshot) {
+      record.snapshot = { ...record.snapshot, sleep_pressure: clamped };
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** Toggle owner absence (`외출` -> door waiting via `ACTION.ABSENT`, `귀가` -> `ACTION.DOOR_REUNION`). */
+  setAbsent(islandId: string, petId: string, absent: boolean, userIdHash?: number): void {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return;
+    const wasAbsent = record.ownerAbsent;
+    record.ownerAbsent = absent;
+    if (absent) {
+      record.pulse = null;
+    } else if (wasAbsent) {
+      this.triggerAction(islandId, petId, ACTION.DOOR_REUNION, {
+        strength: 1.0,
+        durationMs: 1800,
+        ...(userIdHash !== undefined ? { userIdHash } : {}),
+      });
+    }
+    record.dirty = true;
+    this.scheduleSave(record);
+    this.notify(record);
+  }
+
+  /** Return true when the island pet is currently in `외출 (문 앞 대기)` mode. */
+  isAbsent(islandId: string, petId: string): boolean {
+    return this.pets.get(this.keyOf(islandId, petId))?.ownerAbsent ?? false;
   }
 
   /** Update the pee-pad / walk landmark position for 1 Hz gaze alternation. */
@@ -1200,7 +1384,7 @@ export class FlyPetManager {
     const record = this.pets.get(this.keyOf(islandId, petId));
     const trimmed = text.trim();
     if (!record || !trimmed) return;
-    record.dialogueHistory.push({ role, text: trimmed.slice(0, 120) });
+    record.dialogueHistory.push({ role, text: trimmed.slice(0, 420) });
     if (record.dialogueHistory.length > MAX_DIALOGUE_UTTERANCES) {
       const evicted = record.dialogueHistory.splice(
         0,
@@ -1411,6 +1595,9 @@ export class FlyPetManager {
     record.preset = nextPreset;
     record.phenotype = readPetPhenotype(record.pet);
     record.snapshot = null;
+    record.foodAmount = 0;
+    record.foodCueUntilMs = 0;
+    record.ownerAbsent = false;
     record.pulse = null;
     record.dialogueHistory = [];
     record.conversationSummary = '';

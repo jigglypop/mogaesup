@@ -229,3 +229,52 @@ export function steerAroundRects(
   }
   return [bx, bz];
 }
+
+/**
+ * Push position `(x, z)` cleanly outside a circular personal-space keepout centered at `(cx, cz)`
+ * with minimum distance `minRadius`. Used both for player-pet non-overlap and pet-pet separation.
+ */
+export function separateFromCircle(
+  x: number,
+  z: number,
+  cx: number,
+  cz: number,
+  minRadius: number,
+  fallbackAngle = 0.65,
+): [number, number] {
+  if (minRadius <= 0) return [x, z];
+  const dx = x - cx;
+  const dz = z - cz;
+  const dist = Math.hypot(dx, dz);
+  if (dist >= minRadius) return [x, z];
+  if (dist > 1e-4) {
+    const push = minRadius / dist;
+    return [cx + dx * push, cz + dz * push];
+  }
+  return [cx + Math.cos(fallbackAngle) * minRadius, cz + Math.sin(fallbackAngle) * minRadius];
+}
+
+/**
+ * Compute a comfortable standoff destination `standoffDist` metres away from `(targetX, targetZ)`
+ * along the ray toward `(petX, petZ)` so a recalled/following pet stops beside the player instead of
+ * walking into the player's avatar mesh.
+ */
+export function computeStandoffTarget(
+  petX: number,
+  petZ: number,
+  targetX: number,
+  targetZ: number,
+  standoffDist: number,
+  fallbackAngle = 0.65,
+): [number, number] {
+  const dx = petX - targetX;
+  const dz = petZ - targetZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist > 1e-4) {
+    return [targetX + (dx / dist) * standoffDist, targetZ + (dz / dist) * standoffDist];
+  }
+  return [
+    targetX + Math.cos(fallbackAngle) * standoffDist,
+    targetZ + Math.sin(fallbackAngle) * standoffDist,
+  ];
+}

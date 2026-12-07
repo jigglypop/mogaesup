@@ -1,19 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { problemText } from '../../api/client';
 import { petApi } from '../../api/endpoints';
-import type { PetBreed, PetSpecies } from '../../api/types';
+import type { PetBreed } from '../../api/types';
 import { BreedPicture, PET_NAME_MAX, petNameOk } from '../../pets/AdoptPet';
 import { FlyPetConnectomeControls } from '../../pets/flypet/FlyPetConnectomeControls';
-import { ACTION, flyPetManager, type ActionCode, type PrimarchId } from '../../pets/flypet/flypetClient';
+import {
+  ACTION,
+  flyPetManager,
+  type ActionCode,
+  type PrimarchId,
+} from '../../pets/flypet/flypetClient';
+import {
+  MAX_ISLAND_COMPANIONS,
+  getPetCatalog,
+  registerCustomPetModel,
+  type MountedIslandPet,
+  type PetCatalogEntry,
+} from '../../pets/flypet/petRoster';
 import { careApi, growthStep, plantNames, plantStage, type HomeCare, type PlantSpecies, type useHomeCare } from '../care';
-
-/** The animals a pet may be, in the order they are offered. */
-const SPECIES: readonly { id: PetSpecies; label: string }[] = [
-  { id: 'dog', label: '강아지' },
-  { id: 'cat', label: '고양이' },
-  { id: 'bird', label: '새' },
-];
 
 export function CareCard({
   id,
@@ -22,6 +27,13 @@ export function CareCard({
   ownerId,
   viewerId = null,
   care,
+  mountedPets,
+  activePetId = null,
+  onSelectPet,
+  onAddCompanion,
+  onRemoveCompanion,
+  onRenameCompanion,
+  onSwapAppearance,
   onFocusPet,
   onCallPet,
   peerActive = false,
@@ -36,6 +48,15 @@ export function CareCard({
   ownerId: string | null;
   viewerId?: string | null;
   care: ReturnType<typeof useHomeCare>;
+  /** Full island multi-pet roster (primary + any mounted companion pets). */
+  mountedPets?: readonly MountedIslandPet[];
+  /** Currently selected pet ID in the Left Pet Panel. */
+  activePetId?: string | null;
+  onSelectPet?: (petId: string) => void;
+  onAddCompanion?: (entry: PetCatalogEntry, name: string) => void;
+  onRemoveCompanion?: (petId: string) => void;
+  onRenameCompanion?: (petId: string, nextName: string) => void;
+  onSwapAppearance?: (petId: string, isPrimary: boolean, entry: PetCatalogEntry) => void;
   onFocusPet?: () => void;
   /** Called whenever the user invokes `부르기` (`ACTION.CALL`) so the owner's avatar performs the call motion. */
   onCallPet?: () => void;
@@ -48,13 +69,19 @@ export function CareCard({
   const showPlant = mode !== 'pet';
   const state = care.value;
   const [breeds, setBreeds] = useState<PetBreed[]>([]);
-  const [kind, setKind] = useState<PetSpecies>('dog');
   const [breedId, setBreedId] = useState('');
   const [name, setName] = useState('');
   const [manageOpen, setManageOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState('');
-  const [confirmRelease, setConfirmRelease] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTab, setPickerTab] = useState<'dogs' | 'custom'>('dogs');
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [pickedSlug, setPickedSlug] = useState<string>('bichon-frise');
+  const [companionName, setCompanionName] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [customUrl, setCustomUrl] = useState('');
+  const [pickerError, setPickerError] = useState('');
   const [species, setSpecies] = useState<PlantSpecies>('sunflower');
   const [saveProblem, setProblem] = useState(''), [breedProblem, setBreedProblem] = useState('');
   const problem = saveProblem || care.problem;
@@ -66,6 +93,26 @@ export function CareCard({
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
+
+  const primaryPet = state?.pet ?? null;
+  const rosterPets = useMemo<readonly MountedIslandPet[]>(() => {
+    if (mountedPets && mountedPets.length > 0) return mountedPets;
+    if (primaryPet) return [{ ...primaryPet, isPrimary: true }];
+    return [];
+  }, [mountedPets, primaryPet]);
+
+  const activePet: MountedIslandPet | null =
+    rosterPets.find((p) => p.id === activePetId) ?? rosterPets[0] ?? null;
+  const companionCount = rosterPets.filter((p) => !p.isPrimary).length;
+
+  const catalog = useMemo(() => {
+    void catalogVersion;
+    return getPetCatalog();
+  }, [catalogVersion]);
+
+  const selectedEntry: PetCatalogEntry | null =
+    catalog.find((c) => c.slug === pickedSlug) ?? catalog[0] ?? null;
+
   const needsBreeds = showPet && !!ownerId && !!state && !state.pet;
   useEffect(() => {
     if (!needsBreeds) return;
@@ -93,22 +140,19 @@ export function CareCard({
     }
   }
 
-  const pet = state?.pet, plant = state?.plant;
+  const plant = state?.plant;
   useEffect(() => {
     setManageOpen(false);
     setRenaming(false);
-    setConfirmRelease(false);
-    setRenameText(pet?.name ?? '');
-  }, [pet?.id, pet?.name]);
+    setRenameText(activePet?.name ?? '');
+  }, [activePet?.id, activePet?.name]);
 
-  // The breeds of the animal chosen; an animal with no breed on offer is not offered.
-  const kinds = SPECIES.filter(item => breeds.some(entry => (entry.species ?? 'dog') === item.id));
-  const activeKind = kinds.length > 0 && !kinds.some(item => item.id === kind) ? kinds[0]!.id : kind;
-  const offered = breeds.filter(item => (item.species ?? 'dog') === activeKind);
-  const breed = offered.find(item => item.id === breedId) || offered[0];
+  // Dogs only on the island (filtered cleanly in case the server catalog includes other species).
+  const offered = breeds.filter((entry) => (entry.species ?? 'dog') === 'dog');
+  const breed = offered.find((item) => item.id === breedId) || offered[0];
 
   if (mode === 'plant' && state && !ownerId && !plant && !state.lastHarvest) return null;
-  if (mode === 'all' && state && !ownerId && !pet && !plant && !state.lastHarvest) return null;
+  if (mode === 'all' && state && !ownerId && rosterPets.length === 0 && !plant && !state.lastHarvest) return null;
 
   const heading = mode === 'pet' ? (ownerId ? '내 펫' : '섬의 펫') : mode === 'plant' ? '식물' : '펫과 식물';
 
@@ -117,32 +161,233 @@ export function CareCard({
       onCallPet?.();
       return;
     }
-    if (code === ACTION.PET && ownerId && pet && !pet.pattedToday) {
-      void change(() => careApi.change(ownerId, { action: 'pat', petId: pet.id }));
+    if (code === ACTION.PET && ownerId && primaryPet && activePet?.isPrimary && !primaryPet.pattedToday) {
+      void change(() => careApi.change(ownerId, { action: 'pat', petId: primaryPet.id }));
     }
   };
 
   const handleConnectomeFillBowl = () => {
-    if (ownerId && pet && !pet.fedToday) {
-      void change(() => careApi.change(ownerId, { action: 'feed', petId: pet.id }));
+    if (ownerId && primaryPet && activePet?.isPrimary && !primaryPet.fedToday) {
+      void change(() => careApi.change(ownerId, { action: 'feed', petId: primaryPet.id }));
+    }
+  };
+
+  const handleAddMountedPet = () => {
+    if (!selectedEntry || !onAddCompanion) return;
+    try {
+      setPickerError('');
+      onAddCompanion(selectedEntry, companionName.trim() || selectedEntry.name);
+      setCompanionName('');
+      setPickerOpen(false);
+    } catch (err) {
+      setPickerError(err instanceof Error ? err.message : '추가하지 못했어요.');
+    }
+  };
+
+  const handleRegisterCustomGlb = () => {
+    try {
+      setPickerError('');
+      const created = registerCustomPetModel({
+        name: customName,
+        species: 'dog',
+        modelUrl: customUrl,
+      });
+      setCatalogVersion((v) => v + 1);
+      setPickerTab('dogs');
+      setPickedSlug(created.slug);
+      setCustomName('');
+      setCustomUrl('');
+    } catch (err) {
+      setPickerError(err instanceof Error ? err.message : '등록하지 못했어요.');
     }
   };
 
   return <section id={id} className="mg-saju-card mg-saju-care" aria-label={heading}>
     <div className="mg-care-head">
-      <h2 className="mg-heading">{heading}</h2>
-      {showPet && pet && onFocusPet && (
-        <button type="button" className="mg-btn is-small" data-focus-pet onClick={onFocusPet}>
-          펫 보기
-        </button>
-      )}
+      <h2 className="mg-heading">
+        {heading}
+        {showPet && rosterPets.length > 1 && <> <small>{rosterPets.length}마리</small></>}
+      </h2>
+      <div className="mg-care-head-actions">
+        {showPet && ownerId && (onAddCompanion || onSwapAppearance) && (
+          <button
+            type="button"
+            className={pickerOpen ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            aria-expanded={pickerOpen}
+            data-pet-mount-toggle
+            onClick={() => {
+              setPickerOpen((v) => !v);
+              setPickerError('');
+            }}
+          >
+            + 다른 펫
+          </button>
+        )}
+        {showPet && activePet && onFocusPet && (
+          <button type="button" className="mg-btn is-small" data-focus-pet onClick={onFocusPet}>
+            펫 보기
+          </button>
+        )}
+      </div>
     </div>
+
     {!state && !problem && <p role="status">돌봄 기록 불러오는 중…</p>}
     {problem && <p className="mg-error" role="alert">{problem} <button type="button" className="mg-btn is-small" disabled={busy} onClick={refresh}>다시 확인</button></p>}
-    {mode === 'pet' && state && !ownerId && !pet && <p className="mg-muted">아직 이 섬에 펫이 없어요.</p>}
-    {showPet && pet && <div className="mg-care-item">
+    {mode === 'pet' && state && !ownerId && rosterPets.length === 0 && <p className="mg-muted">아직 이 섬에 펫이 없어요.</p>}
+
+    {/* Multi-pet switcher strip */}
+    {showPet && rosterPets.length > 1 && (
+      <div className="mg-care-roster-strip" role="tablist" aria-label="탑재된 펫 목록" data-pet-roster>
+        {rosterPets.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            role="tab"
+            aria-selected={entry.id === activePet?.id}
+            data-roster-pet={entry.id}
+            className={entry.id === activePet?.id ? 'mg-care-breed-chip is-active' : 'mg-care-breed-chip'}
+            onClick={() => onSelectPet?.(entry.id)}
+          >
+            <span className="mg-care-breed-thumb"><BreedPicture breed={entry} /></span>
+            <span>{entry.name}</span>
+          </button>
+        ))}
+      </div>
+    )}
+
+    {/* Extensible Multi-Dog Mounting & 19-Breed 3D Appearance Switcher */}
+    {showPet && ownerId && pickerOpen && (
+      <div className="mg-care-mount-drawer" data-pet-mount-drawer>
+        <div className="mg-care-mount-head">
+          <strong>다른 강아지 탑재 · 3D 외형 선택</strong>
+          <small>총 {catalog.length}종 · 동시 {rosterPets.length}/{1 + MAX_ISLAND_COMPANIONS}마리</small>
+        </div>
+
+        <div className="flypet-seg" role="tablist" aria-label="강아지 도감 분류">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pickerTab === 'dogs'}
+            data-mount-tab="dogs"
+            className={pickerTab === 'dogs' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            onClick={() => setPickerTab('dogs')}
+          >
+            강아지 ({catalog.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pickerTab === 'custom'}
+            data-mount-tab="custom"
+            className={pickerTab === 'custom' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            onClick={() => setPickerTab('custom')}
+          >
+            직접 추가
+          </button>
+        </div>
+
+        {pickerTab === 'custom' ? (
+          <div className="mg-care-custom-form" data-custom-pet-form>
+            <input
+              className="mg-field"
+              aria-label="새 모델 이름"
+              placeholder="예: 웰시코기 커스텀, 포메라니안"
+              maxLength={20}
+              value={customName}
+              onKeyDown={(e) => e.stopPropagation()}
+              onChange={(e) => setCustomName(e.target.value)}
+            />
+            <input
+              className="mg-field"
+              aria-label="GLB 모델 주소"
+              placeholder="/gltf/pets/custom.glb 또는 https://...glb"
+              value={customUrl}
+              onKeyDown={(e) => e.stopPropagation()}
+              onChange={(e) => setCustomUrl(e.target.value)}
+            />
+            <button
+              type="button"
+              className="mg-btn is-small is-primary"
+              data-custom-pet-register
+              onClick={handleRegisterCustomGlb}
+            >
+              도감에 등록
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="mg-care-breed-grid" role="radiogroup" aria-label="3D 강아지 모델 도감">
+              {catalog.map((entry) => (
+                <button
+                  key={entry.slug}
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedEntry?.slug === entry.slug}
+                  data-catalog-slug={entry.slug}
+                  className={selectedEntry?.slug === entry.slug ? 'mg-care-breed-chip is-active' : 'mg-care-breed-chip'}
+                  onClick={() => setPickedSlug(entry.slug)}
+                >
+                  <span className="mg-care-breed-thumb">
+                    {entry.thumbnailUrl ? (
+                      <img src={entry.thumbnailUrl} alt="" loading="lazy" />
+                    ) : (
+                      <span>{entry.emoji}</span>
+                    )}
+                  </span>
+                  <span>{entry.name}</span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mg-care-actions">
+              <input
+                className="mg-field"
+                aria-label="추가할 펫 이름"
+                placeholder={selectedEntry ? `이름 (기본: ${selectedEntry.name})` : '이름'}
+                maxLength={16}
+                value={companionName}
+                onKeyDown={(e) => e.stopPropagation()}
+                onChange={(e) => setCompanionName(e.target.value)}
+              />
+              {onAddCompanion && (
+                <button
+                  type="button"
+                  className="mg-btn is-small is-primary"
+                  data-mount-add-btn
+                  disabled={!selectedEntry || companionCount >= MAX_ISLAND_COMPANIONS}
+                  onClick={handleAddMountedPet}
+                >
+                  섬에 추가 ({companionCount}/{MAX_ISLAND_COMPANIONS})
+                </button>
+              )}
+              {activePet && onSwapAppearance && selectedEntry && (
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  data-mount-swap-btn
+                  onClick={() => {
+                    onSwapAppearance(activePet.id, activePet.isPrimary, selectedEntry);
+                    setPickerOpen(false);
+                  }}
+                >
+                  현재 펫 외형 변경
+                </button>
+              )}
+            </div>
+          </>
+        )}
+
+        {pickerError && (
+          <p className="mg-error" role="alert">
+            {pickerError}
+          </p>
+        )}
+      </div>
+    )}
+
+    {showPet && activePet && <div className="mg-care-item">
       <div className="mg-care-summary">
-        <span className="mg-care-picture"><BreedPicture key={pet.id} breed={pet} /></span>
+        <span className="mg-care-picture"><BreedPicture key={`${activePet.id}:${activePet.modelUrl}`} breed={activePet} /></span>
         <div className="mg-care-who">
           {renaming && ownerId ? (
             <form
@@ -150,19 +395,25 @@ export function CareCard({
               onSubmit={(event) => {
                 event.preventDefault();
                 const nextName = renameText.trim();
-                if (!petNameOk(nextName) || nextName === pet.name) {
+                if (!petNameOk(nextName) || nextName === activePet.name) {
                   setRenaming(false);
                   return;
                 }
-                void change(async () => {
-                  await petApi.update({ name: nextName, expectedOwnerId: ownerId, petId: pet.id });
-                  return careApi.read(username);
-                }).then(() => {
-                  if (alive.current) {
-                    setRenaming(false);
-                    setManageOpen(false);
-                  }
-                });
+                if (activePet.isPrimary) {
+                  void change(async () => {
+                    await petApi.update({ name: nextName, expectedOwnerId: ownerId, petId: activePet.id });
+                    return careApi.read(username);
+                  }).then(() => {
+                    if (alive.current) {
+                      setRenaming(false);
+                      setManageOpen(false);
+                    }
+                  });
+                } else {
+                  onRenameCompanion?.(activePet.id, nextName);
+                  setRenaming(false);
+                  setManageOpen(false);
+                }
               }}
             >
               <input
@@ -179,7 +430,7 @@ export function CareCard({
             </form>
           ) : (
             <div className="mg-care-title-row">
-              <h3>{pet.name} <small>{pet.breed}</small></h3>
+              <h3>{activePet.name} <small>{activePet.breed}</small></h3>
               {ownerId && (
                 <button
                   type="button"
@@ -187,21 +438,25 @@ export function CareCard({
                   aria-expanded={manageOpen}
                   data-pet-manage
                   disabled={busy}
-                  onClick={() => {
-                    setManageOpen((v) => !v);
-                    setConfirmRelease(false);
-                  }}
+                  onClick={() => setManageOpen((v) => !v)}
                 >
                   관리
                 </button>
               )}
             </div>
           )}
-          <p>돌본 날 {pet.careDays}일 · {pet.careDays >= 7 ? '단짝' : pet.careDays >= 3 ? '친해지는 중' : '알아가는 중'}</p>
-          <p>{pet.fedToday ? '오늘 먹이 먹음' : '오늘 먹이 기다리는 중'} · {pet.pattedToday ? '오늘 쓰다듬음' : '오늘 쓰다듬기 전'}</p>
+          <p>
+            {activePet.isPrimary
+              ? `돌본 날 ${activePet.careDays}일 · ${activePet.careDays >= 7 ? '단짝' : activePet.careDays >= 3 ? '친해지는 중' : '알아가는 중'}`
+              : '섬에 함께 탑재된 친구 펫 · 독립 신경망'}
+          </p>
+          {activePet.isPrimary && (
+            <p>{activePet.fedToday ? '오늘 먹이 먹음' : '오늘 먹이 기다리는 중'} · {activePet.pattedToday ? '오늘 쓰다듬음' : '오늘 쓰다듬기 전'}</p>
+          )}
         </div>
       </div>
 
+      {/* NOTE: "떠나보내기" intentionally omitted per user directive */}
       {manageOpen && !renaming && ownerId && (
         <div className="mg-care-actions mg-care-manage" data-pet-manage-panel>
           <button
@@ -210,8 +465,7 @@ export function CareCard({
             data-pet-rename
             disabled={busy}
             onClick={() => {
-              setRenameText(pet.name);
-              setConfirmRelease(false);
+              setRenameText(activePet.name);
               setRenaming(true);
             }}
           >
@@ -220,65 +474,57 @@ export function CareCard({
           <button
             type="button"
             className="mg-btn is-small"
-            data-pet-release
+            data-pet-appearance-open
             disabled={busy}
             onClick={() => {
-              setRenaming(false);
-              setConfirmRelease((v) => !v);
+              setPickerTab('dogs');
+              setPickerOpen(true);
+              setManageOpen(false);
             }}
           >
-            떠나보내기
+            3D 외형 변경
           </button>
-        </div>
-      )}
-
-      {confirmRelease && ownerId && (
-        <div className="mg-care-confirm" role="alertdialog" aria-label="떠나보내기 확인" data-pet-release-confirm>
-          <span>{pet.name}을(를) 떠나보내고 새 펫을 입양할까요?</span>
-          <div className="mg-care-actions">
-            <button type="button" className="mg-btn is-small" disabled={busy} onClick={() => setConfirmRelease(false)}>
-              취소
-            </button>
+          {!activePet.isPrimary && onRemoveCompanion && (
             <button
               type="button"
-              className="mg-btn is-small is-danger"
-              data-pet-release-submit
+              className="mg-btn is-small"
+              data-companion-remove
               disabled={busy}
               onClick={() => {
-                void change(async () => {
-                  await petApi.release({ expectedOwnerId: ownerId, petId: pet.id });
-                  flyPetManager.resetPet(username, pet.id);
-                  return careApi.read(username);
-                });
+                onRemoveCompanion(activePet.id);
+                setManageOpen(false);
               }}
             >
-              떠나보내기 확인
+              동반 펫 빼기
             </button>
-          </div>
+          )}
         </div>
       )}
 
-      {ownerId && <div className="mg-care-actions">
+      {ownerId && activePet.isPrimary && <div className="mg-care-actions">
         <button
           type="button"
           className="mg-btn is-small"
-          disabled={busy || pet.fedToday}
+          disabled={busy || activePet.fedToday}
           onClick={() => {
-            flyPetManager.fillFoodBowl(username, pet.id, 0, 0, 1.0);
-            void change(() => careApi.change(ownerId, { action: 'feed', petId: pet.id }));
+            flyPetManager.fillFoodBowlPreservingCoords(username, activePet.id, 1.0, {
+              stimulateAppetite: true,
+            });
+            void change(() => careApi.change(ownerId, { action: 'feed', petId: activePet.id }));
           }}
         >먹이 주기</button>
       </div>}
+
       <FlyPetConnectomeControls
         islandId={username}
-        petId={pet.id}
-        breed={pet.breed}
-        species={pet.species ?? null}
-        petName={pet.name}
+        petId={activePet.id}
+        breed={activePet.breed}
+        species="dog"
+        petName={activePet.name}
         userId={viewerId ?? ownerId}
         isOwner={!!ownerId}
-        defaultLangMode="broca"
-        plain
+        defaultLangMode="pure"
+        fullPanel
         onAction={handleConnectomeAction}
         onFillBowl={handleConnectomeFillBowl}
         peerActive={peerActive}
@@ -287,6 +533,7 @@ export function CareCard({
         onPeerPrimarchChange={ownerId ? onPeerPrimarchChange : undefined}
       />
     </div>}
+
     {needsBreeds && ownerId && <form className="mg-care-item" onSubmit={event => {
       event.preventDefault();
       if (breed && petNameOk(name)) void change(async () => {
@@ -296,9 +543,6 @@ export function CareCard({
     }}>
       <h3>펫 입양</h3>
       {breedProblem && <p className="mg-error" role="alert">{breedProblem} <button type="button" className="mg-btn is-small" onClick={refresh}>품종 다시 확인</button></p>}
-      {kinds.length > 1 && <div className="mg-tabs" role="radiogroup" aria-label="동물">
-        {kinds.map(item => <button key={item.id} type="button" role="radio" aria-checked={item.id === activeKind} disabled={busy} onClick={() => { setKind(item.id); setBreedId(''); }}>{item.label}</button>)}
-      </div>}
       {offered.length > 1 && (
         <div className="mg-care-breed-grid" role="radiogroup" aria-label="품종 목록">
           {offered.map(item => (

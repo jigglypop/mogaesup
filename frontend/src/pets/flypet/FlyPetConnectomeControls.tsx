@@ -3,15 +3,11 @@ import './flypet.css';
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from 'react';
 
 import { BrainOverlay } from './BrainOverlay';
-import {
-  buildBrocaInput,
-  extractWordTokens,
-  translateSpeech,
-  type LanguageMode,
-} from './brocaTranslator';
+import { LANGUAGE_STAGE_LABEL, clampLanguageStage, type LanguageMode } from './brocaTranslator';
 import {
   ACTION,
   BEHAVIOR_LABEL,
+  WTA_SLOT_LABELS,
   flyPetManager,
   formatMotorComboKo,
   hashUserId,
@@ -26,6 +22,12 @@ import {
   type FlyPetSnapshot,
   type PrimarchId,
 } from './flypetClient';
+import {
+  clearPetCortexMemory,
+  converseWithIslandPet,
+  loadPetCortexMemory,
+  type PetCortexMemory,
+} from './petCortexLexicon';
 import { petMood } from './petMood';
 
 export interface FlyPetConnectomeControlsProps {
@@ -42,10 +44,14 @@ export interface FlyPetConnectomeControlsProps {
   /** Initial language mode (`'pure'` by default for backwards-compatible lab/tests; `'broca'` on live island). */
   defaultLangMode?: LanguageMode;
   /**
-   * For the island's own card: the pet's state is said as its mood, in plain words, and the engine's workings (the
-   * circuit readout, its stages, its language modes, the named movement combinations) are left to the lab.
+   * Compact streamlined mode kept for standalone legacy/plain embeds.
    */
   plain?: boolean;
+  /**
+   * Full island pet panel mode exposing natural FlyPet interactions & genetics in 2 clean sub-tabs:
+   * 교감·대화 and 유전자·관리 (no manual hunger/bladder sliders, no X-Ray overlay).
+   */
+  fullPanel?: boolean;
   disabled?: boolean;
   /** Optional hook called whenever a user triggers an action button (for syncing legacy controllers). */
   onAction?: (action: ActionCode) => void;
@@ -60,6 +66,8 @@ export interface FlyPetConnectomeControlsProps {
   onPeerPrimarchChange?: (presetId: PrimarchId) => void;
 }
 
+type FullSubTab = 'interact' | 'genetics';
+
 const ACTIONS: readonly { code: ActionCode; label: string; guestAllowed?: boolean }[] = [
   { code: ACTION.CALL, label: '부르기', guestAllowed: true },
   { code: ACTION.PET, label: '쓰다듬기', guestAllowed: true },
@@ -67,6 +75,8 @@ const ACTIONS: readonly { code: ActionCode; label: string; guestAllowed?: boolea
   { code: ACTION.PLAY, label: '놀아주기' },
   { code: ACTION.STARTLE, label: '놀래키기' },
 ];
+
+const QUICK_PHRASES: readonly string[] = ['맘마', '이리와', '놀자', '산책', '기분 어때?'];
 
 export function FlyPetConnectomeControls({
   islandId,
@@ -78,6 +88,7 @@ export function FlyPetConnectomeControls({
   isOwner = true,
   defaultLangMode = 'pure',
   plain = false,
+  fullPanel = false,
   disabled = false,
   onAction,
   onFillBowl,
@@ -87,6 +98,7 @@ export function FlyPetConnectomeControls({
   onTogglePeer,
   onPeerPrimarchChange,
 }: FlyPetConnectomeControlsProps) {
+  const [subTab, setSubTab] = useState<FullSubTab>('interact');
   const [xrayOpen, setXrayOpen] = useState(false);
   const [geneticsOpen, setGeneticsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -97,16 +109,30 @@ export function FlyPetConnectomeControls({
   const [replySource, setReplySource] = useState<'pure' | 'broca-llm' | 'broca-local' | null>(null);
   const [translating, setTranslating] = useState(false);
   const [clickerNotice, setClickerNotice] = useState<{ kind: 'reward' | 'correct'; label: string } | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [lastBreed, setLastBreed] = useState<BreedResult | null>(null);
+  const [cortexMem, setCortexMem] = useState<PetCortexMemory>(() => loadPetCortexMemory(islandId, petId));
   const [ready, setReady] = useState(() => flyPetManager.isReady());
   const [info, setInfo] = useState<FlyPetConnectomeInfo | null>(() =>
     flyPetManager.isReady() ? readConnectomeInfo() : null,
   );
   const resolvedSpecies: FlyPetPreset = explicitSpecies ?? inferPresetFromBreed(breed);
 
-  // Lazily initialize WASM and bind the island pet when X-Ray/Genetics opens or if WASM is already warm.
+  // Reload cortex memory & reset transient notices when switching active pet
   useEffect(() => {
-    if (!xrayOpen && !geneticsOpen && !flyPetManager.isReady()) return undefined;
+    setCortexMem(loadPetCortexMemory(islandId, petId));
+    setReplyText(null);
+    setReplySource(null);
+    setClickerNotice(null);
+    setSaveNotice(null);
+    setLastBreed(null);
+  }, [islandId, petId]);
+
+  const needsLiveBrain = fullPanel || xrayOpen || geneticsOpen || flyPetManager.isReady();
+
+  // Lazily initialize WASM and bind the island pet when panel / X-Ray / Genetics opens or WASM is warm.
+  useEffect(() => {
+    if (!needsLiveBrain) return undefined;
     let alive = true;
     let acquired = false;
     void flyPetManager
@@ -139,11 +165,13 @@ export function FlyPetConnectomeControls({
         flyPetManager.release(islandId, petId);
       }
     };
-  }, [islandId, petId, breed, resolvedSpecies, petName, userId, xrayOpen, geneticsOpen]);
+  }, [islandId, petId, breed, resolvedSpecies, petName, userId, needsLiveBrain]);
+
+  const brainStreaming = xrayOpen;
 
   // If X-Ray is open and no 3D render loop is currently driving this pet, step gently at 15 Hz.
   useEffect(() => {
-    if (!xrayOpen || !ready) return undefined;
+    if (!brainStreaming || !ready) return undefined;
     const userHash = hashUserId(userId);
     const id = window.setInterval(() => {
       if (!flyPetManager.has(islandId, petId)) return;
@@ -156,7 +184,7 @@ export function FlyPetConnectomeControls({
       });
     }, 66);
     return () => window.clearInterval(id);
-  }, [xrayOpen, ready, islandId, petId, userId]);
+  }, [brainStreaming, ready, islandId, petId, userId]);
 
   const subscribe = useCallback(
     (listener: () => void) => flyPetManager.subscribe(islandId, petId, listener),
@@ -212,7 +240,14 @@ export function FlyPetConnectomeControls({
     };
     flyPetManager.triggerAction(islandId, petId, code, opts);
     onAction?.(code);
-    ensureReadyAndRun(() => undefined);
+    ensureReadyAndRun(() => {
+      if (code === ACTION.TREAT) {
+        flyPetManager.triggerFoodCue(islandId, petId, {
+          minHungerIfBowlFilled: 0.26,
+          userIdHash: userHash,
+        });
+      }
+    });
   };
 
   const handleToyThrow = () => {
@@ -230,18 +265,29 @@ export function FlyPetConnectomeControls({
 
   const handleFillBowl = () => {
     ensureReadyAndRun(() => {
-      const bx = treatTarget?.[0] ?? 1.18;
-      const by = treatTarget?.[1] ?? 0.47;
-      flyPetManager.fillFoodBowl(islandId, petId, bx, by, 1.0);
+      if (treatTarget) {
+        flyPetManager.fillFoodBowl(islandId, petId, treatTarget[0], treatTarget[1], 1.0);
+      } else {
+        flyPetManager.fillFoodBowlPreservingCoords(islandId, petId, 1.0, {
+          fallbackX: 1.18,
+          fallbackY: 0.47,
+          stimulateAppetite: true,
+        });
+      }
     });
     onFillBowl?.();
   };
 
   const handleEmptyBowl = () => {
     ensureReadyAndRun(() => {
-      const bx = treatTarget?.[0] ?? 1.18;
-      const by = treatTarget?.[1] ?? 0.47;
-      flyPetManager.emptyFoodBowl(islandId, petId, bx, by);
+      if (treatTarget) {
+        flyPetManager.emptyFoodBowl(islandId, petId, treatTarget[0], treatTarget[1]);
+      } else {
+        flyPetManager.fillFoodBowlPreservingCoords(islandId, petId, 0.0, {
+          fallbackX: 1.18,
+          fallbackY: 0.47,
+        });
+      }
     });
   };
 
@@ -249,6 +295,31 @@ export function FlyPetConnectomeControls({
     const userHash = hashUserId(userId);
     ensureReadyAndRun(() => {
       flyPetManager.relieveBladder(islandId, petId, userHash);
+    });
+  };
+
+  const handleToggleAbsent = () => {
+    const userHash = hashUserId(userId);
+    ensureReadyAndRun(() => {
+      const cur = flyPetManager.isAbsent(islandId, petId);
+      flyPetManager.setAbsent(islandId, petId, !cur, userHash);
+    });
+  };
+
+  const handleToggleSleep = () => {
+    const userHash = hashUserId(userId);
+    ensureReadyAndRun(() => {
+      const sleeping = Boolean(flyPetManager.getSnapshot(islandId, petId)?.is_sleeping);
+      if (sleeping) {
+        flyPetManager.setSleepPressure(islandId, petId, 0.05);
+        flyPetManager.triggerAction(islandId, petId, ACTION.CALL, {
+          strength: 0.65,
+          durationMs: 1200,
+          userIdHash: userHash,
+        });
+      } else {
+        flyPetManager.setSleepPressure(islandId, petId, 0.88);
+      }
     });
   };
 
@@ -279,50 +350,52 @@ export function FlyPetConnectomeControls({
     });
   };
 
-  const handleChatSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const utterance = chatInput.trim().slice(0, 64);
-    const tokens = extractWordTokens(utterance, 3);
-    if (tokens.length === 0) return;
+  const handleManualSave = () => {
+    ensureReadyAndRun(() => {
+      const bytes = flyPetManager.flushSave(islandId, petId);
+      setSaveNotice(bytes !== null ? `저장 완료 (${(bytes / 1024).toFixed(2)} KB)` : '저장 완료');
+    });
+  };
+
+  const handleResetBrain = () => {
+    ensureReadyAndRun(() => {
+      flyPetManager.resetPet(islandId, petId, resolvedSpecies);
+      clearPetCortexMemory(islandId, petId);
+      setCortexMem(loadPetCortexMemory(islandId, petId));
+      setReplyText(null);
+      setClickerNotice(null);
+      setLastBreed(null);
+      setStage5Unlocked(false);
+      setSaveNotice('뇌 기억을 초기화했어요');
+    });
+  };
+
+  const sendUtterance = (rawText: string) => {
+    const utterance = rawText.trim().slice(0, 240);
+    if (!utterance) return;
     setChatInput('');
-    const userHash = hashUserId(userId);
     const speakerLabel = isOwner ? '주인' : '방문자';
 
     const runWord = () => {
-      if (!flyPetManager.has(islandId, petId)) {
-        flyPetManager.acquire(islandId, petId, {
-          breed: breed ?? null,
-          preset: resolvedSpecies,
-          displayName: petName ?? null,
-        });
-      }
-      const heard = flyPetManager.hearPhrase(islandId, petId, tokens);
-      const nextSnap =
-        flyPetManager.step(islandId, petId, {
-          dt: 0.05,
-          ownerX: 0,
-          ownerY: 0,
-          userIdHash: userHash,
-        }) ?? flyPetManager.getSnapshot(islandId, petId);
-      if (!nextSnap) return;
-      const historySnapshot = [...flyPetManager.getDialogueHistory(islandId, petId)];
-      const summarySnapshot = flyPetManager.getConversationSummary(islandId, petId);
-      flyPetManager.pushDialogueTurn(islandId, petId, 'user', utterance);
-      const input = buildBrocaInput(resolvedSpecies, nextSnap, isOwner && !!userId, {
-        heardWord: heard?.label ?? tokens[0]!.label,
-        ownerUtterance: utterance,
-        dialogueHistory: historySnapshot,
-        conversationSummary: summarySnapshot,
-        speakerLabel,
-        peerName: flyPetManager.getNearestPeerName(islandId, petId),
-      });
       setTranslating(true);
-      void translateSpeech(langMode, input)
+      void converseWithIslandPet({
+        islandId,
+        petId,
+        species: resolvedSpecies,
+        petName,
+        breed,
+        utterance,
+        langMode,
+        isOwner,
+        speakerLabel,
+        userId,
+        onCallMotion: () => onAction?.(ACTION.CALL),
+      })
         .then((res) => {
-          flyPetManager.pushDialogueTurn(islandId, petId, 'pet', res.text);
-          setReplyText(res.text);
-          setReplySource(res.source);
-          flyPetManager.setSpeech(islandId, petId, res.text, res.mode, 5200);
+          if (!res) return;
+          setReplyText(res.reply.text);
+          setReplySource(res.reply.source);
+          setCortexMem({ ...res.memory });
         })
         .finally(() => {
           setTranslating(false);
@@ -343,16 +416,29 @@ export function FlyPetConnectomeControls({
     }
   };
 
+  const handleChatSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    sendUtterance(chatInput);
+  };
+
   const stateLabel = snap
     ? plain
       ? petMood(snap, resolvedSpecies)
       : (BEHAVIOR_LABEL[snap.behavior_state] ?? snap.behavior_state)
     : null;
+  const moodLabel = snap ? petMood(snap, resolvedSpecies) : null;
   const phenotype = flyPetManager.getPhenotype(islandId, petId);
   const islandPeers = flyPetManager.getIslandPeers(islandId, petId);
   const canBreed = islandPeers.length > 0 && (snap?.peer_bond ?? 0) > 0.5;
   const visibleActions = isOwner ? ACTIONS : ACTIONS.filter((item) => item.guestAllowed);
-  const bowlHasFood = (snap?.food_amount ?? 0) > 0.05;
+  const bowlAmount = snap?.food_amount ?? 0;
+  const bowlHasFood = bowlAmount > 0.05;
+  const hungerVal = snap?.hunger ?? 0.25;
+  const bladderVal = snap?.bladder ?? 0.1;
+  const ownerAbsent = flyPetManager.isAbsent(islandId, petId);
+  const isSleeping = Boolean(snap?.is_sleeping);
+  const savedBytes = flyPetManager.getSavedBytes(islandId, petId);
+  const dialogueHistory = flyPetManager.getDialogueHistory(islandId, petId);
   const bladderUrgent = Boolean(
     snap && (snap.bladder > 0.55 || (snap.gaze_alert_target && snap.gaze_alert_target !== 'none')),
   );
@@ -360,6 +446,17 @@ export function FlyPetConnectomeControls({
     Boolean(snap) &&
     ((snap?.ch_locomotion ?? 0) > 0 || (snap?.ch_posture ?? 0) > 0 || (snap?.ch_head_vocal ?? 0) > 0);
   const hasHabits = Boolean(snap?.motor_habits && snap.motor_habits.length > 0);
+  const effectiveLangStage = clampLanguageStage(
+    Math.max(
+      snap?.language_stage ?? 0,
+      stage5Unlocked ? 5 : cortexMem.turnCount >= 6 || cortexMem.facts.length > 0 ? 4 : 3,
+    ),
+  );
+  const pureMemoryCount = cortexMem.facts.length + (snap?.vocab?.length ?? 0);
+  const stageBadge =
+    langMode === 'pure'
+      ? `순수 뇌${pureMemoryCount > 0 ? ` · 기억 ${pureMemoryCount}` : ''}`
+      : LANGUAGE_STAGE_LABEL[effectiveLangStage];
 
   const handleIslandBreed = () => {
     ensureReadyAndRun(() => {
@@ -368,6 +465,546 @@ export function FlyPetConnectomeControls({
     });
   };
 
+  const renderGeneticsBody = () => (
+    <div className="flypet-embed-genetics" data-embed-genetics>
+      {phenotype && (
+        <div className="flypet-genetics-summary">
+          <span
+            className="flypet-swatch"
+            style={{ backgroundColor: phenotype.morphology.coat_hex }}
+            title={`모색 HUE ${Math.round(phenotype.morphology.coat_hue)}°`}
+          />
+          <strong data-lineage-gen>
+            {plain ? `${phenotype.generation}세대` : `Gen ${phenotype.generation}`}
+          </strong>
+          {plain ? (
+            phenotype.primarch_id !== null && (
+              <span className="flypet-genetics-meta">
+                {PRIMARCH_PRESETS[phenotype.primarch_id]?.labelKo.split(' ')[0]}
+              </span>
+            )
+          ) : (
+            <span className="flypet-genetics-meta">
+              #{phenotype.lineage_id.toString(16).slice(-6).toUpperCase()} · {phenotype.primarch_name}
+            </span>
+          )}
+          {phenotype.epistasis_mode !== 'normal' && (
+            <span className="flypet-v3-pill is-anticipate" data-epistasis-badge>
+              {phenotype.epistasis_mode === 'albino_mask' ? '알비노 마스킹' : '파스텔 희석'}
+            </span>
+          )}
+          {phenotype.inbreeding_warning ? (
+            <span className="flypet-inbreed-warn" data-inbreeding-warning>
+              {plain ? '근친 주의' : `근친 주의 F=${Math.round(phenotype.inbreeding_coeff * 100)}%`}
+            </span>
+          ) : (
+            !plain && (
+              <span className="flypet-genetics-meta" data-inbreeding-coeff>
+                근친도 F={Math.round(phenotype.inbreeding_coeff * 100)}%
+              </span>
+            )
+          )}
+        </div>
+      )}
+
+      <div className="flypet-seg" role="group" aria-label="시조 원형">
+        {PRIMARCH_PRESETS.map((pr) => (
+          <button
+            key={pr.id}
+            type="button"
+            data-primarch={pr.id}
+            disabled={disabled}
+            className={phenotype?.primarch_id === pr.id ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            title={pr.summaryKo}
+            onClick={() => handleApplyPrimarch(pr.id)}
+          >
+            <span className="flypet-swatch-sm" style={{ backgroundColor: pr.swatchHex }} />
+            {pr.labelKo.split(' ')[0]}
+          </button>
+        ))}
+      </div>
+
+      {phenotype && (
+        <div className="flypet-genetics-traits">
+          <span>체형 {Math.round(phenotype.morphology.chubbiness * 100)}%</span>
+          <span>귀크기 {Math.round(phenotype.morphology.ear_scale * 100)}%</span>
+          <span>귀접힘 {Math.round(phenotype.morphology.ear_droop * 100)}%</span>
+          <span>꼬리길이 {Math.round(phenotype.morphology.tail_len * 100)}%</span>
+          <span>꼬리말림 {Math.round(phenotype.morphology.tail_curl * 100)}%</span>
+          <span>보폭 ×{phenotype.morphology.stride_scale.toFixed(2)}</span>
+          <span>HUE {Math.round(phenotype.morphology.coat_hue)}°</span>
+          <span>무늬 {Math.round(phenotype.morphology.pattern_amp * 100)}%</span>
+        </div>
+      )}
+
+      {onTogglePeer && (
+        <div className="flypet-embed-actions" data-peer-controls>
+          <button
+            type="button"
+            className={peerActive ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            aria-pressed={peerActive}
+            data-island-peer-toggle
+            disabled={disabled}
+            onClick={onTogglePeer}
+          >
+            {peerActive ? '동료 펫 마당에 함께 중' : '동료 펫 마당 초대'}
+          </button>
+          {peerActive && onPeerPrimarchChange && (
+            <div className="flypet-seg" role="group" aria-label="동료 시조 원형">
+              {PRIMARCH_PRESETS.map((pr) => (
+                <button
+                  key={pr.id}
+                  type="button"
+                  data-peer-primarch={pr.id}
+                  className={peerPrimarch === pr.id ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  onClick={() => onPeerPrimarchChange(pr.id)}
+                >
+                  {pr.labelKo.split(' ')[0]}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {islandPeers.length > 0 && (
+        <div className="flypet-embed-actions" data-island-breed-bar>
+          <button
+            type="button"
+            className="mg-btn is-small is-good"
+            disabled={disabled || !canBreed}
+            data-breed-next-gen
+            title={
+              !canBreed
+                ? '동료 유대감(peer_bond)이 50%를 넘으면 교배할 수 있어요'
+                : '두 펫의 이배체 염색체를 감수분열 교차해 다음 세대를 탄생시켜요'
+            }
+            onClick={handleIslandBreed}
+          >
+            다음 세대 탄생 (교배)
+            {!canBreed ? ` · 유대 ${Math.round((snap?.peer_bond ?? 0) * 100)}%` : ''}
+          </button>
+        </div>
+      )}
+
+      {lastBreed && (
+        <div className="flypet-breed-result" data-breed-result>
+          <strong>
+            Gen {lastBreed.generation} 탄생 · 근친도 F={Math.round(lastBreed.inbreedingCoeff * 100)}%
+          </strong>
+          <div className="flypet-blend-row">
+            <span>
+              부모 A{' '}
+              <span
+                className="flypet-swatch-sm"
+                style={{ backgroundColor: lastBreed.parentAPhenotype.morphology.coat_hex }}
+              />
+              ({Math.round(lastBreed.parentAPhenotype.morphology.chubbiness * 100)}%)
+            </span>
+            <span>×</span>
+            <span>
+              부모 B{' '}
+              <span
+                className="flypet-swatch-sm"
+                style={{ backgroundColor: lastBreed.parentBPhenotype?.morphology.coat_hex ?? '#ccc' }}
+              />
+              ({Math.round((lastBreed.parentBPhenotype?.morphology.chubbiness ?? 0.5) * 100)}%)
+            </span>
+            <span>→</span>
+            <span>
+              자식 Gen {lastBreed.generation}{' '}
+              <span
+                className="flypet-swatch-sm"
+                style={{ backgroundColor: lastBreed.childPhenotype.morphology.coat_hex }}
+              />
+              ({Math.round(lastBreed.childPhenotype.morphology.chubbiness * 100)}%, 보폭 ×
+              {lastBreed.childPhenotype.morphology.stride_scale.toFixed(2)})
+            </span>
+          </div>
+          {lastBreed.inbreedingWarning && (
+            <span className="flypet-inbreed-warn" role="alert">
+              근친교배 경고 (F={Math.round(lastBreed.inbreedingCoeff * 100)}%): 다른 계통의 동료와 교배하세요.
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  // -------------------------------------------------------------------------
+  // FULL ISLAND PANEL MODE: Complete FlyPet feature set in clean sub-tabs
+  // -------------------------------------------------------------------------
+  if (fullPanel) {
+    return (
+      <div className="flypet-embed is-full" data-flypet-key={`${islandId}.${petId}`} data-flypet-full>
+        {/* Live status metrics strip */}
+        {snap && (
+          <div className="flypet-full-metrics" data-flypet-metrics>
+            <div className="flypet-full-status-row">
+              <span className="flypet-embed-status">{moodLabel}</span>
+              <span className="flypet-genetics-meta">{stateLabel}</span>
+              <span className="flypet-stage-badge" data-full-lang-stage>
+                {stageBadge}
+              </span>
+            </div>
+            <div className="flypet-metric-pills">
+              <span>애착 {snap.valence >= 0 ? '+' : ''}{snap.valence.toFixed(2)}</span>
+              <span>밥그릇 {Math.round(bowlAmount * 100)}%</span>
+              <span>배고픔 {Math.round(hungerVal * 100)}%</span>
+              <span className={bladderUrgent ? 'is-urgent' : undefined}>
+                배변 {Math.round(bladderVal * 100)}%
+              </span>
+              <span>WTA {WTA_SLOT_LABELS[snap.wta_winner] ?? 'Owner'}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Sub-tab navigation (Owner sees 2 clean tabs: 교감·대화 and 유전자·관리; guest stays on interact) */}
+        {isOwner && (
+          <div className="flypet-subtabs" role="tablist" aria-label="펫 기능">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'interact'}
+              className={subTab === 'interact' ? 'is-active' : undefined}
+              data-pet-subtab="interact"
+              onClick={() => setSubTab('interact')}
+            >
+              교감·대화
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'genetics'}
+              className={subTab === 'genetics' ? 'is-active' : undefined}
+              data-pet-subtab="genetics"
+              data-genetics-toggle
+              onClick={() => setSubTab('genetics')}
+            >
+              유전자·관리{phenotype && phenotype.generation > 1 ? ` G${phenotype.generation}` : ''}
+            </button>
+          </div>
+        )}
+
+        {/* TAB 1: 교감·대화 */}
+        {(!isOwner || subTab === 'interact') && (
+          <div className="flypet-subtab-body" data-subtab-panel="interact">
+            <div className="flypet-embed-actions" role="group" aria-label="교감">
+              {visibleActions.map((item) => (
+                <button
+                  key={item.code}
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled || ownerAbsent}
+                  data-flypet-action={item.code}
+                  onClick={() => handleAction(item.code)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+
+            {isOwner && (
+              <div className="flypet-embed-actions" role="group" aria-label="생활 행동">
+                <button
+                  type="button"
+                  className="mg-btn is-small is-good"
+                  disabled={disabled}
+                  data-flypet-v2="fill-bowl"
+                  onClick={handleFillBowl}
+                >
+                  밥그릇 채우기
+                </button>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled || bowlAmount <= 0.01}
+                  data-flypet-v2="empty-bowl"
+                  onClick={handleEmptyBowl}
+                >
+                  밥그릇 비우기
+                </button>
+                <button
+                  type="button"
+                  className={bladderUrgent ? 'mg-btn is-small is-good' : 'mg-btn is-small'}
+                  disabled={disabled}
+                  data-flypet-v2="relieve"
+                  onClick={handleRelieve}
+                >
+                  배변/산책 해결
+                </button>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled || ownerAbsent}
+                  data-flypet-v2="toy-throw"
+                  onClick={handleToyThrow}
+                >
+                  장난감 던지기
+                </button>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled || ownerAbsent}
+                  data-flypet-v2="toy-wiggle"
+                  onClick={handleToyWiggle}
+                >
+                  장난감 흔들기
+                </button>
+                <button
+                  type="button"
+                  className={ownerAbsent ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  aria-pressed={ownerAbsent}
+                  disabled={disabled}
+                  data-flypet-extra="absent"
+                  onClick={handleToggleAbsent}
+                >
+                  {ownerAbsent ? '귀가 (재회)' : '외출'}
+                </button>
+                <button
+                  type="button"
+                  className={isSleeping ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  disabled={disabled}
+                  data-flypet-extra="sleep"
+                  onClick={handleToggleSleep}
+                >
+                  {isSleeping ? '깨우기' : '재우기'}
+                </button>
+              </div>
+            )}
+
+            {isOwner && (
+              <div className="flypet-embed-actions" role="group" aria-label="클리커 훈련">
+                <button
+                  type="button"
+                  className="mg-btn is-small is-good"
+                  disabled={disabled || ownerAbsent}
+                  data-flypet-clicker="reward"
+                  title="최근 2.5초 이내 창발 동작 조합을 PAM 도파민으로 강화"
+                  onClick={handleClickerReward}
+                >
+                  딸깍! 칭찬
+                </button>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled || ownerAbsent}
+                  data-flypet-clicker="correct"
+                  title="최근 2.5초 이내 원치 않는 동작을 부드럽게 억제"
+                  onClick={handleClickerCorrect}
+                >
+                  안돼
+                </button>
+              </div>
+            )}
+
+            {(clickerNotice || hasLiveCombo || hasHabits) && (
+              <div className="flypet-motor-strip" data-motor-habits>
+                {clickerNotice && (
+                  <span
+                    className={
+                      clickerNotice.kind === 'reward'
+                        ? 'flypet-clicker-flash is-good'
+                        : 'flypet-clicker-flash is-warn'
+                    }
+                    data-clicker-feedback
+                  >
+                    {clickerNotice.label}
+                  </span>
+                )}
+                {hasLiveCombo && snap && (
+                  <span className="flypet-habit-badge is-live" data-motor-combo>
+                    창발: {formatMotorComboKo(snap.ch_locomotion ?? 0, snap.ch_posture ?? 0, snap.ch_head_vocal ?? 0)}
+                  </span>
+                )}
+                {snap?.motor_habits?.map((h, idx) => (
+                  <span
+                    key={`${h.context_hash}-${h.locomotion}-${h.posture}-${h.head_vocal}-${idx}`}
+                    className={h.consolidated ? 'flypet-habit-badge is-consolidated' : 'flypet-habit-badge'}
+                    data-motor-habit
+                  >
+                    {h.consolidated ? '★ ' : ''}
+                    {formatMotorComboKo(h.locomotion, h.posture, h.head_vocal)}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Language brain header + quick phrase chips + chat form */}
+            <div className="flypet-lang-toolbar">
+              <div className="flypet-seg" role="group" aria-label="언어 출력 모드">
+                <button
+                  type="button"
+                  className={langMode === 'pure' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  aria-pressed={langMode === 'pure'}
+                  data-lang-mode="pure"
+                  onClick={() => setLangMode('pure')}
+                >
+                  순수 뇌
+                </button>
+                <button
+                  type="button"
+                  className={langMode === 'broca' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  aria-pressed={langMode === 'broca'}
+                  data-lang-mode="broca"
+                  onClick={() => setLangMode('broca')}
+                >
+                  로컬 자연어
+                </button>
+              </div>
+              {isOwner && (
+                <button
+                  type="button"
+                  className={stage5Unlocked ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  aria-pressed={stage5Unlocked}
+                  data-stage5-toggle
+                  disabled={disabled}
+                  onClick={() => {
+                    const next = !stage5Unlocked;
+                    setStage5Unlocked(next);
+                    if (next) setLangMode('broca');
+                    ensureReadyAndRun(() => {
+                      flyPetManager.unlockStage5(islandId, petId, next);
+                    });
+                  }}
+                >
+                  {stage5Unlocked ? 'Lv.5 ON' : 'Lv.5 해금'}
+                </button>
+              )}
+            </div>
+
+            <div className="flypet-quick-phrases" role="group" aria-label="빠른 말 걸기">
+              {QUICK_PHRASES.map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  className="flypet-quick-chip"
+                  disabled={disabled || translating}
+                  data-quick-phrase={phrase}
+                  onClick={() => sendUtterance(phrase)}
+                >
+                  {phrase}
+                </button>
+              ))}
+            </div>
+
+            <form className="flypet-chat-bar" onSubmit={handleChatSubmit}>
+              <input
+                type="text"
+                className="flypet-chat-input"
+                aria-label="펫에게 말 걸기"
+                placeholder={
+                  petName
+                    ? `${petName}에게 말 걸기 (맘마, 내 이름은 ○○이야, 사과는 과일이야)`
+                    : '펫에게 말 걸기 (맘마, 놀자, 사과는 과일이야)'
+                }
+                maxLength={240}
+                disabled={disabled}
+                value={chatInput}
+                onKeyDown={(e) => e.stopPropagation()}
+                onChange={(e) => setChatInput(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="mg-btn is-small is-primary"
+                disabled={disabled || translating || !chatInput.trim()}
+                data-flypet-chat-send
+              >
+                말 걸기
+              </button>
+            </form>
+
+            {replyText && (
+              <div className="flypet-speech-bubble" role="status" data-flypet-speech>
+                <span>{replyText}</span>
+                <span className="flypet-speech-tag">
+                  {replySource === 'broca-llm'
+                    ? '원격 LLM'
+                    : replySource === 'broca-local'
+                      ? '로컬 자연어'
+                      : '순수 뇌'}
+                </span>
+              </div>
+            )}
+
+            {(cortexMem.ownerName || cortexMem.facts.length > 0 || (snap?.vocab && snap.vocab.length > 0)) && (
+              <div className="flypet-cortex-chips" data-cortex-memory>
+                {cortexMem.ownerName && (
+                  <span className="flypet-fact-tag">주인: {cortexMem.ownerName}</span>
+                )}
+                {cortexMem.facts.slice(-4).map((f) => (
+                  <span key={`${f.subject}:${f.relation}`} className="flypet-fact-tag">
+                    {f.subject === '좋아하는것' ? `♥ ${f.object}` : `${f.subject}=${f.object}`}
+                  </span>
+                ))}
+                {snap?.vocab?.slice(0, 4).map((v) => (
+                  <span key={`${v.hash}:${v.label}`} className="flypet-style-tag">
+                    #{v.label}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {dialogueHistory.length > 0 && (
+              <details className="flypet-chat-log-details">
+                <summary>최근 대화 기록 ({dialogueHistory.length})</summary>
+                <ul className="flypet-chat-log">
+                  {dialogueHistory.slice(-6).map((turn, idx) => (
+                    <li key={`${turn.role}-${idx}`} className={turn.role === 'user' ? 'is-user' : 'is-pet'}>
+                      <b>{turn.role === 'user' ? (isOwner ? '나' : '방문자') : (petName || '펫')}</b>
+                      <span>{turn.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: 유전자·관리 (Primarchs, 교배, 뇌 메모리 저장/초기화 — 배고픔/배변 수동 조절 & 뇌 X-Ray 제거) */}
+        {isOwner && subTab === 'genetics' && (
+          <div className="flypet-subtab-body" data-subtab-panel="genetics">
+            {renderGeneticsBody()}
+
+            <div className="flypet-storage-bar">
+              <span className="flypet-genetics-meta">
+                뇌 메모리 {savedBytes !== null ? `${(savedBytes / 1024).toFixed(2)} KB` : '대기 중'} · 기억 사실 {cortexMem.facts.length}개
+              </span>
+              <div className="flypet-embed-actions">
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled}
+                  data-flypet-save
+                  onClick={handleManualSave}
+                >
+                  저장
+                </button>
+                <button
+                  type="button"
+                  className="mg-btn is-small"
+                  disabled={disabled}
+                  data-flypet-reset
+                  onClick={handleResetBrain}
+                >
+                  뇌 초기화
+                </button>
+              </div>
+              {saveNotice && (
+                <p className="flypet-genetics-meta" role="status">
+                  {saveNotice}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // COMPACT & PLAIN MODES (Backwards-compatible with lab embeds & unit tests)
+  // -------------------------------------------------------------------------
   return (
     <div className="flypet-embed" data-flypet-key={`${islandId}.${petId}`}>
       <div className="flypet-embed-head">
@@ -403,33 +1040,39 @@ export function FlyPetConnectomeControls({
               disabled={disabled}
               onClick={() => setGeneticsOpen((open) => !open)}
             >
-              {plain ? `유전자${phenotype && phenotype.generation > 1 ? ` ${phenotype.generation}세대` : ''}` : `유전자${phenotype ? ` Gen ${phenotype.generation}` : ''}`}
+              {plain
+                ? `유전자${phenotype && phenotype.generation > 1 ? ` ${phenotype.generation}세대` : ''}`
+                : `유전자${phenotype ? ` Gen ${phenotype.generation}` : ''}`}
             </button>
-            {!plain && <button
-              type="button"
-              className={stage5Unlocked ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-              aria-pressed={stage5Unlocked}
-              data-stage5-toggle
-              disabled={disabled}
-              onClick={() => {
-                const next = !stage5Unlocked;
-                setStage5Unlocked(next);
-                if (next) setLangMode('broca');
-                ensureReadyAndRun(() => {
-                  flyPetManager.unlockStage5(islandId, petId, next);
-                });
-              }}
-            >
-              {stage5Unlocked ? 'Lv.5 ON' : 'Lv.5 해금'}
-            </button>}
-            {!plain && <button
-              type="button"
-              className="mg-btn is-small flypet-xray-toggle"
-              aria-pressed={xrayOpen}
-              onClick={() => setXrayOpen((open) => !open)}
-            >
-              뇌 활동 X-Ray
-            </button>}
+            {!plain && (
+              <button
+                type="button"
+                className={stage5Unlocked ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                aria-pressed={stage5Unlocked}
+                data-stage5-toggle
+                disabled={disabled}
+                onClick={() => {
+                  const next = !stage5Unlocked;
+                  setStage5Unlocked(next);
+                  if (next) setLangMode('broca');
+                  ensureReadyAndRun(() => {
+                    flyPetManager.unlockStage5(islandId, petId, next);
+                  });
+                }}
+              >
+                {stage5Unlocked ? 'Lv.5 ON' : 'Lv.5 해금'}
+              </button>
+            )}
+            {!plain && (
+              <button
+                type="button"
+                className="mg-btn is-small flypet-xray-toggle"
+                aria-pressed={xrayOpen}
+                onClick={() => setXrayOpen((open) => !open)}
+              >
+                뇌 활동 X-Ray
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -665,16 +1308,17 @@ export function FlyPetConnectomeControls({
               창발: {formatMotorComboKo(snap.ch_locomotion ?? 0, snap.ch_posture ?? 0, snap.ch_head_vocal ?? 0)}
             </span>
           )}
-          {!plain && snap?.motor_habits?.map((h, idx) => (
-            <span
-              key={`${h.context_hash}-${h.locomotion}-${h.posture}-${h.head_vocal}-${idx}`}
-              className={h.consolidated ? 'flypet-habit-badge is-consolidated' : 'flypet-habit-badge'}
-              data-motor-habit
-            >
-              {h.consolidated ? '★ ' : ''}
-              {formatMotorComboKo(h.locomotion, h.posture, h.head_vocal)}
-            </span>
-          ))}
+          {!plain &&
+            snap?.motor_habits?.map((h, idx) => (
+              <span
+                key={`${h.context_hash}-${h.locomotion}-${h.posture}-${h.head_vocal}-${idx}`}
+                className={h.consolidated ? 'flypet-habit-badge is-consolidated' : 'flypet-habit-badge'}
+                data-motor-habit
+              >
+                {h.consolidated ? '★ ' : ''}
+                {formatMotorComboKo(h.locomotion, h.posture, h.head_vocal)}
+              </span>
+            ))}
         </div>
       )}
 
@@ -684,7 +1328,7 @@ export function FlyPetConnectomeControls({
           className="flypet-chat-input"
           aria-label="펫에게 말 걸기"
           placeholder={petName ? `${petName}에게 말 걸기 (예: 맘마, 놀자)` : '펫에게 말 걸기 (예: 맘마)'}
-          maxLength={40}
+          maxLength={240}
           disabled={disabled}
           value={chatInput}
           onKeyDown={(e) => e.stopPropagation()}
@@ -698,152 +1342,46 @@ export function FlyPetConnectomeControls({
         >
           말 걸기
         </button>
-        {!plain && <div className="flypet-seg" role="group" aria-label="언어 출력 모드">
-          <button
-            type="button"
-            className={langMode === 'pure' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-            aria-pressed={langMode === 'pure'}
-            data-lang-mode="pure"
-            onClick={() => setLangMode('pure')}
-          >
-            순수 뇌
-          </button>
-          <button
-            type="button"
-            className={langMode === 'broca' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-            aria-pressed={langMode === 'broca'}
-            data-lang-mode="broca"
-            onClick={() => setLangMode('broca')}
-          >
-            로컬 자연어
-          </button>
-        </div>}
+        {!plain && (
+          <div className="flypet-seg" role="group" aria-label="언어 출력 모드">
+            <button
+              type="button"
+              className={langMode === 'pure' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+              aria-pressed={langMode === 'pure'}
+              data-lang-mode="pure"
+              onClick={() => setLangMode('pure')}
+            >
+              순수 뇌
+            </button>
+            <button
+              type="button"
+              className={langMode === 'broca' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+              aria-pressed={langMode === 'broca'}
+              data-lang-mode="broca"
+              onClick={() => setLangMode('broca')}
+            >
+              로컬 자연어
+            </button>
+          </div>
+        )}
       </form>
 
       {replyText && (
         <div className="flypet-speech-bubble" role="status" data-flypet-speech>
           <span>{replyText}</span>
-          {!plain && <span className="flypet-speech-tag">
-            {replySource === 'broca-llm'
-              ? '원격 LLM'
-              : replySource === 'broca-local'
-                ? '로컬 자연어'
-                : '순수 뇌'}
-          </span>}
-        </div>
-      )}
-
-      {isOwner && geneticsOpen && (
-        <div className="flypet-embed-genetics" data-embed-genetics>
-          {phenotype && (
-            <div className="flypet-genetics-summary">
-              <span
-                className="flypet-swatch"
-                style={{ backgroundColor: phenotype.morphology.coat_hex }}
-                title={`모색 HUE ${Math.round(phenotype.morphology.coat_hue)}°`}
-              />
-              <strong data-lineage-gen>{plain ? `${phenotype.generation}세대` : `Gen ${phenotype.generation}`}</strong>
-              {plain
-                ? phenotype.primarch_id !== null && <span className="flypet-genetics-meta">{PRIMARCH_PRESETS[phenotype.primarch_id]?.labelKo.split(' ')[0]}</span>
-                : <span className="flypet-genetics-meta">{phenotype.primarch_name}</span>}
-              {phenotype.epistasis_mode !== 'normal' && (
-                <span className="flypet-v3-pill is-anticipate" data-epistasis-badge>
-                  {phenotype.epistasis_mode === 'albino_mask' ? '알비노' : '파스텔'}
-                </span>
-              )}
-              {phenotype.inbreeding_warning && (
-                <span className="flypet-inbreed-warn" data-inbreeding-warning>
-                  {plain ? '근친 주의' : `근친 주의 F=${Math.round(phenotype.inbreeding_coeff * 100)}%`}
-                </span>
-              )}
-            </div>
-          )}
-
-          <div className="flypet-seg" role="group" aria-label="시조 원형">
-            {PRIMARCH_PRESETS.map((pr) => (
-              <button
-                key={pr.id}
-                type="button"
-                data-primarch={pr.id}
-                disabled={disabled}
-                className={phenotype?.primarch_id === pr.id ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                title={pr.summaryKo}
-                onClick={() => handleApplyPrimarch(pr.id)}
-              >
-                <span className="flypet-swatch-sm" style={{ backgroundColor: pr.swatchHex }} />
-                {pr.labelKo.split(' ')[0]}
-              </button>
-            ))}
-          </div>
-
-          {phenotype && (
-            <div className="flypet-genetics-traits">
-              <span>체형 {Math.round(phenotype.morphology.chubbiness * 100)}%</span>
-              <span>귀 {Math.round(phenotype.morphology.ear_scale * 100)}%</span>
-              <span>꼬리 {Math.round(phenotype.morphology.tail_len * 100)}%</span>
-              <span>보폭 ×{phenotype.morphology.stride_scale.toFixed(2)}</span>
-              <span>무늬 {Math.round(phenotype.morphology.pattern_amp * 100)}%</span>
-            </div>
-          )}
-
-          {onTogglePeer && (
-            <div className="flypet-embed-actions" data-peer-controls>
-              <button
-                type="button"
-                className={peerActive ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                aria-pressed={peerActive}
-                data-island-peer-toggle
-                disabled={disabled}
-                onClick={onTogglePeer}
-              >
-                {peerActive ? '동료 펫 마당에 함께 중' : '동료 펫 마당 초대'}
-              </button>
-              {peerActive && onPeerPrimarchChange && (
-                <div className="flypet-seg" role="group" aria-label="동료 시조 원형">
-                  {PRIMARCH_PRESETS.map((pr) => (
-                    <button
-                      key={pr.id}
-                      type="button"
-                      data-peer-primarch={pr.id}
-                      className={peerPrimarch === pr.id ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                      onClick={() => onPeerPrimarchChange(pr.id)}
-                    >
-                      {pr.labelKo.split(' ')[0]}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {isOwner && islandPeers.length > 0 && (
-        <div className="flypet-embed-actions" data-island-breed-bar>
-          <button
-            type="button"
-            className="mg-btn is-small is-good"
-            disabled={disabled || !canBreed}
-            data-breed-next-gen
-            onClick={handleIslandBreed}
-          >
-            {plain ? '새끼 낳기' : '다음 세대 탄생 (교배)'}{!canBreed ? ` · ${plain ? '친해진 정도' : '유대'} ${Math.round((snap?.peer_bond ?? 0) * 100)}%` : ''}
-          </button>
-        </div>
-      )}
-
-      {lastBreed && (
-        <div className="flypet-breed-result" data-breed-result>
-          <span>
-            {plain ? `${lastBreed.generation}세대가 태어났어요` : `Gen ${lastBreed.generation} 탄생 · 근친도 F=${Math.round(lastBreed.inbreedingCoeff * 100)}%`}
-          </span>
-          {lastBreed.inbreedingWarning && (
-            <span className="flypet-inbreed-warn" role="alert">
-              근친 주의!
+          {!plain && (
+            <span className="flypet-speech-tag">
+              {replySource === 'broca-llm'
+                ? '원격 LLM'
+                : replySource === 'broca-local'
+                  ? '로컬 자연어'
+                  : '순수 뇌'}
             </span>
           )}
         </div>
       )}
+
+      {isOwner && geneticsOpen && renderGeneticsBody()}
 
       {!plain && isOwner && xrayOpen && snap && <BrainOverlay snap={snap} info={info} phenotype={phenotype} inline />}
     </div>

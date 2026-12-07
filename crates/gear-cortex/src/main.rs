@@ -1,0 +1,480 @@
+//! Interactive CLI shell for `gear-cortex` v0.3 (`cargo run -p gear-cortex`).
+
+#![forbid(unsafe_code)]
+
+use gear_cortex::cortex::{LayerId, MAX_L4_BRANCHES, MAX_L4_DEPTH};
+use gear_cortex::gear::{format_q8, torus_lcm, NUM_PRIMES, TORUS_DIM};
+use gear_cortex::reason::GridMaze;
+use gear_cortex::tool::IntegerCalcPort;
+use gear_cortex::GearCortex;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+
+fn main() {
+    let mut brain = GearCortex::default();
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+
+    println!(
+        "=== gear-cortex v0.3 (Gear16 / Ch24 통합 인지 커널 | {}소수 {}빈, LCM={}) ===",
+        NUM_PRIMES,
+        TORUS_DIM,
+        torus_lcm()
+    );
+    println!("명령: 일반 대화 | /math <문제> | /physics <공식/시나리오> | /explain | /ingest <경로> [N] | /verify <문제> | /merge <json> | /puzzle | /sleep [cycles] | /stats | /calc <수식> | /save <파일> | /load <파일> | /help | /quit");
+
+    let mut line = String::new();
+    loop {
+        print!("gear> ");
+        let _ = stdout.flush();
+        line.clear();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) => break, // EOF
+            Ok(_) => {}
+            Err(err) => {
+                eprintln!("입력 읽기 오류: {err}");
+                break;
+            }
+        }
+
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if matches!(trimmed, "/quit" | "/exit" | ":q") {
+            println!("세션을 종료합니다.");
+            break;
+        }
+
+        if trimmed == "/help" {
+            print_help();
+            continue;
+        }
+
+        if trimmed == "/stats" {
+            print_stats(&brain);
+            continue;
+        }
+
+        if trimmed == "/puzzle" {
+            run_puzzles(&mut brain);
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/math") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /math <문제>");
+                println!("  예: /math diff 3*x^3 - 2*x^2 + 5*x - 7");
+                println!("  예: /math 2*x^2 - 5*x + 2 == 0");
+                println!("  예: /math prove (x + 2)^2 == x^2 + 4*x + 4");
+                println!("  예: /math prime 97");
+                println!("  예: /math inv 7 mod 26");
+                continue;
+            }
+            match brain.solve_math_str(rest) {
+                Ok(res) => {
+                    println!(
+                        "[기호 수학 검증 트리] 상태={} | 답={} | 탐색={}분기 (PPL1 가지치기 {}건, 깊이 {})",
+                        if res.verified { "VERIFIED(PASS)" } else { "REJECTED(ZERO-HALLUCINATION)" },
+                        res.answer.as_deref().unwrap_or("없음(검증 실패)"),
+                        res.branches_explored,
+                        res.branches_pruned,
+                        res.depth_reached
+                    );
+                    for s in &res.reasoning_tree.steps {
+                        println!(
+                            "  [깊이 {}|{}] {} => {} ({} | {})",
+                            s.depth,
+                            if s.verified { "PASS" } else { "PRUNED" },
+                            s.from_state,
+                            s.to_state,
+                            s.rule_applied,
+                            s.law_or_port
+                        );
+                    }
+                    println!(
+                        "  └ PAM 갱신={}건(Δw={:+}) | PPL1 억제 Δw={:+} | 정리재사용={:?}",
+                        res.pam_trace_report.entries_updated,
+                        res.pam_trace_report.total_weight_delta,
+                        res.ppl1_pruned_delta,
+                        res.lemma_reused
+                    );
+                    let exp = brain.explain_tree(&res.reasoning_tree);
+                    println!("  [자연어 설명] {}", exp.paragraph);
+                }
+                Err(err) => println!("[수학 파싱 오류] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/physics") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /physics <공식 또는 시나리오>");
+                println!("  예: /physics F == m*a");
+                println!("  예: /physics E == m*v^2/2");
+                println!("  예: /physics E == m*v");
+                println!("  예: /physics collision m1=2 v1=6 m2=4 v2=0");
+                println!("  예: /physics oscillator m=1 k=1 q0=1000 p0=0 steps=64");
+                continue;
+            }
+            match brain.solve_physics_str(rest) {
+                Ok(res) => {
+                    println!(
+                        "[물리 법칙 검증] 상태={} | 결과={} | 탐색={}분기 (PPL1 기각 {}건)",
+                        if res.verified { "VERIFIED(PASS)" } else { "REJECTED(LAW-VIOLATION)" },
+                        res.answer.as_deref().unwrap_or("없음(법칙 위반 기각)"),
+                        res.branches_explored,
+                        res.branches_pruned
+                    );
+                    for s in &res.reasoning_tree.steps {
+                        println!(
+                            "  [깊이 {}|{}] {} => {} ({})",
+                            s.depth,
+                            if s.verified { "PASS" } else { "PRUNED" },
+                            s.from_state,
+                            s.to_state,
+                            s.feedback
+                        );
+                    }
+                    println!(
+                        "  └ PAM 갱신={}건(Δw={:+}) | PPL1 억제 Δw={:+}",
+                        res.pam_trace_report.entries_updated,
+                        res.pam_trace_report.total_weight_delta,
+                        res.ppl1_pruned_delta
+                    );
+                    let exp = brain.explain_tree(&res.reasoning_tree);
+                    println!("  [자연어 설명] {}", exp.paragraph);
+                }
+                Err(err) => println!("[물리 파싱 오류] {err}"),
+            }
+            continue;
+        }
+
+        if trimmed == "/explain" {
+            match brain.explain_last() {
+                Some(exp) => {
+                    println!("=== 직전 추론 트리 자연어 설명 ({}문장) ===", exp.sentences.len());
+                    for (idx, sent) in exp.sentences.iter().enumerate() {
+                        println!("  {}. {sent}", idx + 1);
+                    }
+                    println!("  [요약 문단] {}", exp.paragraph);
+                }
+                None => println!("설명할 직전 추론 트리가 없습니다. 먼저 /math, /physics, 또는 /verify를 실행하세요."),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/ingest") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /ingest <파일_또는_디렉터리_경로> [자동수면_청크간격(기본 8)]");
+                continue;
+            }
+            let (path_str, sleep_every) = parse_ingest_args(rest);
+            match brain.ingest_corpus_stream(path_str, sleep_every) {
+                Ok(report) => println!("{}", report.format_summary()),
+                Err(err) => println!("[인제스트 실패] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/verify") {
+            let rest = rest.trim();
+            if rest.is_empty() {
+                println!("사용법: /verify <문제>");
+                println!("  예: /verify 3 * x + 5 == 26");
+                println!("  예: /verify (12 + 8) * 3");
+                println!("  예: /verify seq: 1, 1, 2, 3, 5");
+                println!("  예: /verify logic: 구름->비, 비->강, 강->바다 ? 구름->바다");
+                println!("  예: /verify maze");
+                continue;
+            }
+            match brain.solve_verified_str(rest) {
+                Ok(sol) => {
+                    println!(
+                        "[자기검증 추론] 상태={} | 답={} | 가설={}개 생성 / {}개 PPL1 가지치기 | 포트={}",
+                        if sol.verified { "VERIFIED(PASS)" } else { "REJECTED(ZERO-HALLUCINATION)" },
+                        sol.answer.as_deref().unwrap_or("없음(검증 실패)"),
+                        sol.candidates_generated,
+                        sol.candidates_pruned,
+                        sol.verifier_port
+                    );
+                    println!(
+                        "  └ 피드백: {} | PAM 갱신={}건(Δw={:+}) | PPL1 억제 Δw={:+}",
+                        sol.verifier_feedback,
+                        sol.pam_trace_report.entries_updated,
+                        sol.pam_trace_report.total_weight_delta,
+                        sol.ppl1_pruned_delta
+                    );
+                }
+                Err(err) => println!("[검증 파싱 오류] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(path) = trimmed.strip_prefix("/merge") {
+            let path = strip_quotes(path.trim());
+            if path.is_empty() {
+                println!("사용법: /merge <병합할_brain.json_경로>");
+                continue;
+            }
+            match fs::read_to_string(path) {
+                Ok(raw) => match GearCortex::from_json(&raw) {
+                    Ok(other) => {
+                        let rep = brain.merge_cortex(&other);
+                        println!(
+                            "[다중 피질 병합 완료] 원본고정={} | 신규추가=+{} | 합병={} | 충돌해결={} | 어휘=+{} (합병 {}) | 전체시냅스={} (고정 {}) | Ch24={}",
+                            rep.donor_consolidated_seen,
+                            rep.added_synapses,
+                            rep.merged_synapses,
+                            rep.conflicts_resolved,
+                            rep.added_vocab,
+                            rep.merged_vocab,
+                            rep.total_synapses_after,
+                            rep.consolidated_after,
+                            if rep.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+                        );
+                    }
+                    Err(err) => println!("[병합 JSON 파싱 실패] {err}"),
+                },
+                Err(err) => println!("[병합 파일 읽기 실패] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("/sleep") {
+            let cycles = rest
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|&c| c > 0)
+                .unwrap_or(24);
+            let report = brain.sleep_consolidate(cycles);
+            println!(
+                "[수면 압축 완료] cycles={} | 재생 에피소드={} | 해마 {} -> {} | 활성 시냅스 {} -> {} (가지치기 -{}) | 영구 고정 시냅스 {} -> {} | 고정 어휘={} | 고정 정리=+{} | Ch24={}",
+                report.cycles,
+                report.episodes_replayed,
+                report.hippocampus_before,
+                report.hippocampus_after,
+                report.synapses_before,
+                report.synapses_after,
+                report.pruned_count,
+                report.consolidated_before,
+                report.consolidated_after,
+                report.vocab_consolidated,
+                report.lemmas_consolidated,
+                if report.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+            );
+            continue;
+        }
+
+        if let Some(expr) = trimmed.strip_prefix("/calc") {
+            let expr = expr.trim();
+            if expr.is_empty() {
+                println!("사용법: /calc 12 + 34 * 2");
+                continue;
+            }
+            let mut calc = IntegerCalcPort::new();
+            calc.enqueue_expr(expr);
+            if let Some(outcome) = brain.interact_port(&mut calc) {
+                println!(
+                    "[도구·정수계산] {} (accepted={}, PAM={}, PPL1={})",
+                    outcome.feedback_text, outcome.accepted, outcome.reward_pam, outcome.penalty_ppl1
+                );
+            }
+            continue;
+        }
+
+        if let Some(path) = trimmed.strip_prefix("/save") {
+            let path = path.trim();
+            if path.is_empty() {
+                println!("사용법: /save brain.json");
+                continue;
+            }
+            match brain.to_json().and_then(|json| {
+                fs::write(path, json).map_err(serde_json::Error::io)
+            }) {
+                Ok(()) => println!("[저장 완료] {path}"),
+                Err(err) => println!("[저장 실패] {err}"),
+            }
+            continue;
+        }
+
+        if let Some(path) = trimmed.strip_prefix("/load") {
+            let path = path.trim();
+            if path.is_empty() {
+                println!("사용법: /load brain.json");
+                continue;
+            }
+            match fs::read_to_string(path) {
+                Ok(raw) => match GearCortex::from_json(&raw) {
+                    Ok(loaded) => {
+                        brain = loaded;
+                        println!("[복원 완료] {path} (tick={}, 어휘={})", brain.cortex.tick, brain.lang.vocab_size());
+                    }
+                    Err(err) => println!("[JSON 파싱 실패] {err}"),
+                },
+                Err(err) => println!("[파일 읽기 실패] {err}"),
+            }
+            continue;
+        }
+
+        // Standard natural-language interaction
+        let resp = brain.process_text(trimmed);
+        println!("{}", resp.reply);
+        println!(
+            "  └ 토큰={:?} | 신규={:?} | 옹알이={} | 예측오차={} | 갈증={} | Trace 갱신={}건(Δw={:+})",
+            resp.discovered_tokens,
+            resp.novel_tokens,
+            resp.babbled,
+            resp.avg_prediction_error,
+            resp.epistemic_hunger,
+            resp.trace_report.entries_updated,
+            resp.trace_report.total_weight_delta
+        );
+    }
+}
+
+fn strip_quotes(s: &str) -> &str {
+    s.strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .or_else(|| s.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')))
+        .unwrap_or(s)
+}
+
+fn parse_ingest_args(rest: &str) -> (&str, usize) {
+    let trimmed = rest.trim();
+    if let Some(after_quote) = trimmed.strip_prefix('"') {
+        if let Some((path, tail)) = after_quote.split_once('"') {
+            let sleep_every = tail
+                .trim()
+                .parse::<usize>()
+                .ok()
+                .filter(|&n| n > 0)
+                .unwrap_or(8);
+            return (path, sleep_every);
+        }
+    }
+    if Path::new(trimmed).exists() {
+        return (trimmed, 8);
+    }
+    if let Some((head, tail)) = trimmed.rsplit_once(char::is_whitespace) {
+        if let Ok(n) = tail.trim().parse::<usize>() {
+            if n > 0 {
+                return (strip_quotes(head.trim()), n);
+            }
+        }
+    }
+    (strip_quotes(trimmed), 8)
+}
+
+fn print_help() {
+    println!("사용 가능한 명령:");
+    println!("  <문장>                    : 실시간 어휘·관계 학습, 토러스 회상 및 Epistemic Hunger 옹알이");
+    println!("  + / -                     : 최근 128스텝 Eligibility Trace에 PAM 보상(+) 또는 PPL1 억제(-) 소급 적용");
+    println!("  /math <문제>              : 기호 미분(diff), 다항식 방정식, 유리수 대수 증명(prove), 소수/합동 추론");
+    println!("  /physics <공식/시나리오>  : SI 차원 정합 검사(F==m*a, E==m*v^2/2), 탄성충돌(collision), 심플렉틱 진동자(oscillator)");
+    println!("  /explain                  : 직전 추론(/math, /physics, /verify)의 검증 트리를 자연어 다문장으로 설명");
+    println!("  /ingest <경로> [N]        : 로컬 파일/디렉터리 스트리밍 학습 + N청크마다 자동 수면 압축 및 벤치마크 출력");
+    println!("  /verify <문제>            : Zero-Hallucination 자기검증 추론 (방정식/수식/seq:/logic:/maze)");
+    println!("  /merge <json_경로>        : 다른 도메인 학습 피질 JSON의 영구고정 시냅스 및 정리를 충돌 없이 병합");
+    println!("  /puzzle                   : 수열 패턴 · 5x5 미로 Mental Rollout · 논리 연쇄 추론 테스트");
+    println!("  /sleep [cycles]           : 수면 재생·가지치기·장기 피질/정리(Lemma) 고정 실행 (기본 24사이클)");
+    println!("  /stats                    : 4계층 예측 오차, 12소수 토러스 엔트로피, 활성/고정 시냅스, L4 트리, 정리, 메모리 출력");
+    println!("  /calc <수식>              : SensoryMotorPort 정수 계산기 도구 실행 (예: /calc (17 + 23) * 3)");
+    println!("  /save <경로>              : 전체 인지 커널 상태를 JSON으로 저장");
+    println!("  /load <경로>              : JSON에서 인지 커널 상태 복원 (v0.1/v0.2 하위 호환)");
+    println!("  /quit                     : CLI 종료");
+}
+
+fn print_stats(brain: &GearCortex) {
+    let s = brain.stats();
+    println!(
+        "=== Cortex Stats (tick={}, sleep_sessions={}, {}소수/{}빈, Ch24={}) ===",
+        s.tick,
+        brain.sleep_sessions,
+        NUM_PRIMES,
+        TORUS_DIM,
+        if s.all_ch24_stable { "STABLE" } else { "UNSTABLE" }
+    );
+    for (i, id) in LayerId::ALL.iter().enumerate() {
+        println!(
+            "  {:14} | err={:<5} (EMA={}) | entropy={} | energy={} | max_cell={}",
+            id.label(),
+            s.layer_errors[i],
+            s.layer_ema_errors[i],
+            s.layer_entropies[i],
+            s.layer_energies[i],
+            s.ch24_reports[i].max_cell_abs
+        );
+    }
+    println!(
+        "  시냅스: 활성={} / 영구고정={} | 해마 버퍼={} | Trace={}/{} | L4 트리={}/{}분기(깊이≤{}) | 고정정리={} | 어휘={} | 메모리={} B",
+        s.active_synapses,
+        s.consolidated_synapses,
+        s.hippocampus_episodes,
+        s.trace_len,
+        s.trace_capacity,
+        s.l4_hypothesis_count,
+        MAX_L4_BRANCHES,
+        MAX_L4_DEPTH,
+        s.lemma_count,
+        s.vocab_size,
+        s.memory_bytes
+    );
+    println!(
+        "  신경조절: PAM={} | PPL1={} | Epistemic Hunger={}",
+        format_q8(s.pam.raw() as i32),
+        format_q8(s.ppl1.raw() as i32),
+        format_q8(s.epistemic_hunger.raw() as i32)
+    );
+}
+
+fn run_puzzles(brain: &mut GearCortex) {
+    println!("=== 1. 수열 패턴 추론 (L2-L4 Mental Rollout) ===");
+    let sequences: &[&[i64]] = &[
+        &[2, 5, 8, 11],
+        &[3, 6, 12, 24],
+        &[1, 1, 2, 3, 5],
+        &[1, 4, 9, 16],
+    ];
+    for seq in sequences {
+        let sol = brain.solve_sequence(seq);
+        println!(
+            "  입력={seq:?} -> {} | 다음 3항={:?} | 오차={} | Trace Δw={:+}",
+            sol.rule_name, sol.next_three, sol.prefix_error, sol.trace_report.total_weight_delta
+        );
+    }
+
+    println!("=== 2. 5x5 미로 탐색 (Mental Rollout + 64스텝 Eligibility Trace) ===");
+    let maze = GridMaze::default_benchmark();
+    let run1 = brain.solve_maze(&maze, 40);
+    println!(
+        "  [1차 탐색] 해결={} | 시도={}회 | 롤아웃={}스텝 | 경로길이={} | Trace 갱신={}건(Δw={:+})",
+        run1.solved,
+        run1.attempts_used,
+        run1.total_rollout_steps,
+        run1.path.len().saturating_sub(1),
+        run1.trace_report.entries_updated,
+        run1.trace_report.total_weight_delta
+    );
+    let run2 = brain.solve_maze(&maze, 10);
+    println!(
+        "  [2차 회상] 해결={} | 시도={}회 | 기억유도={}스텝 | 경로={:?}",
+        run2.solved, run2.attempts_used, run2.memory_guided_steps, run2.path
+    );
+
+    println!("=== 3. 다단계 논리 연쇄 추론 ===");
+    let facts = [("태양", "빛"), ("빛", "광합성"), ("광합성", "산소")];
+    let logic = brain.solve_logic(&facts, "태양", "산소");
+    println!(
+        "  태양 -> ? -> 산소 : 해결={} | 경로={} | Trace Δw={:+}",
+        logic.solved,
+        logic.chain.join(" → "),
+        logic.trace_report.total_weight_delta
+    );
+}

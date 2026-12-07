@@ -24,7 +24,9 @@ import {
 } from '../../pets/flypet/flypetClient';
 import {
   clampPetToIsland,
+  computeStandoffTarget,
   flyPetHeadingToYaw,
+  separateFromCircle,
   shortestAngleDelta,
   steerAroundRects,
   type IslandRectObstacle,
@@ -55,6 +57,8 @@ const BOWL_SPOT: V3 = [CARE_YARD[0] + 0.85, 0, CARE_YARD[1] + 0.34];
 /** Standpoint right in front of the food bowl so the pet's snout reaches into the kibble without clipping the bowl mesh. */
 const BOWL_EAT_SPOT: V3 = [BOWL_SPOT[0] - 0.28, 0, BOWL_SPOT[2] + 0.14];
 const PAD_SPOT: V3 = [CARE_YARD[0] + 1.32, 0, CARE_YARD[1] - 0.52];
+/** Front porch door spot where the pet waits when `외출` (`ownerAbsent`) mode is active. */
+const DOOR_SPOT: V3 = [0.0, 0, 1.55];
 
 /** Island metres per 1 FlyPet local metre (sliding anchor keeps connectome near `(0, 0)` across the full 60 m island). */
 const WORLD_PER_FLY = 0.92;
@@ -64,6 +68,52 @@ const RECALL_MAX_SECONDS = 9.5;
 const EAT_DRIVE_MAX_SECONDS = 14.0;
 const SEZ_START_HUNGER = 0.18;
 const SEZ_STOP_HUNGER = 0.045;
+/** Hard keepout radius around the player's guardian avatar so pets NEVER overlap or clip into the owner. */
+const OWNER_PERSONAL_RADIUS = 1.05;
+/** Comfortable standoff distance beside the player where a recalled/following pet stops and looks up. */
+const OWNER_STANDOFF_DIST = 1.32;
+/** Minimum center-to-center spacing between multiple pets roaming the same island. */
+const PET_SEPARATION_RADIUS = 0.74;
+
+/** Enforce island bounds + strict non-overlap against the player avatar and other roaming pets. */
+function resolvePetPosition(
+  wx: number,
+  wz: number,
+  walkerAt: readonly [number, number, number] | null,
+  selfKey: string,
+  allPositions: Map<string, readonly [number, number]>,
+  fallbackAngle: number,
+): [number, number] {
+  let [x, z] = clampPetToIsland(wx, wz, ISLAND_ROAM_LIMITS);
+
+  // Separate from other roaming pets on the same island
+  for (const [otherKey, otherPos] of allPositions) {
+    if (otherKey === selfKey) continue;
+    [x, z] = separateFromCircle(x, z, otherPos[0], otherPos[1], PET_SEPARATION_RADIUS, fallbackAngle);
+  }
+
+  // Hard personal-space keepout around the player avatar so pet and player never overlap
+  if (walkerAt) {
+    [x, z] = separateFromCircle(x, z, walkerAt[0], walkerAt[2], OWNER_PERSONAL_RADIUS, fallbackAngle);
+  }
+
+  [x, z] = clampPetToIsland(x, z, ISLAND_ROAM_LIMITS);
+
+  // If house/shore clamping pushed the pet back inside the player's personal space, slide tangentially clear
+  if (walkerAt && Math.hypot(x - walkerAt[0], z - walkerAt[2]) < OWNER_PERSONAL_RADIUS - 0.02) {
+    const baseAng = Math.atan2(z - walkerAt[2], x - walkerAt[0]);
+    for (const step of [0.6, -0.6, 1.2, -1.2, 1.9, -1.9, Math.PI]) {
+      const candX = walkerAt[0] + Math.cos(baseAng + step) * (OWNER_PERSONAL_RADIUS + 0.06);
+      const candZ = walkerAt[2] + Math.sin(baseAng + step) * (OWNER_PERSONAL_RADIUS + 0.06);
+      const [cx, cz] = clampPetToIsland(candX, candZ, ISLAND_ROAM_LIMITS);
+      if (Math.hypot(cx - walkerAt[0], cz - walkerAt[2]) >= OWNER_PERSONAL_RADIUS - 0.02) {
+        return [cx, cz];
+      }
+    }
+  }
+
+  return [x, z];
+}
 
 /** Main house plinth + porch keepout so pets smoothly walk around the house rather than clipping through walls. */
 const HOUSE_RECTS: readonly IslandRectObstacle[] = [
@@ -100,19 +150,20 @@ const HEART_GEO = new SphereGeometry(0.042, 10, 8);
 const HEART_MAT = new MeshBasicMaterial({ color: '#f472b6', transparent: true, opacity: 0.9 });
 const HEART_ACCENT_MAT = new MeshBasicMaterial({ color: '#fb7185', transparent: true, opacity: 0.9 });
 
-/** Minimal glass-style speech pill texture for vocalization / learned-word / Broca speech over the 3D pet. */
+/** Minimal glass-style speech pill texture for vocalization / learned-word / pure-brain speech over the 3D pet. */
 function makeBubbleMaterial(text: string, accent: string, wide = false): SpriteMaterial | null {
   if (typeof document === 'undefined') return null;
+  const multiLine = wide && text.length > 22;
   const canvas = document.createElement('canvas');
-  canvas.width = wide ? 360 : 160;
-  canvas.height = wide ? 72 : 64;
+  canvas.width = multiLine ? 480 : wide ? 360 : 160;
+  canvas.height = multiLine ? 124 : wide ? 72 : 64;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
   ctx.strokeStyle = accent;
   ctx.lineWidth = 4;
-  const r = wide ? 26 : 24;
+  const r = multiLine ? 22 : wide ? 26 : 24;
   const x = 10;
   const y = 10;
   const w = canvas.width - 20;
@@ -131,10 +182,39 @@ function makeBubbleMaterial(text: string, accent: string, wide = false): SpriteM
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#1d1830';
-  ctx.font = wide ? '700 21px sans-serif' : '700 26px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1, w - 22);
+  if (multiLine) {
+    ctx.font = '700 20px sans-serif';
+    const maxCharsPerLine = 24;
+    const words = text.split(/\s+/);
+    const lines: string[] = [];
+    let cur = '';
+    for (const word of words) {
+      const candidate = cur ? `${cur} ${word}` : word;
+      if (candidate.length <= maxCharsPerLine) {
+        cur = candidate;
+      } else {
+        if (cur) lines.push(cur);
+        cur = word;
+        if (lines.length === 2) break;
+      }
+    }
+    if (cur && lines.length < 3) lines.push(cur);
+    const displayLines = lines.slice(0, 3);
+    if (text.length > displayLines.join(' ').length + 2) {
+      const last = displayLines[displayLines.length - 1] ?? '';
+      displayLines[displayLines.length - 1] = `${last.slice(0, maxCharsPerLine - 1)}…`;
+    }
+    const lineHeight = 27;
+    const startY = canvas.height / 2 - ((displayLines.length - 1) * lineHeight) / 2;
+    displayLines.forEach((line, idx) => {
+      ctx.fillText(line, canvas.width / 2, startY + idx * lineHeight, w - 24);
+    });
+  } else {
+    ctx.font = wide ? '700 21px sans-serif' : '700 26px sans-serif';
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 1, w - 22);
+  }
   const texture = new CanvasTexture(canvas);
   texture.colorSpace = SRGBColorSpace;
   return new SpriteMaterial({ map: texture, transparent: true, depthWrite: false });
@@ -426,6 +506,8 @@ function RoamingPet({
   primarchId,
   spawnSpot = PET_SPOT,
   petPosRef,
+  worldPositionsRef,
+  isActive = true,
   onSelect,
 }: {
   pet: NonNullable<HomeCare['pet']>;
@@ -436,6 +518,8 @@ function RoamingPet({
   primarchId?: PrimarchId;
   spawnSpot?: V3;
   petPosRef?: RefObject<readonly [number, number] | null>;
+  worldPositionsRef: RefObject<Map<string, readonly [number, number]>>;
+  isActive?: boolean;
   onSelect?: () => void;
 }) {
   const still = useStill();
@@ -650,16 +734,26 @@ function RoamingPet({
     recall: 0,
     lastCallUntilMs: 0,
     eatDrive: 0,
+    bowlExpect: 0,
+    lastFoodFillSeq: 0,
     prevFoodAmount: pet.fedToday ? 0.6 : 0,
     wasEating: false,
     bellyBlend: 0,
     cuddleBlend: 0,
     nudgeBlend: 0,
-    seed: 17,
+    seed: (hashUserId(pet.id) % 997) + 17,
     prevFed: pet.fedToday,
     prevPat: pet.pattedToday,
     prevWater: wateredSignal,
   });
+
+  useEffect(() => {
+    const map = worldPositionsRef.current;
+    map.set(pet.id, [spawnSpot[0], spawnSpot[2]]);
+    return () => {
+      map.delete(pet.id);
+    };
+  }, [pet.id, spawnSpot, worldPositionsRef]);
 
   // React cheerfully when fed, patted, or when the garden plant is watered, forwarding pulses to FlyPet.
   useEffect(() => {
@@ -737,15 +831,18 @@ function RoamingPet({
     const delta = Math.min(0.1, elapsed);
     const state = roam.current;
     const t = clock.elapsedTime;
+    const fallbackAngle = ((hashUserId(pet.id) % 360) * Math.PI) / 180;
     if (state.celebrate > 0) state.celebrate = Math.max(0, state.celebrate - delta);
     if (state.recall > 0) state.recall = Math.max(0, state.recall - delta);
     if (state.eatDrive > 0) state.eatDrive = Math.max(0, state.eatDrive - delta);
+    if (state.bowlExpect > 0) state.bowlExpect = Math.max(0, state.bowlExpect - delta);
 
     const walkerAt = targetRef?.current?.at ?? null;
     const activePulse = flyPetManager.getActivePulseAction(islandId, pet.id);
     if (activePulse && activePulse.action === ACTION.CALL && activePulse.untilMs !== state.lastCallUntilMs) {
       state.lastCallUntilMs = activePulse.untilMs;
       state.recall = RECALL_MAX_SECONDS;
+      state.bowlExpect = 0;
     }
 
     // What the motion layer reads this frame (the engine's snapshot, or the patrol standing in for it), and the hop of
@@ -756,57 +853,95 @@ function RoamingPet({
 
     const canUseWasm = wasmBound.current && flyPetManager.has(islandId, pet.id);
     const prevSnap = canUseWasm ? flyPetManager.getSnapshot(islandId, pet.id) : null;
-    const liveFoodAmount = prevSnap?.food_amount ?? 0;
-    if (liveFoodAmount > state.prevFoodAmount + 0.05) {
+    const ownerAbsent = canUseWasm ? flyPetManager.isAbsent(islandId, pet.id) : false;
+    const foodCue = canUseWasm
+      ? flyPetManager.getFoodCueState(islandId, pet.id)
+      : { fillSeq: 0, cueActive: false, foodAmount: 0 };
+    const liveFoodAmount = Math.max(prevSnap?.food_amount ?? 0, foodCue.foodAmount);
+
+    if (foodCue.fillSeq !== state.lastFoodFillSeq) {
+      state.lastFoodFillSeq = foodCue.fillSeq;
+      state.celebrate = Math.max(state.celebrate, 1.55);
+      state.recall = 0;
+      if (liveFoodAmount > 0.01) {
+        state.eatDrive = EAT_DRIVE_MAX_SECONDS;
+        state.bowlExpect = 0;
+      } else {
+        // Owner said "맘마" while bowl is empty: trot eagerly to the empty bowl and hop expectantly!
+        state.bowlExpect = 4.2;
+      }
+    } else if (liveFoodAmount > state.prevFoodAmount + 0.05) {
       state.eatDrive = EAT_DRIVE_MAX_SECONDS;
+      state.celebrate = Math.max(state.celebrate, 1.2);
     } else if (activePulse?.action === ACTION.TREAT && liveFoodAmount > 0.01) {
       state.eatDrive = Math.max(state.eatDrive, EAT_DRIVE_MAX_SECONDS);
     }
-    if (liveFoodAmount <= 0.01 || (prevSnap && prevSnap.hunger <= SEZ_STOP_HUNGER && !prevSnap.sez_active)) {
+    if (liveFoodAmount <= 0.01 || (prevSnap && prevSnap.hunger <= SEZ_STOP_HUNGER && !prevSnap.sez_active && !foodCue.cueActive)) {
       state.eatDrive = 0;
     }
     state.prevFoodAmount = liveFoodAmount;
 
-    const arrivalDist = Math.max(0.95, species.defaultParams.r_target * WORLD_PER_FLY + 0.55);
+    const standoffDist = Math.max(OWNER_STANDOFF_DIST, species.defaultParams.r_target * WORLD_PER_FLY + 0.65);
+    const arrivalDist = standoffDist + 0.28;
     const distToOwner = walkerAt ? Math.hypot(walkerAt[0] - state.x, walkerAt[2] - state.z) : Infinity;
 
-    // Clear active recall gracefully once the pet runs up beside the owner and celebrate!
+    // Clear active recall gracefully once the pet runs up beside the owner (never inside the owner!) and celebrate!
     if (state.recall > 0 && walkerAt && distToOwner <= arrivalDist) {
       state.recall = 0;
       state.celebrate = Math.max(state.celebrate, 1.25);
-      state.wait = 1.6;
+      state.wait = 1.8;
       if (canUseWasm && !flyPetManager.getSpeech(islandId, pet.id)) {
         flyPetManager.setSpeech(islandId, pet.id, species.vocalText, 'pure', 2200);
       }
     }
 
-    const recalling = state.recall > 0 && !!walkerAt;
+    const recalling = !ownerAbsent && state.recall > 0 && !!walkerAt;
     const wantsFood =
+      !ownerAbsent &&
       prevSnap !== null &&
       liveFoodAmount > 0.01 &&
       (prevSnap.sez_active ||
         prevSnap.hunger >= SEZ_START_HUNGER ||
-        (state.eatDrive > 0 && prevSnap.hunger > SEZ_STOP_HUNGER));
+        (state.eatDrive > 0 && (prevSnap.hunger > SEZ_STOP_HUNGER || foodCue.cueActive)));
     const hungryForBowl = !recalling && wantsFood;
+    const expectingEmptyBowl = !ownerAbsent && !recalling && !hungryForBowl && state.bowlExpect > 0;
     const distToBowl = Math.hypot(BOWL_EAT_SPOT[0] - state.x, BOWL_EAT_SPOT[2] - state.z);
-    const atBowl = hungryForBowl && distToBowl <= 0.16;
-    const followingOwner = !recalling && !hungryForBowl && !!walkerAt && distToOwner <= FOLLOW_NOTICE_RANGE;
+    const atBowl = hungryForBowl && distToBowl <= 0.18;
+    const atEmptyBowl = expectingEmptyBowl && distToBowl <= 0.34;
+    const followingOwner =
+      !ownerAbsent &&
+      !recalling &&
+      !hungryForBowl &&
+      !expectingEmptyBowl &&
+      !!walkerAt &&
+      distToOwner <= FOLLOW_NOTICE_RANGE &&
+      distToOwner > standoffDist + 0.32;
 
     let rawGoalX: number;
     let rawGoalZ: number;
-    if (recalling && walkerAt) {
-      rawGoalX = walkerAt[0];
-      rawGoalZ = walkerAt[2];
+    if (ownerAbsent) {
+      rawGoalX = DOOR_SPOT[0];
+      rawGoalZ = DOOR_SPOT[2];
+    } else if (recalling && walkerAt) {
+      // Stop comfortably BESIDE the player at `standoffDist` rather than walking into the player's body!
+      const [sx, sz] = computeStandoffTarget(state.x, state.z, walkerAt[0], walkerAt[2], standoffDist, fallbackAngle);
+      rawGoalX = sx;
+      rawGoalZ = sz;
       state.goalX = rawGoalX;
       state.goalZ = rawGoalZ;
       state.wait = 0.8;
-    } else if (hungryForBowl) {
+    } else if (hungryForBowl || expectingEmptyBowl) {
       rawGoalX = BOWL_EAT_SPOT[0];
       rawGoalZ = BOWL_EAT_SPOT[2];
     } else if (followingOwner && walkerAt) {
-      rawGoalX = walkerAt[0];
-      rawGoalZ = walkerAt[2];
+      const [sx, sz] = computeStandoffTarget(state.x, state.z, walkerAt[0], walkerAt[2], standoffDist, fallbackAngle);
+      rawGoalX = sx;
+      rawGoalZ = sz;
       state.wait = 0.8;
+    } else if (!ownerAbsent && walkerAt && distToOwner <= standoffDist + 0.32) {
+      // Already standing right beside the owner: hold position cleanly outside personal space rather than overlapping!
+      rawGoalX = state.x;
+      rawGoalZ = state.z;
     } else {
       state.wait -= delta;
       if (state.wait <= 0 || Math.hypot(state.goalX - state.x, state.goalZ - state.z) < 0.75) {
@@ -839,8 +974,8 @@ function RoamingPet({
           const [ownerX, ownerY] = atBowl
             ? worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], state.anchorX, state.anchorZ)
             : worldToSlidingLocal(steerX, steerZ, state.anchorX, state.anchorZ);
-          const wakeForFreshFood = hungryForBowl && !!prevSnap?.is_sleeping && state.eatDrive > 0;
-          const initiateFreshBite = atBowl && !prevSnap?.sez_active && state.eatDrive > 0;
+          const wakeForFreshFood = (hungryForBowl || expectingEmptyBowl) && !!prevSnap?.is_sleeping;
+          const initiateFreshBite = atBowl && !prevSnap?.sez_active && (state.eatDrive > 0 || foodCue.cueActive);
           const stepped = flyPetManager.step(islandId, pet.id, {
             dt: delta,
             ownerX,
@@ -849,9 +984,9 @@ function RoamingPet({
             ...(recalling
               ? { actionCode: ACTION.CALL, stimStrength: 1.0 }
               : wakeForFreshFood
-                ? { actionCode: ACTION.CALL, stimStrength: 0.4 }
+                ? { actionCode: ACTION.CALL, stimStrength: 0.45 }
                 : initiateFreshBite
-                  ? { actionCode: ACTION.TREAT, stimStrength: 0.25 }
+                  ? { actionCode: ACTION.TREAT, stimStrength: 0.35 }
                   : {}),
             externalLoop: true,
           });
@@ -870,9 +1005,9 @@ function RoamingPet({
       let effectiveSpeed = snap.speed;
       let desiredHeading = snap.heading;
 
-      // Guarantee lively, unmistakable cross-island sprint when recalled or trotting back to a filled food bowl,
-      // while preserving real species pace (dogs/birds eager, cats slightly more composed).
-      if ((recalling || (hungryForBowl && !atBowl)) && !snap.is_sleeping && (snap.wake_stretch_remaining ?? 0) <= 0) {
+      // Guarantee lively, unmistakable cross-island sprint when recalled, trotting to a filled/called food bowl, or waiting at the door.
+      const sprintToGoal = recalling || (hungryForBowl && !atBowl) || (expectingEmptyBowl && !atEmptyBowl) || (ownerAbsent && Math.hypot(DOOR_SPOT[0] - state.x, DOOR_SPOT[2] - state.z) > 0.35);
+      if (sprintToGoal && !snap.is_sleeping && (snap.wake_stretch_remaining ?? 0) <= 0) {
         const sdx = steerX - state.x;
         const sdz = steerZ - state.z;
         const sDist = Math.hypot(sdx, sdz);
@@ -884,9 +1019,11 @@ function RoamingPet({
               : preset === 'bird'
                 ? 2.8
                 : 2.65
-            : preset === 'cat'
-              ? 1.55
-              : 2.05;
+            : ownerAbsent
+              ? 1.5
+              : preset === 'cat'
+                ? 1.65
+                : 2.25;
           const minWorldSpeed = basePace * liveStride * Math.min(1, sDist / (recalling ? 1.4 : 0.7));
           const wasmStep = Math.hypot(nextX - state.x, nextZ - state.z);
           const minStep = Math.min(sDist, Math.max(0.45 * delta, minWorldSpeed * delta));
@@ -908,6 +1045,16 @@ function RoamingPet({
         if (snap.sez_active) {
           effectiveSpeed = 0;
         }
+      } else if (atEmptyBowl) {
+        // Expectantly alternate gaze between empty bowl and owner!
+        effectiveSpeed = 0;
+        const lookAtOwner = walkerAt && Math.sin(t * 2.4) > 0;
+        desiredHeading = lookAtOwner
+          ? Math.atan2(walkerAt[2] - nextZ, walkerAt[0] - nextX)
+          : Math.atan2(BOWL_SPOT[2] - nextZ, BOWL_SPOT[0] - nextX);
+      } else if (!ownerAbsent && !hungryForBowl && !recalling && walkerAt && distToOwner <= standoffDist + 0.4) {
+        // Standing politely beside the owner: turn to face the owner without stepping into them!
+        desiredHeading = Math.atan2(walkerAt[2] - nextZ, walkerAt[0] - nextX);
       }
 
       // Cheer gently after completing a meal bout.
@@ -919,13 +1066,22 @@ function RoamingPet({
       }
       state.wasEating = snap.sez_active;
 
-      const [clampedX, clampedZ] = clampPetToIsland(nextX, nextZ, ISLAND_ROAM_LIMITS);
+      // Enforce hard non-overlap with the player avatar AND other roaming pets every frame!
+      const [clampedX, clampedZ] = resolvePetPosition(
+        nextX,
+        nextZ,
+        ownerAbsent ? null : walkerAt,
+        pet.id,
+        worldPositionsRef.current,
+        fallbackAngle,
+      );
+      const separated = Math.hypot(clampedX - nextX, clampedZ - nextZ) > 0.04;
       state.x = clampedX;
       state.z = clampedZ;
 
-      // Rebase the sliding local connectome origin before the pet ever nears sim.rs's 3.6m room wall
+      // Rebase the sliding local connectome origin before the pet ever nears sim.rs's 3.6m room wall or when pushed clear
       const driftFromRaw = Math.hypot(state.x - rawWx, state.z - rawWz);
-      if (Math.hypot(snap.x, snap.y) > 1.65 || driftFromRaw > 0.42) {
+      if (Math.hypot(snap.x, snap.y) > 1.65 || driftFromRaw > 0.42 || separated) {
         state.anchorX = state.x;
         state.anchorZ = state.z;
         flyPetManager.recenterLocalPosition(islandId, pet.id, 0, 0, desiredHeading);
@@ -985,11 +1141,11 @@ function RoamingPet({
         toy.visible = false;
       }
     } else {
-      // Safe fallback patrol before WASM finishes loading or if WASM failed (also respects recall!)
+      // Safe fallback patrol before WASM finishes loading or if WASM failed (respects recall & non-overlap!)
       const speed = recalling ? 2.4 : moodBoost >= 2 ? 1.25 : moodBoost === 1 ? 1.05 : 0.85;
-      const targetX = recalling ? steerX : state.goalX;
-      const targetZ = recalling ? steerZ : state.goalZ;
-      if (!recalling && state.mode === 'idle') {
+      const targetX = recalling || expectingEmptyBowl ? steerX : state.goalX;
+      const targetZ = recalling || expectingEmptyBowl ? steerZ : state.goalZ;
+      if (!recalling && !expectingEmptyBowl && state.mode === 'idle') {
         state.wait -= delta;
         if (state.wait <= 0) {
           const [gx, gz] = pickGoal();
@@ -1009,11 +1165,29 @@ function RoamingPet({
           const targetYaw = Math.atan2(dx, dz);
           state.yaw += shortestAngleDelta(targetYaw, state.yaw) * Math.min(1, delta * 9);
           const step = Math.min(dist, speed * delta);
-          const [nx, nz] = clampPetToIsland(state.x + (dx / dist) * step, state.z + (dz / dist) * step, ISLAND_ROAM_LIMITS);
+          const [nx, nz] = resolvePetPosition(
+            state.x + (dx / dist) * step,
+            state.z + (dz / dist) * step,
+            ownerAbsent ? null : walkerAt,
+            pet.id,
+            worldPositionsRef.current,
+            fallbackAngle,
+          );
           state.x = nx;
           state.z = nz;
         }
       }
+      // Always enforce personal space even while idle if the player walks right onto the pet!
+      const [safeX, safeZ] = resolvePetPosition(
+        state.x,
+        state.z,
+        ownerAbsent ? null : walkerAt,
+        pet.id,
+        worldPositionsRef.current,
+        fallbackAngle,
+      );
+      state.x = safeX;
+      state.z = safeZ;
       if (isBird) {
         const fallbackPose = computeSpeciesPose(
           species,
@@ -1042,8 +1216,9 @@ function RoamingPet({
       toy.visible = false;
     }
 
-    // Publish live world `(x, z)` so camera focus & owner call facing always aim at the pet's true island location
-    if (petPosRef) {
+    // Publish live world `(x, z)` to shared peer map AND (if active) camera focus / owner call facing
+    worldPositionsRef.current.set(pet.id, [state.x, state.z]);
+    if (petPosRef && isActive) {
       petPosRef.current = [state.x, state.z];
     }
 
@@ -1162,7 +1337,12 @@ function RoamingPet({
 
       if (activeMat) {
         if (sprite.material !== activeMat) sprite.material = activeMat;
-        sprite.scale.set(wideBubble ? 1.48 : 0.72, wideBubble ? 0.32 : 0.29, 1);
+        const multiLineBubble = Boolean(dynamicText && wideBubble && dynamicText.length > 22);
+        sprite.scale.set(
+          multiLineBubble ? 1.72 : wideBubble ? 1.48 : 0.72,
+          multiLineBubble ? 0.45 : wideBubble ? 0.32 : 0.29,
+          1,
+        );
         sprite.visible = true;
         const speedBob = bubbleMode === 'sleep' ? 1.8 : 6;
         const baseBubbleY = targetHeight + 0.32;
@@ -1175,7 +1355,7 @@ function RoamingPet({
 
   return (
     <>
-      <group ref={holder} position={PET_SPOT} rotation={[0, 0.35, 0]} userData={MOVING}>
+      <group ref={holder} position={spawnSpot} rotation={[0, 0.35, 0]} userData={MOVING}>
         <group ref={body}>
           {isBird ? (
             <BirdModel
@@ -1215,7 +1395,12 @@ function RoamingPet({
   );
 }
 
-const PEER_SPOT: V3 = [CARE_YARD[0] - 0.38, 0, CARE_YARD[1] + 0.56];
+const COMPANION_SPOTS: readonly V3[] = [
+  [CARE_YARD[0] - 0.55, 0, CARE_YARD[1] + 0.92],
+  [CARE_YARD[0] + 1.45, 0, CARE_YARD[1] + 1.05],
+  [CARE_YARD[0] - 1.35, 0, CARE_YARD[1] + 1.55],
+  [CARE_YARD[0] + 0.35, 0, CARE_YARD[1] + 1.85],
+];
 
 export function CareGarden({
   care,
@@ -1223,6 +1408,8 @@ export function CareGarden({
   viewerId = null,
   targetRef,
   petPosRef,
+  mountedPets,
+  activePetId,
   peerPets,
   onSelectPet,
 }: {
@@ -1231,59 +1418,78 @@ export function CareGarden({
   viewerId?: string | null;
   targetRef?: RefObject<WalkerControl | null>;
   petPosRef?: RefObject<readonly [number, number] | null>;
+  /** Full island multi-pet roster (primary + any additional mounted pets); defaults to `[care.pet]`. */
+  mountedPets?: ReadonlyArray<PeerGardenPet>;
+  /** Currently selected pet ID (receives FoodBowl / PeePad & camera focus). */
+  activePetId?: string | null;
   peerPets?: ReadonlyArray<PeerGardenPet>;
-  onSelectPet?: () => void;
+  onSelectPet?: (petId?: string) => void;
 }) {
   const wateredSignal = care.plant ? care.plant.wateredDays * 2 + (care.plant.wateredToday ? 1 : 0) : 0;
-  const pet = care.pet;
   const userIdHash = hashUserId(viewerId);
+  const worldPositionsRef = useRef<Map<string, readonly [number, number]>>(new Map());
+
+  const allPets = useMemo<readonly PeerGardenPet[]>(() => {
+    const base: PeerGardenPet[] = [];
+    const seen = new Set<string>();
+    const list = mountedPets && mountedPets.length > 0 ? mountedPets : care.pet ? [care.pet] : [];
+    for (const item of list) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        base.push(item);
+      }
+    }
+    if (peerPets) {
+      for (const peer of peerPets) {
+        if (!seen.has(peer.id)) {
+          seen.add(peer.id);
+          base.push(peer);
+        }
+      }
+    }
+    return base;
+  }, [mountedPets, care.pet, peerPets]);
+
+  const activePet = allPets.find((p) => p.id === activePetId) ?? allPets[0] ?? null;
+
   return (
     <>
-      {pet && (
+      {allPets.length > 0 && activePet && (
         <>
-          <RoamingPet
-            key={`${islandId}:${pet.id}:${pet.modelUrl}`}
-            pet={pet}
-            islandId={islandId}
-            viewerId={viewerId}
-            targetRef={targetRef}
-            petPosRef={petPosRef}
-            wateredSignal={wateredSignal}
-            onSelect={onSelectPet}
-          />
-          {peerPets?.map((peer) =>
-            peer.id !== pet.id ? (
-              <RoamingPet
-                key={`${islandId}:peer:${peer.id}:${peer.modelUrl}:${peer.primarchId ?? ''}`}
-                pet={peer}
-                islandId={islandId}
-                viewerId={viewerId}
-                targetRef={targetRef}
-                wateredSignal={wateredSignal}
-                primarchId={peer.primarchId}
-                spawnSpot={PEER_SPOT}
-              />
-            ) : null,
-          )}
+          {allPets.map((entry, idx) => (
+            <RoamingPet
+              key={`${islandId}:${entry.id}:${entry.modelUrl}:${entry.primarchId ?? ''}`}
+              pet={entry}
+              islandId={islandId}
+              viewerId={viewerId}
+              targetRef={targetRef}
+              petPosRef={petPosRef}
+              worldPositionsRef={worldPositionsRef}
+              isActive={entry.id === activePet.id}
+              wateredSignal={wateredSignal}
+              primarchId={entry.primarchId}
+              spawnSpot={idx === 0 ? PET_SPOT : (COMPANION_SPOTS[(idx - 1) % COMPANION_SPOTS.length] ?? PET_SPOT)}
+              onSelect={onSelectPet ? () => onSelectPet(entry.id) : undefined}
+            />
+          ))}
           <FoodBowl
             islandId={islandId}
-            petId={pet.id}
-            fed={pet.fedToday}
+            petId={activePet.id}
+            fed={activePet.fedToday}
             onToggle={() => {
-              const cur = flyPetManager.getSnapshot(islandId, pet.id)?.food_amount ?? 0;
-              const px = petPosRef?.current?.[0] ?? PET_SPOT[0];
-              const pz = petPosRef?.current?.[1] ?? PET_SPOT[2];
-              const [bx, by] = worldToSlidingLocal(BOWL_EAT_SPOT[0], BOWL_EAT_SPOT[2], px, pz);
+              const cur = flyPetManager.getSnapshot(islandId, activePet.id)?.food_amount ?? 0;
               if (cur > 0.05) {
-                flyPetManager.emptyFoodBowl(islandId, pet.id, bx, by);
+                flyPetManager.fillFoodBowlPreservingCoords(islandId, activePet.id, 0.0);
               } else {
-                flyPetManager.fillFoodBowl(islandId, pet.id, bx, by, 1.0);
+                flyPetManager.fillFoodBowlPreservingCoords(islandId, activePet.id, 1.0, {
+                  stimulateAppetite: true,
+                });
               }
             }}
           />
           <PeePad
             onRelieve={() => {
-              flyPetManager.relieveBladder(islandId, pet.id, userIdHash);
+              flyPetManager.relieveBladder(islandId, activePet.id, userIdHash);
             }}
           />
         </>

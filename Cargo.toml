@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/gear-cortex",
+]
+exclude = [
+  "server",
+  "crates/flypet-wasm",
+]

@@ -1,0 +1,942 @@
+//! Language I/O Channel (`L1` byte/syllable stream <-> `L2` concepts <-> `L3` relations).
+//!
+//! Learns lexical boundaries and word/relation associations purely from local next-token
+//! prediction error (`actual - predicted`) + local `PAM`/`PPL1` signals, and triggers
+//! `Token Babbling` whenever `Epistemic Hunger` rises on unseen concepts.
+
+use crate::cortex::{LayerId, PredictiveCortex, ReasoningTree, TraceUpdateReport};
+use crate::gear::{fnv1a_64, Gear16, MultiEpgTorus, SplitMix64, SvoTriple, TorusCoord};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Lexical concept stored in the L2 vocabulary table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LexemeEntry {
+    pub hash: u64,
+    pub text: String,
+    pub coord: TorusCoord,
+    pub count: u32,
+    pub familiarity: Gear16,
+    pub consolidated: bool,
+}
+
+impl Default for LexemeEntry {
+    fn default() -> Self {
+        Self {
+            hash: 0,
+            text: String::new(),
+            coord: TorusCoord::default(),
+            count: 0,
+            familiarity: Gear16::ZERO,
+            consolidated: false,
+        }
+    }
+}
+
+/// Structured output returned after processing a natural-language utterance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LangResponse {
+    pub reply: String,
+    pub discovered_tokens: Vec<String>,
+    pub novel_tokens: Vec<String>,
+    pub recalled_chain: Vec<String>,
+    pub babbled: bool,
+    pub epistemic_hunger: Gear16,
+    pub avg_prediction_error: i32,
+    pub trace_report: TraceUpdateReport,
+}
+
+/// Pure-integer language adapter driving L1–L3 of [`PredictiveCortex`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LanguageChannel {
+    /// Vocabulary indexed by deterministic FNV-1a token hash.
+    pub lexicon: BTreeMap<u64, LexemeEntry>,
+    /// Recent character/syllable bigram frequencies for unsupervised boundary surprise.
+    pub char_bigrams: BTreeMap<u64, u32>,
+    /// Last focused concept hash for conversational continuity.
+    pub last_topic_hash: u64,
+    /// Total utterances processed.
+    pub utterances_seen: u64,
+}
+
+impl LanguageChannel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn vocab_size(&self) -> usize {
+        self.lexicon.len()
+    }
+
+    /// Approximate heap memory footprint of the language lexicon & bigram tables in bytes.
+    pub fn approx_memory_bytes(&self) -> usize {
+        let lex_bytes: usize = self
+            .lexicon
+            .values()
+            .map(|e| std::mem::size_of::<LexemeEntry>() + e.text.capacity() + 32)
+            .sum();
+        let bg_bytes = self.char_bigrams.len() * 32;
+        std::mem::size_of::<Self>() + lex_bytes + bg_bytes
+    }
+
+    /// Read-only next-token prediction error (integer surprise / log2-perplexity proxy in Q8.8)
+    /// over a text chunk without mutating cortical weights.
+    ///
+    /// Lower is better:
+    /// - Exact top-1 L2/L3 prediction match -> `32` (`0.125 bits`)
+    /// - Match inside top-3 outgoing edges  -> `192` (`0.75 bits`)
+    /// - Known target token, weak link      -> `448` (`1.75 bits`)
+    /// - Unseen out-of-vocabulary token     -> `768 + ilog2_q8(vocab + 2) / 2`
+    pub fn evaluate_text_error_q8(&self, cortex: &PredictiveCortex, chunk: &str) -> i32 {
+        let tokens = fast_tokenize_chunk(chunk);
+        if tokens.is_empty() {
+            return 0;
+        }
+        let vocab_penalty = crate::gear::ilog2_q8((self.lexicon.len() as u64) + 2) / 2;
+        let mut err_sum: i64 = 0;
+        let mut count: i64 = 0;
+        let mut prev_h: Option<u64> = None;
+
+        for tok in &tokens {
+            let h = Self::token_hash(tok);
+            let known = self.lexicon.contains_key(&h);
+            let step_err: i64 = if let Some(ph) = prev_h {
+                let l2_outs = cortex.synapses.outgoing_sorted(LayerId::L2Concept, ph);
+                let l3_outs = cortex.synapses.outgoing_sorted(LayerId::L3Relation, ph);
+                let rank_l2 = l2_outs.iter().position(|e| e.dst_key == h);
+                let rank_l3 = l3_outs.iter().position(|e| e.dst_key == h);
+                let best_rank = match (rank_l2, rank_l3) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                };
+                match best_rank {
+                    Some(0) => 32,
+                    Some(1) => 128,
+                    Some(2) => 224,
+                    Some(_) => 352,
+                    None if known => 512,
+                    None => 768 + vocab_penalty as i64,
+                }
+            } else if known {
+                256
+            } else {
+                640 + vocab_penalty as i64
+            };
+            err_sum += step_err;
+            count += 1;
+            prev_h = Some(h);
+        }
+
+        if count > 0 {
+            (err_sum / count).min(i32::MAX as i64) as i32
+        } else {
+            0
+        }
+    }
+
+    /// High-throughput streaming chunk ingestion for corpus distillation:
+    /// updates L2/L3 synapses locally, feeds the 64-step `EligibilityTrace`, and queues
+    /// salient episodes for periodic automatic `sleep_consolidate()`.
+    pub fn ingest_chunk(&mut self, cortex: &mut PredictiveCortex, chunk: &str) -> (usize, i32) {
+        let tokens = fast_tokenize_chunk(chunk);
+        if tokens.is_empty() {
+            return (0, 0);
+        }
+        self.utterances_seen = self.utterances_seen.saturating_add(1);
+        let pre_err = self.evaluate_text_error_q8(cortex, chunk);
+
+        let mut prev_hash: Option<u64> = None;
+        let mut prev_content: Option<u64> = None;
+        let mut pred_hits: u32 = 0;
+
+        for tok in &tokens {
+            let h = Self::token_hash(tok);
+            let coord = TorusCoord::from_hash(h);
+
+            match self.lexicon.get_mut(&h) {
+                Some(entry) => {
+                    entry.count = entry.count.saturating_add(1);
+                    entry.familiarity = entry
+                        .familiarity
+                        .sat_add(Gear16::from_raw(40))
+                        .clamp(Gear16::ZERO, Gear16::ONE);
+                }
+                None => {
+                    self.lexicon.insert(
+                        h,
+                        LexemeEntry {
+                            hash: h,
+                            text: tok.clone(),
+                            coord,
+                            count: 1,
+                            familiarity: Gear16::from_raw(40),
+                            consolidated: false,
+                        },
+                    );
+                }
+            }
+
+            if let Some(ph) = prev_hash {
+                if cortex
+                    .synapses
+                    .best_target(LayerId::L2Concept, ph)
+                    .is_some_and(|e| e.dst_key == h)
+                {
+                    pred_hits += 1;
+                }
+                let delta = TorusCoord::from_hash(ph).diff(coord);
+                cortex.synapses.update_weight(
+                    LayerId::L2Concept,
+                    ph,
+                    h,
+                    delta,
+                    Gear16::from_raw(64),
+                    true,
+                );
+                cortex.record_trace_step(LayerId::L2Concept, ph, h, delta, Gear16::HALF);
+            }
+
+            if !is_connector_word(tok) {
+                if let Some(pc) = prev_content {
+                    if pc != h {
+                        let delta = TorusCoord::from_hash(pc).diff(coord);
+                        cortex.synapses.update_weight(
+                            LayerId::L3Relation,
+                            pc,
+                            h,
+                            delta,
+                            Gear16::from_raw(72),
+                            true,
+                        );
+                        cortex.record_trace_step(LayerId::L3Relation, pc, h, delta, Gear16::ONE);
+                    }
+                }
+                prev_content = Some(h);
+            }
+
+            let torus = MultiEpgTorus::encode_coord(coord, Gear16::ONE);
+            cortex.step_closed_loop_ex(&torus, h, Some(h), None, false);
+            prev_hash = Some(h);
+        }
+
+        // Apply chunk-level local PAM proportional to prediction matches & content richness.
+        let pam_raw = if pred_hits > 0 {
+            (96 + (pred_hits.min(8) as i16) * 18).min(240)
+        } else if tokens.len() >= 3 {
+            88
+        } else {
+            40
+        };
+        let tag = format!("ingest:{}", tokens[0]);
+        cortex.apply_delayed_reward(Gear16::from_raw(pam_raw), Gear16::ZERO, Some(&tag));
+
+        (tokens.len(), pre_err)
+    }
+
+    /// Canonical normalized token hash (lowercase UTF-8).
+    pub fn token_hash(token: &str) -> u64 {
+        fnv1a_64(token.to_lowercase().as_bytes())
+    }
+
+    /// Lookup a lexeme by text.
+    pub fn lookup(&self, token: &str) -> Option<&LexemeEntry> {
+        self.lexicon.get(&Self::token_hash(token))
+    }
+
+    /// Lookup a lexeme text by hash.
+    pub fn text_of(&self, hash: u64) -> Option<&str> {
+        self.lexicon.get(&hash).map(|e| e.text.as_str())
+    }
+
+    /// Segment a raw UTF-8 stream into tokens via whitespace/punctuation plus unsupervised
+    /// character-bigram surprise peaks (next-symbol prediction error in L1).
+    pub fn discover_tokens(&mut self, cortex: &mut PredictiveCortex, input: &str) -> (Vec<String>, i32) {
+        let mut tokens = Vec::new();
+        let mut current = String::new();
+        let mut prev_ch: Option<char> = None;
+        let mut error_sum: i64 = 0;
+        let mut steps: i64 = 0;
+
+        for ch in input.chars() {
+            if ch.is_whitespace() || is_delimiter(ch) {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+                prev_ch = None;
+                continue;
+            }
+
+            let ch_hash = char_hash(ch);
+            let ch_torus = MultiEpgTorus::encode_coord(TorusCoord::from_hash(ch_hash), Gear16::HALF);
+            let tick_out = cortex.step_closed_loop(&ch_torus, ch_hash, None, None);
+            error_sum += tick_out.layer_errors[0] as i64;
+            steps += 1;
+
+            if let Some(p) = prev_ch {
+                let bg_key = bigram_key(p, ch);
+                let seen = self.char_bigrams.get(&bg_key).copied().unwrap_or(0);
+                // If an unbroken run is long and a sharp surprise occurs on a script change
+                // (e.g. Hangul <-> ASCII/Digit), split cleanly as a discovered boundary.
+                let script_switch = char_script_class(p) != char_script_class(ch);
+                if script_switch && seen == 0 && current.chars().count() >= 2 {
+                    tokens.push(std::mem::take(&mut current));
+                }
+                let entry = self.char_bigrams.entry(bg_key).or_insert(0);
+                *entry = entry.saturating_add(1);
+            }
+
+            current.push(ch);
+            prev_ch = Some(ch);
+        }
+
+        if !current.is_empty() {
+            tokens.push(current);
+        }
+
+        let avg_err = if steps > 0 {
+            (error_sum / steps).min(i32::MAX as i64) as i32
+        } else {
+            0
+        };
+        (tokens, avg_err)
+    }
+
+    /// Process a full utterance:
+    /// 1. Stream characters through L1 & discover lexical boundaries.
+    /// 2. Encode each token onto L2 torus, track novelty (`Epistemic Hunger`), and update L2/L3 synapses.
+    /// 3. Apply `PAM` on confirmed/repeated structure or `PPL1` on explicit contradiction.
+    /// 4. Generate either an associative recall response or a `Token Babbling` curiosity question.
+    pub fn process_utterance(
+        &mut self,
+        cortex: &mut PredictiveCortex,
+        rng: &mut SplitMix64,
+        input: &str,
+    ) -> LangResponse {
+        let trimmed = input.trim();
+        self.utterances_seen = self.utterances_seen.saturating_add(1);
+
+        let (raw_tokens, char_err) = self.discover_tokens(cortex, trimmed);
+        let tokens: Vec<String> = raw_tokens
+            .into_iter()
+            .map(|t| normalize_korean_particle(&t))
+            .filter(|t| !t.is_empty())
+            .collect();
+
+        if tokens.is_empty() {
+            return LangResponse {
+                reply: "입력이 비어 있습니다. 단어, 문장, 또는 /help 를 입력해 주세요.".to_string(),
+                discovered_tokens: Vec::new(),
+                novel_tokens: Vec::new(),
+                recalled_chain: Vec::new(),
+                babbled: false,
+                epistemic_hunger: cortex.epistemic_hunger,
+                avg_prediction_error: 0,
+                trace_report: TraceUpdateReport::default(),
+            };
+        }
+
+        // Detect explicit user feedback markers (`+` / `맞아` / `좋아` vs `-` / `아니` / `틀렸`).
+        let is_positive_fb = matches!(trimmed, "+" | "맞아" | "정답" | "좋아" | "ok" | "yes" | "good");
+        let is_negative_fb = matches!(trimmed, "-" | "아니" | "틀렸어" | "틀려" | "no" | "wrong");
+
+        if is_positive_fb {
+            let report = cortex.apply_delayed_reward(Gear16::from_raw(220), Gear16::ZERO, Some("lang_confirm"));
+            return LangResponse {
+                reply: format!(
+                    "[강화] 최근 경로 {}스텝에 PAM 보상을 소급 반영했습니다 (Δw={:+}, 현재 PAM={}).",
+                    report.entries_updated, report.total_weight_delta, cortex.pam
+                ),
+                discovered_tokens: tokens,
+                novel_tokens: Vec::new(),
+                recalled_chain: Vec::new(),
+                babbled: false,
+                epistemic_hunger: cortex.epistemic_hunger,
+                avg_prediction_error: char_err,
+                trace_report: report,
+            };
+        }
+        if is_negative_fb {
+            let report = cortex.apply_delayed_reward(Gear16::ZERO, Gear16::from_raw(200), Some("lang_correct"));
+            return LangResponse {
+                reply: format!(
+                    "[교정] 최근 경로 {}스텝에 PPL1 억제를 소급 반영했습니다 (Δw={:+}, 현재 PPL1={}).",
+                    report.entries_updated, report.total_weight_delta, cortex.ppl1
+                ),
+                discovered_tokens: tokens,
+                novel_tokens: Vec::new(),
+                recalled_chain: Vec::new(),
+                babbled: false,
+                epistemic_hunger: cortex.epistemic_hunger,
+                avg_prediction_error: char_err,
+                trace_report: report,
+            };
+        }
+
+        let mut novel_tokens = Vec::new();
+        let mut token_hashes = Vec::with_capacity(tokens.len());
+        let mut l2_error_sum: i64 = 0;
+        let mut pred_hits: u32 = 0;
+        let mut prev_hash: Option<u64> = None;
+
+        for tok in &tokens {
+            let h = Self::token_hash(tok);
+            let coord = TorusCoord::from_hash(h);
+            let is_novel = match self.lexicon.get_mut(&h) {
+                Some(entry) => {
+                    entry.count = entry.count.saturating_add(1);
+                    entry.familiarity = entry
+                        .familiarity
+                        .sat_add(Gear16::from_raw(56))
+                        .clamp(Gear16::ZERO, Gear16::ONE);
+                    entry.count <= 1
+                }
+                None => {
+                    self.lexicon.insert(
+                        h,
+                        LexemeEntry {
+                            hash: h,
+                            text: tok.clone(),
+                            coord,
+                            count: 1,
+                            familiarity: Gear16::from_raw(48),
+                            consolidated: false,
+                        },
+                    );
+                    true
+                }
+            };
+            if is_novel {
+                novel_tokens.push(tok.clone());
+            }
+
+            // Check whether L2 predicted this token from previous token before stepping.
+            if let Some(ph) = prev_hash {
+                if let Some(best) = cortex.synapses.best_target(LayerId::L2Concept, ph) {
+                    if best.dst_key == h {
+                        pred_hits += 1;
+                    }
+                }
+            }
+
+            let tok_torus = MultiEpgTorus::encode_coord(coord, Gear16::ONE);
+            let out = cortex.step_closed_loop(&tok_torus, h, Some(h), None);
+            l2_error_sum += out.layer_errors[1] as i64;
+
+            if let Some(ph) = prev_hash {
+                let c_prev = TorusCoord::from_hash(ph);
+                let delta = c_prev.diff(coord);
+                // Strengthen sequential L2 association strictly via local co-occurrence + accuracy.
+                cortex.synapses.update_weight(
+                    LayerId::L2Concept,
+                    ph,
+                    h,
+                    delta,
+                    Gear16::from_raw(84),
+                    true,
+                );
+                cortex.record_trace_step(LayerId::L2Concept, ph, h, delta, Gear16::ONE);
+            }
+
+            prev_hash = Some(h);
+            token_hashes.push(h);
+        }
+
+        // Bind relational structure in L3 when a statement contains >= 2 content tokens
+        // (e.g. "사과 는 과일" -> L3(사과 -> 과일), "A is B" -> L3(A -> B), or first -> last).
+        if token_hashes.len() >= 2 {
+            let content_hashes: Vec<u64> = tokens
+                .iter()
+                .zip(token_hashes.iter())
+                .filter(|(t, _)| !is_connector_word(t))
+                .map(|(_, &h)| h)
+                .collect();
+            if content_hashes.len() >= 2 {
+                for pair in content_hashes.windows(2) {
+                    let s = pair[0];
+                    let o = pair[1];
+                    if s != o {
+                        let delta = TorusCoord::from_hash(s).diff(TorusCoord::from_hash(o));
+                        cortex.synapses.update_weight(
+                            LayerId::L3Relation,
+                            s,
+                            o,
+                            delta,
+                            Gear16::from_raw(128),
+                            true,
+                        );
+                        cortex.record_trace_step(LayerId::L3Relation, s, o, delta, Gear16::ONE);
+                    }
+                }
+            }
+        }
+
+        // Compute sentence-level reward: novel relational input receives curiosity-learning PAM;
+        // accurate next-token prediction receives stronger confirmation PAM.
+        let pam_signal = if pred_hits > 0 {
+            Gear16::from_raw((128 + (pred_hits.min(4) as i16) * 28).min(240))
+        } else if token_hashes.len() >= 2 {
+            Gear16::from_raw(112)
+        } else {
+            Gear16::from_raw(48)
+        };
+        let ep_tag = format!("lang:{}", tokens[0]);
+        let trace_report = cortex.apply_delayed_reward(pam_signal, Gear16::ZERO, Some(&ep_tag));
+
+        // Update Epistemic Hunger explicitly from novel token ratio.
+        let novel_ratio_q8 = Gear16::from_ratio(novel_tokens.len() as i64, tokens.len() as i64);
+        if !novel_tokens.is_empty() {
+            cortex.epistemic_hunger = cortex
+                .epistemic_hunger
+                .sat_add(novel_ratio_q8.scale_ratio(3, 4))
+                .clamp(Gear16::ZERO, Gear16::ONE);
+        } else {
+            cortex.epistemic_hunger = cortex
+                .epistemic_hunger
+                .scale_ratio(5, 8)
+                .clamp(Gear16::from_raw(16), Gear16::ONE);
+        }
+
+        let focus_idx = tokens
+            .iter()
+            .position(|t| !is_connector_word(t))
+            .unwrap_or(0);
+        let focus_token = &tokens[focus_idx];
+        let focus_hash = token_hashes[focus_idx];
+        self.last_topic_hash = focus_hash;
+
+        // Recall associative chain from L3 relations first, then L2 transitions.
+        let recalled_chain = self.recall_associates(cortex, focus_token, 4);
+        let avg_pred_err = ((l2_error_sum / (tokens.len() as i64)) + char_err as i64) / 2;
+
+        // High Epistemic Hunger -> Token Babbling (curiosity question / hypothesis).
+        let is_question = trimmed.ends_with('?') || trimmed.contains("뭐") || trimmed.contains("무엇");
+        let (reply, babbled) = if is_question && !recalled_chain.is_empty() {
+            (
+                format!(
+                    "[회상] '{}' → {} (토러스 연상 신뢰도 PAM={})",
+                    focus_token,
+                    recalled_chain.join(" → "),
+                    cortex.pam
+                ),
+                false,
+            )
+        } else if !novel_tokens.is_empty() && recalled_chain.is_empty() {
+            let babbled_line = self.babble_curiosity(cortex, rng, &novel_tokens[0]);
+            (babbled_line, true)
+        } else if !recalled_chain.is_empty() {
+            (
+                format!(
+                    "[학습·연상] '{}' ↔ {} (예측오차={}, 갈증={})",
+                    focus_token,
+                    recalled_chain.join(" → "),
+                    avg_pred_err,
+                    cortex.epistemic_hunger
+                ),
+                false,
+            )
+        } else {
+            let babbled_line = self.babble_curiosity(cortex, rng, focus_token);
+            (babbled_line, true)
+        };
+
+        LangResponse {
+            reply,
+            discovered_tokens: tokens,
+            novel_tokens,
+            recalled_chain,
+            babbled,
+            epistemic_hunger: cortex.epistemic_hunger,
+            avg_prediction_error: avg_pred_err as i32,
+            trace_report,
+        }
+    }
+
+    /// Follow highest-weight L3/L2 synapses starting from `seed_word` up to `max_hops`.
+    pub fn recall_associates(
+        &self,
+        cortex: &PredictiveCortex,
+        seed_word: &str,
+        max_hops: usize,
+    ) -> Vec<String> {
+        let mut chain = Vec::new();
+        let mut cur = Self::token_hash(&normalize_korean_particle(seed_word));
+        let mut visited = vec![cur];
+
+        for _ in 0..max_hops {
+            let next_edge = cortex
+                .synapses
+                .outgoing_sorted(LayerId::L3Relation, cur)
+                .into_iter()
+                .find(|e| !visited.contains(&e.dst_key))
+                .or_else(|| {
+                    cortex
+                        .synapses
+                        .outgoing_sorted(LayerId::L2Concept, cur)
+                        .into_iter()
+                        .find(|e| !visited.contains(&e.dst_key))
+                });
+            let Some(edge) = next_edge else {
+                break;
+            };
+            if let Some(txt) = self.text_of(edge.dst_key) {
+                chain.push(txt.to_string());
+                visited.push(edge.dst_key);
+                cur = edge.dst_key;
+            } else {
+                break;
+            }
+        }
+        chain
+    }
+
+    /// Token Babbling triggered by Epistemic Hunger: picks nearest torus neighbor or
+    /// stochastic candidate from the lexicon to propose a curiosity question.
+    fn babble_curiosity(
+        &self,
+        cortex: &PredictiveCortex,
+        rng: &mut SplitMix64,
+        target_word: &str,
+    ) -> String {
+        let target_h = Self::token_hash(target_word);
+        let target_coord = TorusCoord::from_hash(target_h);
+        let mut candidates: Vec<(&str, u32)> = self
+            .lexicon
+            .values()
+            .filter(|e| e.hash != target_h && !is_connector_word(&e.text))
+            .map(|e| (e.text.as_str(), target_coord.circular_distance(e.coord)))
+            .collect();
+        candidates.sort_by_key(|&(_, dist)| dist);
+
+        if candidates.is_empty() {
+            return format!(
+                "[탐구·옹알이] '{}'는 처음 접하는 개념이에요. 어떤 대상이나 규칙과 연결되나요? (갈증={})",
+                target_word, cortex.epistemic_hunger
+            );
+        }
+
+        let top_k = candidates.len().min(3);
+        let pick = candidates[rng.next_usize(top_k)].0;
+        format!(
+            "[탐구·옹알이] '{}'가 '{}'와 관련이 있나요? 관계를 알려주시면 토러스에 연결할게요 (갈증={})",
+            target_word, pick, cortex.epistemic_hunger
+        )
+    }
+}
+
+fn char_hash(ch: char) -> u64 {
+    let mut buf = [0u8; 4];
+    let s = ch.encode_utf8(&mut buf);
+    fnv1a_64(s.as_bytes())
+}
+
+fn bigram_key(a: char, b: char) -> u64 {
+    ((a as u64) << 21) ^ (b as u64)
+}
+
+fn char_script_class(ch: char) -> u8 {
+    if ('\u{AC00}'..='\u{D7A3}').contains(&ch) {
+        1
+    } else if ch.is_ascii_digit() {
+        2
+    } else if ch.is_ascii_alphabetic() {
+        3
+    } else {
+        0
+    }
+}
+
+fn is_delimiter(ch: char) -> bool {
+    matches!(
+        ch,
+        ',' | '.' | '!' | '?' | ':' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '/' | '→' | '='
+    )
+}
+
+fn is_connector_word(word: &str) -> bool {
+    matches!(
+        word.to_lowercase().as_str(),
+        "은" | "는" | "이" | "가" | "을" | "를" | "와" | "과" | "의" | "이다" | "is" | "are" | "a" | "the" | "to"
+    )
+}
+
+/// Fast UTF-8 chunk tokenizer handling text, markdown, and code identifiers cleanly.
+pub fn fast_tokenize_chunk(chunk: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut prev_class: u8 = 0;
+
+    for ch in chunk.chars() {
+        if ch.is_whitespace() || is_delimiter(ch) || matches!(ch, '#' | '*' | '`' | '{' | '}' | '<' | '>' | '|' | '\\' | '~') {
+            if !current.is_empty() {
+                let norm = normalize_korean_particle(&current);
+                if !norm.is_empty() {
+                    tokens.push(norm);
+                }
+                current.clear();
+            }
+            prev_class = 0;
+            continue;
+        }
+        let cls = char_script_class(ch);
+        if prev_class != 0 && cls != prev_class && current.chars().count() >= 2 {
+            let norm = normalize_korean_particle(&current);
+            if !norm.is_empty() {
+                tokens.push(norm);
+            }
+            current.clear();
+        }
+        current.push(ch);
+        prev_class = cls;
+    }
+    if !current.is_empty() {
+        let norm = normalize_korean_particle(&current);
+        if !norm.is_empty() {
+            tokens.push(norm);
+        }
+    }
+    tokens
+}
+
+/// Strip common Korean topic/subject/copula suffixes from a token when stem length >= 2 chars
+/// so `"사과는 과일이다"` normalizes cleanly to `"사과"`, `"과일"`.
+fn normalize_korean_particle(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    if chars.len() >= 4 {
+        let tail2: String = chars[chars.len() - 2..].iter().collect();
+        if matches!(tail2.as_str(), "이다" | "이야" | "에서" | "으로") {
+            return chars[..chars.len() - 2].iter().collect();
+        }
+    }
+    if chars.len() >= 3 {
+        let last = chars[chars.len() - 1];
+        if matches!(last, '은' | '는' | '가' | '을' | '를' | '도') {
+            return chars[..chars.len() - 1].iter().collect();
+        }
+    }
+    raw.to_string()
+}
+
+// ============================================================================
+// v0.3 Compositional Role-Filler Sentence Generator & Reasoning Tree Explainer
+// ============================================================================
+
+/// Discourse relation connector linking clauses in a compositional explanation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CausalLink {
+    Premise,
+    Transform,
+    LawApplied,
+    PrunedCounterexample,
+    Conclusion,
+    Rejection,
+}
+
+impl CausalLink {
+    pub const fn connector_ko(self, step_index: usize) -> &'static str {
+        match self {
+            Self::Premise => "먼저",
+            Self::Transform => {
+                if step_index == 0 {
+                    "다음으로"
+                } else {
+                    "이어서"
+                }
+            }
+            Self::LawApplied => "이 과정에서",
+            Self::PrunedCounterexample => "한편",
+            Self::Conclusion => "따라서 결론적으로",
+            Self::Rejection => "그 결과",
+        }
+    }
+}
+
+/// One `(Subject, Verb, Object)` proposition bound onto the 12-prime covering torus.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BoundClause {
+    pub link: CausalLink,
+    pub svo: SvoTriple,
+    pub bound_torus: MultiEpgTorus,
+}
+
+/// Structured natural-language explanation generated by [`CompositionalDecoder`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExplanationReport {
+    pub sentences: Vec<String>,
+    pub paragraph: String,
+    pub clauses: Vec<BoundClause>,
+    pub bound_summary_torus: MultiEpgTorus,
+}
+
+/// Pure-integer Korean final-consonant (받침) particle selector for fluent sentence assembly.
+pub fn attach_korean_particle(word: &str, with_batchim: &str, without_batchim: &str) -> String {
+    let trimmed = word.trim();
+    let Some(last) = trimmed.chars().rev().find(|c| !matches!(c, ')' | ']' | '\'' | '"' | '.')) else {
+        return format!("{trimmed}{without_batchim}");
+    };
+    let has_batchim = if ('\u{AC00}'..='\u{D7A3}').contains(&last) {
+        !((last as u32) - 0xAC00).is_multiple_of(28)
+    } else if last.is_ascii_digit() {
+        matches!(last, '0' | '1' | '3' | '6' | '7' | '8')
+    } else {
+        matches!(last.to_ascii_lowercase(), 'l' | 'm' | 'n' | 'r' | 'k' | 'p' | 't')
+    };
+    if has_batchim {
+        format!("{trimmed}{with_batchim}")
+    } else {
+        format!("{trimmed}{without_batchim}")
+    }
+}
+
+/// Compositional Decoder transforming 12-prime Role-Filler bound `(Subject, Verb, Object)` frames
+/// and verified L4 [`ReasoningTree`] structures into multi-sentence Korean explanations.
+#[derive(Debug, Clone, Default)]
+pub struct CompositionalDecoder;
+
+impl CompositionalDecoder {
+    /// Encode one `(Subject, Verb, Object)` clause onto the 12-prime holographic torus.
+    pub fn encode_clause(
+        link: CausalLink,
+        subject: impl Into<String>,
+        verb: impl Into<String>,
+        object: impl Into<String>,
+    ) -> BoundClause {
+        let svo = SvoTriple::new(subject, verb, object);
+        let bound_torus = svo.encode_torus();
+        BoundClause {
+            link,
+            svo,
+            bound_torus,
+        }
+    }
+
+    /// Decode `(Subject, Verb, Object)` back via torus unbinding against `codebook` and render
+    /// a grammatically well-formed Korean sentence with causal connectors and batchim particles.
+    pub fn decode_and_render_clause(
+        clause: &BoundClause,
+        codebook: &[(String, TorusCoord)],
+        step_index: usize,
+    ) -> String {
+        let decoded =
+            SvoTriple::decode_from_torus(&clause.bound_torus, codebook).unwrap_or_else(|| clause.svo.clone());
+        let conn = clause.link.connector_ko(step_index);
+        let subj = attach_korean_particle(&decoded.subject, "은", "는");
+        let obj = attach_korean_particle(&decoded.object, "을", "를");
+        format!("{conn} {subj} {obj} {}.", decoded.verb)
+    }
+
+    /// Compose a sequence of 12-prime bound clauses into a coherent multi-sentence explanation.
+    pub fn compose_discourse(clauses: &[BoundClause]) -> ExplanationReport {
+        // Build symbol codebook from all bound clause roles so decoding exercises true torus unbinding.
+        let mut codebook: Vec<(String, TorusCoord)> = Vec::new();
+        let mut push_sym = |s: &str| {
+            if !codebook.iter().any(|(existing, _)| existing == s) {
+                codebook.push((s.to_string(), TorusCoord::from_symbol(s)));
+            }
+        };
+        for c in clauses {
+            push_sym(&c.svo.subject);
+            push_sym(&c.svo.verb);
+            push_sym(&c.svo.object);
+        }
+
+        let mut sentences = Vec::with_capacity(clauses.len());
+        let mut transform_idx = 0usize;
+        for c in clauses {
+            let idx = if c.link == CausalLink::Transform {
+                let cur = transform_idx;
+                transform_idx += 1;
+                cur
+            } else {
+                0
+            };
+            sentences.push(Self::decode_and_render_clause(c, &codebook, idx));
+        }
+
+        let tori: Vec<MultiEpgTorus> = clauses.iter().map(|c| c.bound_torus.clone()).collect();
+        let bound_summary_torus = MultiEpgTorus::bundle(&tori);
+        let paragraph = sentences.join(" ");
+
+        ExplanationReport {
+            sentences,
+            paragraph,
+            clauses: clauses.to_vec(),
+            bound_summary_torus,
+        }
+    }
+
+    /// Translate any verified (or rejected) [`ReasoningTree`] into a structured multi-sentence
+    /// Korean natural-language explanation covering:
+    /// Premise -> Verified Transformation Steps -> Applied Laws/Dimensions/Conservation ->
+    /// Pruned Counterexamples -> Conclusion.
+    pub fn explain_reasoning_tree(tree: &ReasoningTree) -> ExplanationReport {
+        let mut clauses = Vec::new();
+        let domain_label = tree.domain.label_ko();
+
+        // 1. Premise clause.
+        clauses.push(Self::encode_clause(
+            CausalLink::Premise,
+            format!("{domain_label} 추론 엔진"),
+            "전제로 설정했다",
+            format!("'{}'", tree.premise),
+        ));
+
+        // 2. Verified transformation steps.
+        let verified_steps: Vec<_> = tree.steps.iter().filter(|s| s.verified).collect();
+        for step in &verified_steps {
+            clauses.push(Self::encode_clause(
+                CausalLink::Transform,
+                format!("{} 적용 단계(깊이 {})", step.rule_applied, step.depth),
+                format!("{}로 검증 변환했다", step.to_state),
+                format!("'{}' 상태", step.from_state),
+            ));
+        }
+
+        // 3. Applied laws / dimensions / conservation rules.
+        if !tree.laws_applied.is_empty() {
+            clauses.push(Self::encode_clause(
+                CausalLink::LawApplied,
+                "외부 검증 포트",
+                "엄격히 확인했다",
+                tree.laws_applied.join(" 및 "),
+            ));
+        }
+
+        // 4. Pruned counterexamples via PPL1 (if any).
+        if tree.pruned_branches > 0 {
+            clauses.push(Self::encode_clause(
+                CausalLink::PrunedCounterexample,
+                "PPL1 억제 회로",
+                "즉시 가지치기하여 환각을 차단했다",
+                format!("오류·법칙 위반 가설 {}개 분기", tree.pruned_branches),
+            ));
+        }
+
+        // 5. Conclusion or Rejection.
+        if tree.verified {
+            clauses.push(Self::encode_clause(
+                CausalLink::Conclusion,
+                format!("{domain_label} 검증 트리"),
+                "최종 증명했다",
+                tree.conclusion.clone(),
+            ));
+        } else {
+            clauses.push(Self::encode_clause(
+                CausalLink::Rejection,
+                "Zero-Hallucination 게이트",
+                "안전하게 기각했다",
+                format!("검증 실패 사유({})", tree.conclusion),
+            ));
+        }
+
+        let mut report = Self::compose_discourse(&clauses);
+        if tree.bound_torus.energy_sq() > 0 {
+            report.bound_summary_torus =
+                MultiEpgTorus::bundle(&[report.bound_summary_torus, tree.bound_torus.clone()]);
+        }
+        report
+    }
+}
