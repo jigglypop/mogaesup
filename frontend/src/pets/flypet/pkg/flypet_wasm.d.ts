@@ -8,6 +8,15 @@ export class FlyPet {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * v5.2 Apply an offline/online Luna curriculum JSON (`topic_filter`: `""` for all, or e.g. `"ball_play"`).
+     */
+    apply_luna_curriculum(curriculum_json: string, topic_filter: string): any;
+    /**
+     * v5.2 External AI Teacher (Luna) single recast/lesson ingestion (`emotion_code`/`action_code`: `-1` for none).
+     * Feeds teacher recast + `PPL1`/`PAM` strictly into Broca & Primarch synapses; the dog speaks itself.
+     */
+    apply_luna_lesson(cue: string, teacher_sentence: string, emotion_code: number, action_code: number, pam_reward_q8: number): any;
+    /**
      * v4.1 Apply a Primarch founder genotype (`0..=3`) to this pet while keeping its species archetype.
      */
     apply_primarch(preset_id: number): void;
@@ -40,6 +49,17 @@ export class FlyPet {
      */
     cortex_talk(user_input: string): any;
     /**
+     * v5.3 Unbounded multi-sentence contextual Q&A discourse across the 200 MB segregated brain
+     * (natural EOS when Upper Broca intent energy drains, protected against loops via Local GABA).
+     */
+    cortex_talk_discourse(user_input: string, speaker: string): any;
+    /**
+     * Configure this individual dog's ~2.5 MB sparse cortical-hippocampal `u64` brain
+     * (`1.50 MiB` CA3 + `512 KiB` Lower Broca + `256 KiB` Upper Broca + `~216 KiB` states/bridges)
+     * paired with the shared `9.64 MB` Read-Only `Arc<PrimarchSpine>` and return the live memory report.
+     */
+    enable_sparse_2_5mb_brain(): any;
+    /**
      * v5.0 Export embedded `gear-cortex` v0.7 pet brain JSON separately from ~1.5 KB connectome JSON.
      */
     export_cortex_json(): string;
@@ -52,6 +72,10 @@ export class FlyPet {
      */
     static from_state_json(state_json: string): FlyPet;
     /**
+     * v5.3 Read live 5-zone memory & `u64` synapse capacity/active telemetry report.
+     */
+    get_brain_memory_report(): any;
+    /**
      * v5.0 Read compact live cognitive summary (active action, drives, peer bonding, Broca/CA3).
      */
     get_pet_cortex_summary(): any;
@@ -59,6 +83,15 @@ export class FlyPet {
      * v4.1 Return JSON string describing neural knobs, 3D morphology, epistasis, generation & lineage.
      */
     get_phenotype_json(): string;
+    /**
+     * v5.1 Read live `Primarch` `u64` bitfield core stats (neurons, edges, RAM, spikes, EPG phase).
+     */
+    get_primarch_stats(): any;
+    /**
+     * v5.2 Dog-to-Dog auditory & linguistic port (`hear_peer_utterance`):
+     * imitates novel peer phrases or replies contextually via Broca synapses with cooldown/habituation.
+     */
+    hear_peer_utterance(peer_id_hash: number, peer_utterance: string, peer_emotion_code: number): any;
     /**
      * v2.7 multi-keyword KC superposition (up to 3 `{ hash, label }` tokens JSON array).
      */
@@ -82,6 +115,17 @@ export class FlyPet {
      * Basal Ganglia, Hippocampus CA3, Cerebellum, and 2-tier BrocaArea).
      */
     init_pet_cortex(): void;
+    /**
+     * v5.3 Real-time Luna <-> Dog continuous dialogue turn (`emotion_code`/`action_code`: `-1` for none):
+     * trains all sentences of Luna's paragraph into Lower/Upper Broca + CA3 + Sparse Bridges +
+     * Primarch MB, and returns the dog's own multi-sentence Broca reply!
+     */
+    learn_from_luna_dialogue(dog_prev_utterance: string, luna_paragraph: string, emotion_code: number, action_code: number, pam_q8: number): any;
+    /**
+     * v5.1 Hot-swap the internal dog brain core to a baked pruned `Primarch` `.pmbf` binary
+     * (`primarch_v1_u64.pmbf`), keeping all existing sensory/action/speech interfaces intact.
+     */
+    load_primarch_bytes(bytes: Uint8Array | number[]): any;
     /**
      * Construct a new pet brain from `"dog"`, `"cat"`, or a `PetParams` JSON string.
      */
@@ -201,6 +245,11 @@ export class FlyPet {
      */
     step_v2(dt: number, owner_x: number, owner_y: number, stim_strength: number, user_id_hash: number, action_code: number, toy_x: number, toy_y: number, toy_speed: number, food_x: number, food_y: number, food_amount: number): any;
     /**
+     * v5.1 Teach a `(cue -> response)` expression (with optional `action_code` in `0..=7`, or `-1` for none)
+     * in 1–2 shots via Broca Dual-Timescale Plasticity + `Primarch` `PAM` R-STDP.
+     */
+    teach_expression(cue: string, response: string, action_code: number): any;
+    /**
      * Stage 5 explicit debug/test unlock toggle (`language_stage = 5` transcendent introspection).
      */
     unlock_stage5(enabled: boolean): void;
@@ -215,6 +264,8 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_flypet_free: (a: number, b: number) => void;
+    readonly flypet_apply_luna_curriculum: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly flypet_apply_luna_lesson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly flypet_apply_primarch: (a: number, b: number) => void;
     readonly flypet_breed_with: (a: number, b: number, c: bigint) => [number, number];
     readonly flypet_breed_with_peer: (a: number, b: bigint) => [number, number];
@@ -222,16 +273,23 @@ export interface InitOutput {
     readonly flypet_clicker_reward: (a: number) => [number, number, number];
     readonly flypet_connectome_info_json: () => [number, number];
     readonly flypet_cortex_talk: (a: number, b: number, c: number) => [number, number, number];
+    readonly flypet_cortex_talk_discourse: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
+    readonly flypet_enable_sparse_2_5mb_brain: (a: number) => [number, number, number];
     readonly flypet_export_cortex_json: (a: number) => [number, number];
     readonly flypet_export_state_json: (a: number) => [number, number];
     readonly flypet_from_state_json: (a: number, b: number) => [number, number, number];
+    readonly flypet_get_brain_memory_report: (a: number) => [number, number, number];
     readonly flypet_get_pet_cortex_summary: (a: number) => [number, number, number];
     readonly flypet_get_phenotype_json: (a: number) => [number, number];
+    readonly flypet_get_primarch_stats: (a: number) => [number, number, number];
+    readonly flypet_hear_peer_utterance: (a: number, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly flypet_hear_phrase: (a: number, b: number, c: number) => [number, number, number];
     readonly flypet_hear_word: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly flypet_import_cortex_json: (a: number, b: number, c: number) => [number, number];
     readonly flypet_import_state_json: (a: number, b: number, c: number) => [number, number];
     readonly flypet_init_pet_cortex: (a: number) => void;
+    readonly flypet_learn_from_luna_dialogue: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly flypet_load_primarch_bytes: (a: number, b: number, c: number) => [number, number, number];
     readonly flypet_new: (a: number, b: number) => [number, number, number];
     readonly flypet_new_custom: (a: number, b: number, c: number) => [number, number, number];
     readonly flypet_new_preset: (a: number, b: number, c: number) => [number, number, number];
@@ -258,6 +316,7 @@ export interface InitOutput {
     readonly flypet_step: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
     readonly flypet_step_pet_env: (a: number, b: number, c: number) => [number, number, number];
     readonly flypet_step_v2: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number, number];
+    readonly flypet_teach_expression: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly flypet_unlock_stage5: (a: number, b: number) => void;
     readonly flypet_vocab_json: (a: number) => [number, number];
     readonly __wbindgen_malloc: (a: number, b: number) => number;

@@ -13,12 +13,12 @@ import { CompatGiftObject } from './CompatGiftObject';
 import type { BoardPicture } from '../ui/PhotoBoardCard';
 import { BOARD_SPOT, PhotoBoard } from './PhotoBoard';
 import { ElementOrnament } from './ElementOrnament';
-import { barrel, bench, fence, jar, lantern, parasol, pot, stoneWall, tableSet, well, woodpile } from './arch';
+import { barrel, bench, boat, clothesline, fence, hanging, jar, jetty, jige, lantern, parasol, pot, sawhorse, steps, stoneWall, tableSet, well, woodpile } from './arch';
 import { Builder, type Build } from './build';
 import { Built } from './Built';
 import { loadDecorModel } from './decorModel';
 import { keptBuild } from './kept';
-import { bamboo, bush, pine, rock, steppingStones, tree } from './plants';
+import { bamboo, birch, bush, conifer, flowerBed, pine, reeds, rock, steppingStones, tree, willow } from './plants';
 import { wind } from './sprigs';
 import { usePhotoAsset } from './works';
 
@@ -167,6 +167,76 @@ export function propBuild(ref: PropRef, tint?: string): Build {
     case 'stone-wall':
       stoneWall(b, [-1, 0], [1, 0], 0.62, ['#b5ab98', '#a39988', '#c2b8a6'], '#5f5c5a');
       break;
+    case 'fence-rail':
+      fence(b, [-1, 0], [1, 0], { kind: 'rail', height: 0.7, color: '#7d5f44' });
+      break;
+    case 'lamp-post':
+      lantern(b, [0, 0, 0], { kind: 'post' });
+      break;
+    case 'path-light':
+      lantern(b, [0, 0, 0], { kind: 'path' });
+      break;
+    case 'campfire':
+      // Stones in a ring, three logs leaning together, and the fire between them.
+      for (let stone = 0; stone < 9; stone++) {
+        const angle = (stone / 9) * Math.PI * 2;
+        b.ball(b.between(0.085, 0.11), [Math.cos(angle) * 0.36, 0.05, Math.sin(angle) * 0.36], b.pick(['#9d968a', '#a59c8e', '#8e877c']), { scale: [1, 0.7, 1], surface: 'stone', rough: 0.95, detail: 8 });
+      }
+      for (let log = 0; log < 3; log++) {
+        const angle = (log / 3) * Math.PI * 2 + 0.4;
+        b.limb([[Math.cos(angle) * 0.24, 0.04, Math.sin(angle) * 0.24], [Math.cos(angle) * -0.04, 0.3, Math.sin(angle) * -0.04]], [0.05, 0.04], b.pick(['#6f4f36', '#7a5639']), { sides: 7, surface: 'bark', rough: 0.95 });
+      }
+      b.cone(0.13, 0.34, [0, 0.25, 0], '#ff9a3c', { sides: 7, glow: '#ff8a2a', power: 2.2, shadowless: true });
+      b.cone(0.07, 0.22, [0.02, 0.3, 0.01], '#ffe08a', { sides: 6, glow: '#ffd66e', power: 2.6, shadowless: true });
+      b.lamp([0, 0.4, 0], '#ff9a4a', 1.3, 5, true);
+      break;
+    case 'jar-stand':
+      // 장독대: a low stone stand and the jars kept on it, the large ones behind.
+      b.box([1.7, 0.12, 1.1], [0, 0.06, 0], '#b5ab98', { surface: 'stone', rough: 0.9, vary: 0.06 });
+      for (const [x, z, size] of [[-0.55, -0.25, 1.25], [0, -0.28, 1.4], [0.56, -0.24, 1.2], [-0.32, 0.26, 0.9], [0.3, 0.28, 0.85]] as const) jar(b, [x, 0.12, z], size, b.pick(['#5b3d2c', '#4f3527', '#664534']));
+      break;
+    case 'pepper-rack':
+      // Two posts and a bar, strings of red peppers and garlic hung from it to dry.
+      for (const x of [-0.75, 0.75]) b.cyl(0.035, 1.3, [x, 0.65, 0], '#7a5a42', { sides: 8, surface: 'wood', rough: 0.85 });
+      b.box([1.62, 0.05, 0.05], [0, 1.28, 0], '#8a6648', { surface: 'wood', rough: 0.85 });
+      for (const [x, kind] of [[-0.5, 'pepper'], [-0.25, 'pepper'], [0, 'garlic'], [0.25, 'pepper'], [0.5, 'pepper']] as const) hanging(b, [x, 1.25, 0], 0.7, kind);
+      break;
+    case 'clothesline':
+      clothesline(b, [-1.1, 0], [1.1, 0], ['#f6f0e4', '#a9c8e8', '#f2b8c9', '#ffe08a']);
+      break;
+    case 'jige':
+      jige(b, [0, 0, 0]);
+      break;
+    case 'sawhorse':
+      sawhorse(b, [0, 0, 0]);
+      break;
+    case 'boat':
+      boat(b, [0, 0.06, 0]);
+      break;
+    case 'deck':
+      jetty(b, [0, 0.14, -1.1], 2.2, 1.3, { lamp: false });
+      break;
+    case 'willow':
+      willow(b, [0, 0, 0], { height: 3.6, spread: 2.9, leaves: ['#8fb85a', '#a3c76a', '#7ba64c', '#b4d27c'] });
+      break;
+    case 'birch':
+      birch(b, [0, 0, 0], { height: 3.8, leaves: ['#9cc45e', '#b2d270', '#86b04e', '#c9de86'] });
+      break;
+    case 'fir':
+      conifer(b, [0, 0, 0], { height: 3.4, radius: 1.05, needles: ['#3f6f45', '#4c7f50', '#356139', '#5b8d5a'] });
+      break;
+    case 'hedge':
+      for (const x of [-0.75, -0.25, 0.25, 0.75]) bush(b, [x, 0, 0], 0.36, ['#3f7a33', '#4f8a3c', '#467f37', '#5a9644'], undefined, 0.95);
+      break;
+    case 'flowerbed':
+      flowerBed(b, [0, 0], [0.95, 0.6], 26, ['#f2a5c0', '#ffd36e', '#f6f0e4', '#c9a4f0', '#ff9a7a']);
+      break;
+    case 'reeds':
+      reeds(b, [0, 0, 0], 34, 0.6);
+      break;
+    case 'stone-steps':
+      steps(b, [0, 0, 0.4], 1.2, 4, { rise: 0.11, tread: 0.26, color: '#c4bcae' });
+      break;
   }
   const build = b.finish();
   if (tint) {
@@ -277,6 +347,8 @@ export const PICKED_BY: Partial<Record<string, { at: [number, number, number]; s
   stones: { at: [0, 0.06, 0], size: [0.62, 0.22, 0.56] },
   boulder: { at: [0.05, 0.3, 0.12], size: [1.25, 0.75, 1.05] },
   stepping: { at: [0, 0.04, 0], size: [1.3, 0.12, 0.36] },
+  flowerbed: { at: [0, 0.2, 0], size: [0.95, 0.3, 0.6] },
+  reeds: { at: [0, 0.5, 0], size: [0.6, 0.6, 0.6] },
 };
 
 /** What is placed on the 섬 whose island stands at the village's middle. */

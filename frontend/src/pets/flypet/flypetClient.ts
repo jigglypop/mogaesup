@@ -56,6 +56,33 @@ export const PET_ACTION_LABEL: Readonly<Record<number, string>> = {
   [PET_ACTION.BROCA_SPEAK]: '브로카발화',
 };
 
+export const PET_EMOTION = {
+  FRUSTRATED: 0,
+  COMPLAINING: 1,
+  BARKING: 2,
+  AFFECTION: 3,
+  EXCITED: 4,
+  HYPER_EXCITED: 5,
+} as const;
+
+export type PetEmotionCode = (typeof PET_EMOTION)[keyof typeof PET_EMOTION];
+
+export interface PetEmotionMeta {
+  readonly code: PetEmotionCode;
+  readonly key: string;
+  readonly labelKo: string;
+  readonly motionHint: string;
+}
+
+export const PET_EMOTIONS: readonly PetEmotionMeta[] = [
+  { code: 0, key: 'frustrated', labelKo: '답답', motionHint: 'spin_stomp' },
+  { code: 1, key: 'complaining', labelKo: '불만', motionHint: 'turn_away_sulk' },
+  { code: 2, key: 'barking', labelKo: '짖기', motionHint: 'jump_bark' },
+  { code: 3, key: 'affection', labelKo: '애교', motionHint: 'wag_belly_nudge' },
+  { code: 4, key: 'excited', labelKo: '신남', motionHint: 'hop_circle' },
+  { code: 5, key: 'hyper_excited', labelKo: '매우신남', motionHint: 'zoomies_sparkle' },
+];
+
 export interface PetEnvInput {
   ball_dist?: number;
   ball_speed?: number;
@@ -74,7 +101,30 @@ export interface PetEnvInput {
   peer_interaction?: boolean;
   owner_dist?: number;
   user_talk_salience?: number;
+  goal_blocked?: boolean;
+  ignored_by_owner?: boolean;
+  scolded?: number;
+  praised?: number;
+  urgent_need?: number;
+  force_emotion?: number | null;
   allow_speak?: boolean;
+}
+
+export interface PrimarchCoreSummary {
+  active: boolean;
+  loaded_from_pmbf: boolean;
+  num_neurons: number;
+  num_edges: number;
+  hot_ram_bytes: number;
+  tick: number;
+  last_spikes: number;
+  last_kc_spikes: number;
+  last_mbon_spikes: number;
+  last_epg_spikes: number;
+  last_dn_spikes: number;
+  epg_heading_phase: number;
+  last_effective_dopamine: number;
+  action_drive_q8: number[];
 }
 
 export interface PetCognitionDecision {
@@ -95,7 +145,61 @@ export interface PetCognitionDecision {
   ca3_engrams: number;
   cerebellum_macros: number;
   broca_synapses: number;
+  primarch_spikes?: number;
+  primarch_epg_phase?: number;
+  primarch_neurons?: number;
+  emotion?: string;
+  emotion_code?: PetEmotionCode;
+  emotion_label?: string;
+  emotion_motion?: string;
+  emotion_intensity_q8?: number;
+  autonomous_request?: boolean;
+  speech_mode?: string;
+  neuro_q8?: [number, number, number, number, number];
   all_ch24_stable: boolean;
+}
+
+export interface TokenCandidateScore {
+  token: string;
+  token_id: string;
+  temporal_l_q8: number;
+  ventral_v_q8: number;
+  dorsal_d_q8: number;
+  ba45_u_q8: number;
+  ba44_u_q8: number;
+  bg_go_q8: number;
+  bg_nogo_q8: number;
+  thalamus_open: boolean;
+  motor_m_q8: number;
+  motor_q8: number;
+  wernicke_q8: number;
+  upper_context_q8: number;
+  ca3_assoc_q8: number;
+  phonology_q8: number;
+  owner_style_q8: number;
+  gaba_inhibit_q8: number;
+  total_q8: number;
+}
+
+export interface TokenStepTrace {
+  sentence_idx: number;
+  step_idx: number;
+  prev2: string;
+  prev: string;
+  ba45_top: [string, number][];
+  ba44_top: [string, number][];
+  bg_winner_go_q8: number;
+  bg_winner_nogo_q8: number;
+  thalamus_gate_open: boolean;
+  thalamus_open_count: number;
+  selected_token: string;
+  selected_id: string;
+  selected_score: number;
+  flinker_silencing_fired: boolean;
+  silencing_i_sil_q8: number;
+  efference_a_hat_q8: number;
+  auditory_error_e_q8: number;
+  top_candidates: TokenCandidateScore[];
 }
 
 export interface PetTalkOutcome {
@@ -112,6 +216,125 @@ export interface PetTalkOutcome {
   peer_bond_q8: number;
   ca3_engrams: number;
   broca_synapses: number;
+  fast_imprint_active?: boolean;
+  primarch_spikes?: number;
+  emotion?: string;
+  emotion_label?: string;
+  emotion_motion?: string;
+  speech_mode?: string;
+  token_traces?: TokenStepTrace[];
+  all_ch24_stable: boolean;
+}
+
+export interface PeerDialogueOutcome {
+  replied: boolean;
+  habituated: boolean;
+  imitated: boolean;
+  speech_mode: string;
+  utterance: string;
+  emotion: string;
+  emotion_label: string;
+  emotion_motion: string;
+  peer_bond_q8: number;
+  peer_attention_q8: number;
+  turn_streak: number;
+  pam_q8: number;
+  all_ch24_stable: boolean;
+}
+
+export interface LunaLessonOutcome {
+  cue: string;
+  teacher_sentence: string;
+  dog_utterance: string;
+  fast_synapses_boosted: number;
+  competitors_gaba_inhibited: number;
+  pam_applied_q8: number;
+  broca_fluency_q8: number;
+  broca_fidelity_q8: number;
+  emotion_label: string;
+  lessons_total: number;
+  all_ch24_stable: boolean;
+}
+
+export interface LunaCurriculumReport {
+  topic: string;
+  lessons_applied: number;
+  broca_synapses_after: number;
+  ca3_engrams_after: number;
+  sample_dog_utterance: string;
+  all_ch24_stable: boolean;
+}
+
+export interface BrainMemoryReport {
+  tier: string;
+  tier_label: string;
+  primarch_bytes: number;
+  shared_spine_bytes?: number;
+  per_dog_primarch_bytes?: number;
+  primarch_synapses: number;
+  lower_broca_bytes: number;
+  lower_broca_capacity: number;
+  lower_broca_active: number;
+  upper_broca_bytes: number;
+  upper_broca_capacity: number;
+  upper_broca_active: number;
+  ca3_bytes: number;
+  ca3_capacity: number;
+  ca3_active: number;
+  state_and_bridge_bytes: number;
+  bridge_capacity: number;
+  bridge_active: number;
+  per_dog_sparse_bytes?: number;
+  total_bytes: number;
+  total_synapse_capacity: number;
+  total_active_synapses: number;
+  temporal_traces: number;
+  dialogue_turns: number;
+  discourse_links: number;
+  discourse_energy_q8: number;
+  cross_projections: number;
+  last_fabric_spikes: number;
+}
+
+export interface PetDiscourseOutcome {
+  utterance: string;
+  sentences: string[];
+  sentence_count: number;
+  total_tokens: number;
+  fidelity_q8: number;
+  fluency_q8: number;
+  remaining_discourse_energy_q8: number;
+  natural_eos: boolean;
+  phrase_loop_gaba_triggered: boolean;
+  self_repaired: boolean;
+  fast_imprint_active: boolean;
+  active_action: string;
+  action_label: string;
+  emotion: string;
+  emotion_label: string;
+  emotion_motion: string;
+  speech_mode: string;
+  memory_report: BrainMemoryReport;
+  token_traces?: TokenStepTrace[];
+  all_ch24_stable: boolean;
+}
+
+export interface LunaDialogueOutcome {
+  luna_paragraph: string;
+  dog_reply: string;
+  dog_sentences: string[];
+  sentence_count: number;
+  total_tokens: number;
+  fast_synapses_boosted: number;
+  competitors_gaba_inhibited: number;
+  fabric_u64_updates: number;
+  broca_fluency_q8: number;
+  broca_fidelity_q8: number;
+  emotion_label: string;
+  emotion_motion: string;
+  lessons_total: number;
+  memory_report: BrainMemoryReport;
+  token_traces?: TokenStepTrace[];
   all_ch24_stable: boolean;
 }
 
@@ -130,6 +353,13 @@ export interface PetCortexSummary {
   last_fluency_q8: number;
   total_experiences: number;
   total_broca_emissions: number;
+  primarch?: PrimarchCoreSummary;
+  emotion_code?: PetEmotionCode;
+  emotion_label?: string;
+  emotion_motion?: string;
+  neuro_q8?: [number, number, number, number, number];
+  luna_lessons_applied?: number;
+  memory_report?: BrainMemoryReport;
   all_ch24_stable: boolean;
 }
 
@@ -621,10 +851,52 @@ const AUTO_SAVE_DEBOUNCE_MS = 4000;
 const UI_NOTIFY_INTERVAL_MS = 80;
 const CORTEX_STEP_INTERVAL_MS = 250;
 
+export const PRIMARCH_PMBF_URL = '/primarch/primarch_v1_u64.pmbf';
+
 let wasmInitPromise: Promise<void> | null = null;
 let wasmReady = false;
 let wasmFailed = false;
 let cachedInfo: FlyPetConnectomeInfo | null = null;
+let primarchBytesPromise: Promise<Uint8Array | null> | null = null;
+let cachedPrimarchBytes: Uint8Array | null = null;
+
+/** Fetch and cache the pruned `primarch_v1_u64.pmbf` binary once per browser session. */
+export async function fetchPrimarchBinary(): Promise<Uint8Array | null> {
+  if (cachedPrimarchBytes) return cachedPrimarchBytes;
+  if (typeof fetch !== 'function' || typeof window === 'undefined') return null;
+  if (!primarchBytesPromise) {
+    primarchBytesPromise = fetch(PRIMARCH_PMBF_URL)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const buf = await res.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        if (bytes.byteLength >= 128 && bytes[0] === 0x50 && bytes[1] === 0x4d && bytes[2] === 0x42 && bytes[3] === 0x46) {
+          cachedPrimarchBytes = bytes;
+          return bytes;
+        }
+        return null;
+      })
+      .catch(() => null);
+  }
+  return primarchBytesPromise;
+}
+
+/** Attach the pruned `primarch_v1_u64.pmbf` connectome to a live `FlyPet` WASM instance (falls back cleanly to bootstrap spine). */
+export async function attachPrimarchToPet(pet: FlyPet): Promise<PrimarchCoreSummary | null> {
+  try {
+    const bytes = await fetchPrimarchBinary();
+    if (bytes) {
+      return pet.load_primarch_bytes(bytes) as PrimarchCoreSummary;
+    }
+    return pet.get_primarch_stats() as PrimarchCoreSummary;
+  } catch {
+    try {
+      return pet.get_primarch_stats() as PrimarchCoreSummary;
+    } catch {
+      return null;
+    }
+  }
+}
 
 /** Mark WASM as already initialized (used in Node/Vitest tests after `initSync`). */
 export function markFlyPetWasmReady(): void {
@@ -1746,6 +2018,18 @@ export class FlyPetManager {
     } catch {
       record.cortexSummary = null;
     }
+    // Lazily upgrade the live pet brain core to the full pruned `primarch_v1_u64.pmbf` binary in the browser.
+    const petRef = record.pet;
+    void attachPrimarchToPet(petRef).then((stats) => {
+      if (stats && this.pets.get(record.key)?.pet === petRef) {
+        try {
+          record.cortexSummary = petRef.get_pet_cortex_summary() as PetCortexSummary;
+          this.notify(record);
+        } catch {
+          // Ignore if pet was disposed while binary was loading.
+        }
+      }
+    });
   }
 
   /**

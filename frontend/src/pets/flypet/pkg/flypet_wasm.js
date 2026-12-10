@@ -21,6 +21,61 @@ export class FlyPet {
         wasm.__wbg_flypet_free(ptr, 0);
     }
     /**
+     * v5.2 Apply an offline/online Luna curriculum JSON (`topic_filter`: `""` for all, or e.g. `"ball_play"`).
+     * @param {string} curriculum_json
+     * @param {string} topic_filter
+     * @returns {any}
+     */
+    apply_luna_curriculum(curriculum_json, topic_filter) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(curriculum_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(topic_filter, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.flypet_apply_luna_curriculum(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * v5.2 External AI Teacher (Luna) single recast/lesson ingestion (`emotion_code`/`action_code`: `-1` for none).
+     * Feeds teacher recast + `PPL1`/`PAM` strictly into Broca & Primarch synapses; the dog speaks itself.
+     * @param {string} cue
+     * @param {string} teacher_sentence
+     * @param {number} emotion_code
+     * @param {number} action_code
+     * @param {number} pam_reward_q8
+     * @returns {any}
+     */
+    apply_luna_lesson(cue, teacher_sentence, emotion_code, action_code, pam_reward_q8) {
+        const val3 = +emotion_code;
+        const val4 = +action_code;
+        const val5 = +pam_reward_q8;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(cue, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(teacher_sentence, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.flypet_apply_luna_lesson(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4, val5);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * v4.1 Apply a Primarch founder genotype (`0..=3`) to this pet while keeping its species archetype.
      * @param {number} preset_id
      */
@@ -120,6 +175,44 @@ export class FlyPet {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * v5.3 Unbounded multi-sentence contextual Q&A discourse across the 200 MB segregated brain
+     * (natural EOS when Upper Broca intent energy drains, protected against loops via Local GABA).
+     * @param {string} user_input
+     * @param {string} speaker
+     * @returns {any}
+     */
+    cortex_talk_discourse(user_input, speaker) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(user_input, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(speaker, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.flypet_cortex_talk_discourse(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * Configure this individual dog's ~2.5 MB sparse cortical-hippocampal `u64` brain
+     * (`1.50 MiB` CA3 + `512 KiB` Lower Broca + `256 KiB` Upper Broca + `~216 KiB` states/bridges)
+     * paired with the shared `9.64 MB` Read-Only `Arc<PrimarchSpine>` and return the live memory report.
+     * @returns {any}
+     */
+    enable_sparse_2_5mb_brain() {
+        const ret = wasm.flypet_enable_sparse_2_5mb_brain(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * v5.0 Export embedded `gear-cortex` v0.7 pet brain JSON separately from ~1.5 KB connectome JSON.
      * @returns {string}
      */
@@ -166,6 +259,17 @@ export class FlyPet {
         return FlyPet.__wrap(ret[0]);
     }
     /**
+     * v5.3 Read live 5-zone memory & `u64` synapse capacity/active telemetry report.
+     * @returns {any}
+     */
+    get_brain_memory_report() {
+        const ret = wasm.flypet_get_brain_memory_report(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * v5.0 Read compact live cognitive summary (active action, drives, peer bonding, Broca/CA3).
      * @returns {any}
      */
@@ -191,6 +295,36 @@ export class FlyPet {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * v5.1 Read live `Primarch` `u64` bitfield core stats (neurons, edges, RAM, spikes, EPG phase).
+     * @returns {any}
+     */
+    get_primarch_stats() {
+        const ret = wasm.flypet_get_primarch_stats(this.__wbg_ptr);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * v5.2 Dog-to-Dog auditory & linguistic port (`hear_peer_utterance`):
+     * imitates novel peer phrases or replies contextually via Broca synapses with cooldown/habituation.
+     * @param {number} peer_id_hash
+     * @param {string} peer_utterance
+     * @param {number} peer_emotion_code
+     * @returns {any}
+     */
+    hear_peer_utterance(peer_id_hash, peer_utterance, peer_emotion_code) {
+        const val2 = +peer_id_hash;
+        const val3 = +peer_emotion_code;
+        const ptr0 = passStringToWasm0(peer_utterance, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_hear_peer_utterance(this.__wbg_ptr, val2, ptr0, len0, val3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * v2.7 multi-keyword KC superposition (up to 3 `{ hash, label }` tokens JSON array).
@@ -254,6 +388,53 @@ export class FlyPet {
      */
     init_pet_cortex() {
         wasm.flypet_init_pet_cortex(this.__wbg_ptr);
+    }
+    /**
+     * v5.3 Real-time Luna <-> Dog continuous dialogue turn (`emotion_code`/`action_code`: `-1` for none):
+     * trains all sentences of Luna's paragraph into Lower/Upper Broca + CA3 + Sparse Bridges +
+     * Primarch MB, and returns the dog's own multi-sentence Broca reply!
+     * @param {string} dog_prev_utterance
+     * @param {string} luna_paragraph
+     * @param {number} emotion_code
+     * @param {number} action_code
+     * @param {number} pam_q8
+     * @returns {any}
+     */
+    learn_from_luna_dialogue(dog_prev_utterance, luna_paragraph, emotion_code, action_code, pam_q8) {
+        const val3 = +emotion_code;
+        const val4 = +action_code;
+        const val5 = +pam_q8;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(dog_prev_utterance, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(luna_paragraph, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.flypet_learn_from_luna_dialogue(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3, val4, val5);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * v5.1 Hot-swap the internal dog brain core to a baked pruned `Primarch` `.pmbf` binary
+     * (`primarch_v1_u64.pmbf`), keeping all existing sensory/action/speech interfaces intact.
+     * @param {Uint8Array | number[]} bytes
+     * @returns {any}
+     */
+    load_primarch_bytes(bytes) {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.flypet_load_primarch_bytes(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
     }
     /**
      * Construct a new pet brain from `"dog"`, `"cat"`, or a `PetParams` JSON string.
@@ -569,6 +750,33 @@ export class FlyPet {
         return takeFromExternrefTable0(ret[0]);
     }
     /**
+     * v5.1 Teach a `(cue -> response)` expression (with optional `action_code` in `0..=7`, or `-1` for none)
+     * in 1–2 shots via Broca Dual-Timescale Plasticity + `Primarch` `PAM` R-STDP.
+     * @param {string} cue
+     * @param {string} response
+     * @param {number} action_code
+     * @returns {any}
+     */
+    teach_expression(cue, response, action_code) {
+        const val3 = +action_code;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(cue, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(response, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.flypet_teach_expression(this.__wbg_ptr, ptr0, len0, ptr1, len1, val3);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
      * Stage 5 explicit debug/test unlock toggle (`language_stage = 5` transcendent introspection).
      * @param {boolean} enabled
      */
@@ -683,6 +891,13 @@ function getUint8ArrayMemory0() {
         cachedUint8ArrayMemory0 = new Uint8Array(wasm.memory.buffer);
     }
     return cachedUint8ArrayMemory0;
+}
+
+function passArray8ToWasm0(arg, malloc) {
+    const ptr = malloc(arg.length * 1, 1) >>> 0;
+    getUint8ArrayMemory0().set(arg, ptr / 1);
+    WASM_VECTOR_LEN = arg.length;
+    return ptr;
 }
 
 function passStringToWasm0(arg, malloc, realloc) {

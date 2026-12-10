@@ -692,18 +692,23 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   const ask = useCallback((action: Action) => {
     control.current.asked = { action, at: performance.now() };
   }, []);
-  const playOwnerCallMotion = useCallback(() => {
-    const pet = activePet;
+  // The wave toward the pet alone: what the viewer typed stays over their head, said in full.
+  const waveToPet = useCallback(() => {
     if (!walking || trip.ride) return;
     control.current.face = petPosRef.current ?? [CARE_YARD[0] + 0.4, CARE_YARD[1]];
     control.current.asked = { action: 'wave', at: performance.now() };
     control.current.callPulseAt = performance.now();
+  }, [walking, trip.ride]);
+  const playOwnerCallMotion = useCallback(() => {
+    const pet = activePet;
+    if (!walking || trip.ride) return;
+    waveToPet();
     room.said.set(SELF, {
       id: SELF,
       text: pet ? `${pet.name}, 이리 와!` : '이리 와!',
       until: Date.now() + 2600,
     });
-  }, [activePet, walking, trip.ride, room.said]);
+  }, [activePet, walking, trip.ride, room.said, waveToPet]);
   const handleTalkSay = useCallback(
     (line: string): boolean => {
       const sent = room.say(line);
@@ -722,11 +727,11 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         isOwner: view.isOwner,
         speakerLabel: view.isOwner ? '주인' : viewer?.displayName || '방문자',
         userId: viewer?.id ?? null,
-        onCallMotion: playOwnerCallMotion,
+        onCallMotion: waveToPet,
       });
       return sent;
     },
-    [room, activePet, username, viewer?.id, viewer?.displayName, view.isOwner, playOwnerCallMotion],
+    [room, activePet, username, viewer?.id, viewer?.displayName, view.isOwner, waveToPet],
   );
   const handleCallPet = useCallback(() => {
     playOwnerCallMotion();
