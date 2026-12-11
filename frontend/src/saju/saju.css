@@ -164,7 +164,7 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-walker > .mg-balloon { position: relative; left: auto; top: auto; margin-bottom: 2px; }
 .mg-saju-walker > .mg-balloon[hidden] { display: none; }
 .mg-saju-elsewhere { display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px 6px 6px 16px; border: 1px solid var(--mg-line); border-radius: 999px; background: var(--mg-glass-strong); box-shadow: var(--mg-shadow-soft); font-size: var(--mg-t-body); font-weight: var(--mg-w-bold); color: var(--mg-ink); }
-.mg-saju-talk-box { position: relative; flex: 1 1 260px; max-width: 520px; min-width: 0; }
+.mg-saju-talk-box { position: relative; flex: 1 1 140px; max-width: 520px; min-width: 0; }
 .mg-saju-talk { display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 4px; border: 1px solid var(--mg-line); border-radius: 999px; background: var(--mg-glass-strong); box-shadow: var(--mg-shadow-soft); }
 /* The bar is the field: it shows the focus its borderless input cannot. Its buttons keep rings of their own. */
 .mg-saju-talk:has(input:focus) { border-color: var(--mg-primary); box-shadow: var(--mg-shadow-soft), 0 0 0 3px var(--mg-primary-soft); }
@@ -290,9 +290,10 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 }
 @keyframes mg-saju-pop { from { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.94); } }
 
-/* Along the bottom of the open water, in one row: the picture to save and the zoom (and under a folded sheet, at the
-   row's end, the button that opens it). The dock is as wide as the water is open and only its pieces take the pointer;
-   how wide it is tells them how much room they have. */
+/* Along the bottom of the open water: what is said, the island's buttons, and at the row's end the view's (the zoom,
+   and under a folded sheet the button that opens it). The dock is as wide as the water is open and only its pieces
+   take the pointer; how wide it is tells them how much room they have. Short of room for one row it stands in two,
+   what is said over the buttons: nothing in it is squeezed away. */
 .mg-saju-dock {
   position: absolute;
   z-index: 17;
@@ -300,8 +301,9 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
   right: var(--mg-edge);
   bottom: var(--mg-edge);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   container: mg-saju-dock / inline-size;
   pointer-events: none;
 }
@@ -323,6 +325,31 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 }
 .mg-saju-zoom { display: flex; align-items: center; gap: 2px; padding: 0 4px; }
 .mg-saju-zoom .mg-icon-btn { width: 40px; height: 40px; }
+/* The buttons read alike: a name in ink beside a mark in the page's colour, each as wide as its name. */
+.mg-saju-dock > .mg-btn { flex: none; color: var(--mg-ink); }
+.mg-saju-dock > .mg-btn svg { color: var(--mg-primary); }
+/* The view's buttons close the row, the one that opens a folded sheet after the zoom. */
+.mg-saju-dock > .mg-saju-zoom { margin-left: auto; }
+.mg-saju-dock > .mg-saju-zoom + .mg-saju-panel-open { margin-left: 0; }
+/* Two rows: what is said (and what the page says of a press it waits for) over the buttons. */
+@container mg-saju-dock (max-width: 640px) {
+  .mg-saju-dock > .mg-saju-talk-box, .mg-saju-dock > .mg-saju-elsewhere { flex: 1 0 100%; max-width: none; }
+}
+/* Narrower, the buttons give way one at a time, those the picture needs least first: zooming in and out (a wheel or
+   two fingers do it), the name on the sheet's button, then the name on the call. Each keeps its mark, and its name
+   for a screen reader. */
+@container mg-saju-dock (max-width: 480px) {
+  .mg-saju-dock > .mg-saju-zoom > :not(:last-child) { display: none; }
+  .mg-saju-dock > .mg-saju-panel-open { flex: 0 1 auto; min-width: 48px; }
+}
+@container mg-saju-dock (max-width: 420px) {
+  .mg-saju-dock > .mg-saju-panel-open { flex: none; width: 48px; padding: 0; }
+  .mg-saju-dock > .mg-saju-panel-open span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+@container mg-saju-dock (max-width: 360px) {
+  .mg-saju-dock > .mg-saju-pet-call { width: 48px; padding: 0; }
+  .mg-saju-dock > .mg-saju-pet-call span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 /* Over the dock, however many rows it stands in. */
 .mg-saju-toast { position: absolute; z-index: 3; left: 50%; bottom: calc(100% + 12px); display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 16px; transform: translateX(-50%); border-radius: 999px; font-size: var(--mg-t-body); font-weight: var(--mg-w-bold); white-space: nowrap; }
 .mg-saju-toast svg { width: 16px; height: 16px; color: var(--mg-good); }
@@ -497,8 +524,9 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-care-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mg-care-head-actions { display: inline-flex; align-items: center; gap: 6px; }
 .mg-care-head .mg-heading { margin: 0; }
-.mg-care-roster-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 0; scrollbar-width: none; -ms-overflow-style: none; }
-.mg-care-roster-strip::-webkit-scrollbar { display: none; }
+/* A tab for every pet on the island, in as many rows as they take: a strip that ran off to the side with its bar hidden
+   left the pets past the first few out of a mouse's reach. Past three rows it scrolls, and shows that it does. */
+.mg-care-roster-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-height: 124px; overflow-y: auto; padding: 2px 0; scrollbar-width: thin; }
 .mg-care-mount-drawer { display: grid; gap: 8px; padding: 10px; border-radius: var(--mg-r-control); background: var(--mg-tint); border: 1px solid var(--mg-hair-strong); }
 .mg-care-mount-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
 .mg-care-mount-head small { color: var(--mg-muted); font-family: var(--mg-mono); font-size: 11px; }

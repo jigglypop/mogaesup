@@ -68,6 +68,7 @@ import { Builder, type V3 } from './build';
 import { Built } from './Built';
 import { loadDecorModel } from './decorModel';
 import { CARE_YARD } from './estate/layout';
+import { climbed, useGround } from './levels';
 import { useStill } from './parts';
 import { MOVING } from './Static';
 import { ISLANDS, shoreAt } from './terrain';
@@ -951,6 +952,9 @@ function RoamingPet({
   onSelect?: () => void;
 }) {
   const still = useStill();
+  // On a cell with blocks stacked on it the pet stands on top of them, stepping up as it comes (see levels).
+  const ground = useGround();
+  const stood = useRef<number | null>(null);
   // A four-legged pet's model, read into the standard rig (`petRig.ts`). A bird's is read by `BirdModel`.
   const [rig, setRig] = useState<PetRigAdapter | null>(null);
   const [birdReady, setBirdReady] = useState(false);
@@ -1915,8 +1919,11 @@ function RoamingPet({
       }
     }
 
+    const under = ground(state.x, state.z);
+    stood.current = stood.current === null ? under : climbed(stood.current, under, delta);
+    const lifted = stood.current;
     if (isBird) {
-      group.position.set(state.x, state.altitudeY, state.z);
+      group.position.set(state.x, state.altitudeY + lifted, state.z);
       group.rotation.y = state.yaw;
       const ch = computeEmergentChannelDelta({
         ...signals,
@@ -1929,7 +1936,7 @@ function RoamingPet({
       inner.rotation.set(ch.bodyPitch * 0.7, ch.bodyYaw, ch.bodyRoll, 'YXZ');
       inner.scale.set(sqXZ, sqY, sqXZ);
     } else {
-      group.position.set(state.x, 0, state.z);
+      group.position.set(state.x, lifted, state.z);
       group.rotation.y = state.yaw;
       // A belly rub is asked for lying down (the motion layer's doing): the pet is never turned over.
       inner.position.set(0, paddleBob, nudgePoke * 0.10);
@@ -2006,7 +2013,7 @@ function RoamingPet({
         bubbleScreenRef.current?.set(pet.id, { x: 0, y: 0, visible: false, idx: petIndex });
       } else {
         const bob = Math.sin(t * 2.4 + petIndex) * 0.03;
-        bubbleProjectVec.set(state.x, state.altitudeY + targetHeight + 0.58 + bob, state.z);
+        bubbleProjectVec.set(state.x, state.altitudeY + (stood.current ?? 0) + targetHeight + 0.58 + bob, state.z);
         bubbleProjectVec.project(camera);
         if (bubbleProjectVec.z > 1) {
           domBubble.root.hidden = true;

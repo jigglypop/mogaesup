@@ -11,6 +11,7 @@ import { DEFAULT_BALLOON, PERSON_COLORS, balloonOf, readableInk } from '../../mi
 import '../../minihome/balloons/balloons.css';
 import { SELF, type Action, type VillageRoom } from '../live';
 import { loadDogModel, type DogModel } from './dogModel';
+import { climbed, useGround } from './levels';
 import { makeAhead } from './look';
 
 /** A stable name-tag fill for someone who is not the viewer, from the same six colours the live room uses. */
@@ -239,6 +240,7 @@ function pennantMaterial(): MeshStandardMaterial {
 
 /** The flag where the viewer's dog is going, planted with a little bounce, the ring on the ground pulsing. */
 function GoalFlag({ control }: { control: RefObject<WalkerControl> }) {
+  const ground = useGround();
   const flag = useRef<Group>(null);
   const cloth = useRef<Group>(null);
   const ring = useRef<Group>(null);
@@ -268,12 +270,14 @@ function GoalFlag({ control }: { control: RefObject<WalkerControl> }) {
     if (!placed.current || placed.current.x !== goal[0] || placed.current.z !== goal[2]) placed.current = { x: goal[0], z: goal[2], at: now };
     const since = now - placed.current.at;
     group.visible = true;
-    group.position.set(goal[0], 0, goal[2]);
+    // On top of the blocks stacked where it is going.
+    const foot = ground(goal[0], goal[2]);
+    group.position.set(goal[0], foot, goal[2]);
     // Dropped in: down from a little above, settling with a bounce.
     const drop = Math.max(0, 1 - since / 0.25);
     const settle = since < 0.5 ? Math.sin(since * 25) * 0.08 * (1 - since / 0.5) : 0;
     group.scale.setScalar(1 + settle);
-    group.position.y = drop * drop * 0.6;
+    group.position.y = foot + drop * drop * 0.6;
     if (cloth.current) cloth.current.rotation.y = Math.sin(now * 5) * 0.25;
     if (ring.current) ring.current.scale.setScalar(0.85 + 0.25 * ((now * 1.5) % 1));
   });
@@ -304,6 +308,7 @@ const CALL_WAVE_DURATION = 1.4;
 
 /** Expanding golden sound-wave rings around the viewer's feet whenever they call their pet. */
 function CallWave({ control }: { control: RefObject<WalkerControl> }) {
+  const ground = useGround();
   const outer = useRef<Group>(null);
   const ring1 = useRef<Group>(null);
   const ring2 = useRef<Group>(null);
@@ -353,7 +358,7 @@ function CallWave({ control }: { control: RefObject<WalkerControl> }) {
       return;
     }
     group.visible = true;
-    group.position.set(at[0], 0.03, at[2]);
+    group.position.set(at[0], ground(at[0], at[2]) + 0.03, at[2]);
 
     const p1 = Math.min(1, elapsed / (CALL_WAVE_DURATION * 0.8));
     if (ring1.current) {
@@ -415,9 +420,15 @@ export function Walkers({
 }) {
   const camera = useThree((state) => state.camera);
   const size = useThree((state) => state.size);
+  // The ground under a walker: the blocks stacked on the island raise it, and a walker steps up onto them. Where a
+  // walker says it is stays on the lawn's level (the room counts their steps along the ground); how high they stand
+  // there is read from the island by everyone who sees them.
+  const ground = useGround();
+  /** How high the viewer's own dog stands over the lawn; none until it has stood somewhere. */
+  const lift = useRef<number | null>(null);
   // A move asked before this island's walk began (another island's, or before placing something) is not played again.
   const mine = useRef({ position: [...start] as [number, number, number], facing: 0, action: 'idle' as Action, moves: 0, asked: control.current.asked?.at ?? 0, busy: 0 });
-  const shown = useRef(new Map<string, { position: Vector3; facing: number }>());
+  const shown = useRef(new Map<string, { position: Vector3; facing: number; lift: number }>());
   const landing = useRef<[number, number, number] | null>(null);
   /** The labels' parts, found once each time the labels change (`labelled` counts the changes). */
   const labelled = useRef(0);
@@ -434,6 +445,7 @@ export function Walkers({
   useEffect(() => {
     mine.current = { position: [...start] as [number, number, number], facing: 0, action: 'idle', moves: 0, asked: control.current.asked?.at ?? 0, busy: 0 };
     control.current.goal = null;
+    lift.current = null;
     // `start` is where the viewer stands as they come to an island (its key stands for it).
   }, [start.join(',')]); // eslint-disable-line react-hooks/exhaustive-deps
   // Off the island, the viewer's dog is nowhere the camera could follow.
@@ -496,9 +508,11 @@ export function Walkers({
       if (me.busy === 0 || (going && me.action !== 'jump')) me.action = going ?? (ONCE.has(me.action) && me.busy > 0 ? me.action : 'idle');
       room.move(me.position, me.facing, me.action, me.moves);
       ask.at = me.position;
+      const under = ride ? 0 : ground(me.position[0], me.position[2]);
+      lift.current = lift.current === null ? under : climbed(lift.current, under, delta);
       const holder = holders.current.get(SELF)?.current;
       if (holder) {
-        holder.position.set(me.position[0], me.position[1], me.position[2]);
+        holder.position.set(me.position[0], me.position[1] + lift.current, me.position[2]);
         holder.rotation.y = me.facing;
       }
     }
@@ -507,15 +521,16 @@ export function Walkers({
     for (const [id, walker] of room.others) {
       let at = shown.current.get(id);
       if (!at) {
-        at = { position: new Vector3(...walker.position), facing: walker.facing };
+        at = { position: new Vector3(...walker.position), facing: walker.facing, lift: ground(walker.position[0], walker.position[2]) };
         shown.current.set(id, at);
       }
       at.position.lerp(point.set(...walker.position), ease);
+      at.lift = climbed(at.lift, ground(at.position.x, at.position.z), delta);
       const turn = Math.atan2(Math.sin(walker.facing - at.facing), Math.cos(walker.facing - at.facing));
       at.facing += turn * ease;
       const holder = holders.current.get(id)?.current;
       if (holder) {
-        holder.position.copy(at.position);
+        holder.position.set(at.position.x, at.position.y + at.lift, at.position.z);
         holder.rotation.y = at.facing;
       }
     }
@@ -541,14 +556,15 @@ export function Walkers({
     for (const { id, element, cloud, words } of tags.current.list) {
       if (id === SELF) {
         const at = mine.current.position;
-        point.set(at[0], at[1] + OVER, at[2]);
+        point.set(at[0], at[1] + (lift.current ?? 0) + OVER, at[2]);
       } else {
         const at = shown.current.get(id)?.position;
         if (!at) {
           element.style.visibility = 'hidden';
           continue;
         }
-        point.set(at.x, at.y + OVER, at.z);
+        const stood = shown.current.get(id)?.lift ?? 0;
+        point.set(at.x, at.y + stood + OVER, at.z);
       }
       point.project(camera);
       const x = (point.x * 0.5 + 0.5) * size.width;
@@ -591,7 +607,7 @@ export function Walkers({
 }
 
 /** Keeps one label (a name and a balloon) in `layer` for each of `ids`. */
-function Labels({
+export function Labels({
   layer,
   ids,
   names,
@@ -655,6 +671,14 @@ function Labels({
     }
     onChange();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => layer.current?.replaceChildren(), [layer]);
+  // Leaving takes the walkers' own labels away and nothing else: the layer is shared (a pet's speech bubble is laid in
+  // it too, see CareGarden), and emptying it took the pets' bubbles for good each time the viewer's walker left the
+  // picture (placing something, holding a tile brush).
+  useEffect(
+    () => () => {
+      for (const element of [...(layer.current?.querySelectorAll('[data-walker]') ?? [])]) element.remove();
+    },
+    [layer],
+  );
   return null;
 }

@@ -1,6 +1,6 @@
 import { Component, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import type { Terrain, TerrainCell } from '../../api/types';
+import type { Terrain, TerrainBlock, TerrainCell } from '../../api/types';
 import type { Profile } from '../profile';
 import { mergeBuilds, type Build, type V3 } from './build';
 import { keepEstate, keptEstate } from './kept';
@@ -9,12 +9,15 @@ import { Built } from './Built';
 import { loadDogModel, type DogModel } from './dogModel';
 import { estateParts } from './estate/draw';
 import { paintedGround } from './estate/painted';
+import { raisedGround } from './estate/raised';
 import { EstateSite } from './estate/site';
 import type { Estate as EstateLayout } from './estate/layout';
+import type { GroundPaint } from './estate/ground';
 import { estateHomeOf, lawnOf, TERRAIN_GROUND } from './estateHome';
 import { Guardian } from './Guardian';
 import { GuestPlaques, type GuestNote } from './GuestPlaques';
 import { buildHouse, buildLot } from './homes';
+import { useGround } from './levels';
 import { countWork, useBuild, WorksContext } from './works';
 
 // The page's own island in the canvas: its estate (see estateHome) built a piece at a time, the ground first and the
@@ -155,18 +158,37 @@ function Found({ origin, lush, turn }: { origin: readonly [number, number, numbe
 }
 
 const NO_TILES: readonly TerrainCell[] = [];
+const NO_BLOCKS: readonly TerrainBlock[] = [];
 
-/** The cells the owner painted, laid on the estate's own ground (see estate/painted), once the estate is built. */
-function PaintedGround({ estate, tiles, origin }: { estate: EstateLayout; tiles: readonly TerrainCell[]; origin: readonly [number, number, number] }) {
-  const site = useMemo(() => (tiles.length > 0 ? new EstateSite(estate) : null), [estate, tiles.length > 0]); // eslint-disable-line react-hooks/exhaustive-deps
-  const build = useMemo(() => (site && tiles.length > 0 ? paintedGround(site, tiles, TERRAIN_GROUND) : null), [site, tiles]);
-  return build && <Built build={build} origin={origin} />;
+/**
+ * The cells the owner painted, laid on the estate's own ground (see estate/painted), and the cells they stacked blocks
+ * on, standing on it (see estate/raised), once the estate is built. A painted cell with blocks on it is painted on top
+ * of them, not under them.
+ */
+function LaidGround({ estate, tiles, blocks, lawn, origin }: { estate: EstateLayout; tiles: readonly TerrainCell[]; blocks: readonly TerrainBlock[]; lawn: GroundPaint; origin: readonly [number, number, number] }) {
+  const any = tiles.length > 0 || blocks.length > 0;
+  const site = useMemo(() => (any ? new EstateSite(estate) : null), [estate, any]);
+  const flat = useMemo(() => {
+    if (blocks.length === 0) return tiles;
+    const stacked = new Set(blocks.map((block) => `${block.x},${block.z}`));
+    return tiles.filter((cell) => !stacked.has(`${cell.x},${cell.z}`));
+  }, [tiles, blocks]);
+  const painted = useMemo(() => (site && flat.length > 0 ? paintedGround(site, flat, TERRAIN_GROUND) : null), [site, flat]);
+  const raised = useMemo(() => (site && blocks.length > 0 ? raisedGround(site, blocks, tiles, TERRAIN_GROUND, lawn) : null), [site, blocks, tiles, lawn]);
+  return (
+    <>
+      {painted && <Built build={painted} origin={origin} />}
+      {raised && <Built build={raised} origin={origin} />}
+    </>
+  );
 }
 
 type EstateProps = {
   terrain?: Terrain;
   /** The cells painted another terrain, on the island's own ground. */
   tiles?: readonly TerrainCell[];
+  /** The cells blocks are stacked on, and how many. */
+  blocks?: readonly TerrainBlock[];
   profile: Pick<Profile, 'reading' | 'house' | 'guardian'>;
   origin: readonly [number, number, number];
   playful?: boolean;
@@ -199,6 +221,7 @@ function Estate({
   origin,
   terrain = 'default',
   tiles = NO_TILES,
+  blocks = NO_BLOCKS,
   playful = false,
   lush = true,
   turn = 0,
@@ -216,9 +239,11 @@ function Estate({
     () => estateHomeOf(reading, landings === null ? undefined : landings.split(',').filter(Boolean).map(Number), house, treeX === null || treeZ === null ? null : [treeX, treeZ]),
     [reading, landings, house, treeX, treeZ],
   );
+  const lawn = useMemo(() => lawnOf(estate, house.style, terrain), [estate, house.style, terrain]);
   const parts = useMemo<Piece[]>(() => {
-    return estateParts(estate, { lush, paint: lawnOf(estate, house.style, terrain), house: () => buildHouse(house, lush) });
-  }, [estate, lush, house, terrain]);
+    return estateParts(estate, { lush, paint: lawn, house: () => buildHouse(house, lush) });
+  }, [estate, lush, house, lawn]);
+  const ground = useGround();
   const build = useParts(parts, turn, reading, `${landings ?? ''}|${lush}|${house.style}|${house.accent}|${house.symbol}|${house.roof ?? ''}|${terrain}|${estate.tree.join()}`);
   const dog = useDog(guardian.dog);
   const charms = guardian.charms.map((item) => item.charm).join('+');
@@ -226,10 +251,10 @@ function Estate({
   return (
     <>
       {build && <Built build={build} origin={origin} />}
-      {build && <PaintedGround estate={estate} tiles={tiles} origin={origin} />}
+      {build && <LaidGround estate={estate} tiles={tiles} blocks={blocks} lawn={lawn} origin={origin} />}
       {build && board && <GuestPlaques at={board.at} facing={board.facing} notes={notes} onPress={onBoard} />}
       {dog && !guardianAway && (
-        <group key={`${guardian.dog}:${charms}`} position={[estate.guardian.at[0], 0, estate.guardian.at[1]]} scale={GUARDIAN_SCALE}>
+        <group key={`${guardian.dog}:${charms}`} position={[estate.guardian.at[0], ground(estate.guardian.at[0], estate.guardian.at[1]), estate.guardian.at[1]]} scale={GUARDIAN_SCALE}>
           <Guardian guardian={guardian} model={dog} position={[0, 0, 0]} facing={estate.guardian.facing} playful={playful} />
         </group>
       )}

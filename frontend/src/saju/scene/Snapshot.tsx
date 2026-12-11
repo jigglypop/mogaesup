@@ -1,12 +1,14 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 
 import type { Profile } from '../profile';
 import { PICTURE_SIZE } from '../snapshot';
+import { heightsOf } from '../tiles';
 import { DecorLayer, type IslandDecor } from './Decor';
 import { frameOf } from './frames';
 import { HomeEstate } from './HomeEstate';
+import { GroundContext } from './levels';
 import { createRenderer, Scene, SHADOWS, type StageIsland } from './Stage';
 import { HOME_BEACH } from './surfBeach';
 import { ISLANDS } from './terrain';
@@ -54,14 +56,17 @@ export function Snapshot({ profile, decor, onShot }: { profile: Profile; decor: 
   const warmed = useCallback(() => setWarm(true), []);
   const [ready, setReady] = useState(false);
   const readied = useCallback(() => setReady(true), []);
+  const ground = useMemo(() => heightsOf(composition.decor.blocks), [composition]);
   return (
     <div className="mg-saju-snapshot" style={{ width: PICTURE_SIZE, height: PICTURE_SIZE }} aria-hidden="true">
       <Canvas orthographic flat shadows={SHADOWS} dpr={1} frameloop={warm ? 'always' : 'never'} gl={createRenderer} camera={{ near: 1, far: 400, position: [60, 60, 60] }}>
         <Scene frame={FRAME} snap islands={ISLAND} mood={mood} quality="low" still onWarm={warmed} onReady={readied}>
-          <HomeEstate profile={composition.profile} origin={ORIGIN} terrain={composition.decor.terrain ?? 'default'} {...(composition.decor.tiles ? { tiles: composition.decor.tiles } : {})} />
-          <PhotoAssets.Provider value={assets}>
-            <DecorLayer {...composition.decor} selectedId={null} />
-          </PhotoAssets.Provider>
+          <GroundContext.Provider value={ground}>
+            <HomeEstate profile={composition.profile} origin={ORIGIN} terrain={composition.decor.terrain ?? 'default'} {...(composition.decor.tiles ? { tiles: composition.decor.tiles } : {})} {...(composition.decor.blocks ? { blocks: composition.decor.blocks } : {})} />
+            <PhotoAssets.Provider value={assets}>
+              <DecorLayer {...composition.decor} selectedId={null} />
+            </PhotoAssets.Provider>
+          </GroundContext.Provider>
         </Scene>
         <Shutter ready={ready} assets={assets} onShot={onShot} />
       </Canvas>

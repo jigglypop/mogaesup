@@ -43,7 +43,6 @@
   box-shadow: var(--mg-shadow-soft);
 }
 .mg-decor-content:not([hidden]) { display: grid; gap: 12px; }
-.mg-saju-dock > .mg-saju-edit { color: var(--mg-primary); flex: none; }
 @container mg-saju-dock (max-width: 560px) {
   .mg-saju-dock[data-own-decor] > :is(.mg-saju-edit, .mg-saju-save) {
     flex: 0 0 48px;
@@ -58,12 +57,6 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-}
-@media (max-width: 505px) {
-  .mg-saju-dock[data-own-decor] { flex-wrap: wrap; gap: 6px; }
-  .mg-saju-dock[data-own-decor] .mg-saju-talk-box,
-  .mg-saju-dock[data-own-decor] .mg-saju-elsewhere { flex: 1 0 100%; max-width: none; }
-  .mg-saju-dock[data-own-decor] .mg-saju-panel-open { flex: 0 1 auto; max-width: max(74px, calc(100vw - 238px)); }
 }
 .mg-decor-section, .mg-decor-colors, .mg-decor-inspector { display: grid; gap: 8px; }
 .mg-decor-section > h3, .mg-decor-inspector h3, .mg-decor-base > summary {

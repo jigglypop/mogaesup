@@ -81,7 +81,6 @@
 }
 
 /* The tree's button in the dock: its day until Christmas beside its name. */
-.mg-saju-dock > .mg-saju-xmas-open { flex: none; color: var(--mg-primary); }
 .mg-saju-xmas-open small { font-family: var(--mg-mono); font-size: var(--mg-t-note); font-weight: var(--mg-w-heavy); color: var(--mg-accent); }
 @media (max-width: 720px) {
   .mg-saju-xmas-open span { display: none; }

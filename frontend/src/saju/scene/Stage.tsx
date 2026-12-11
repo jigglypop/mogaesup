@@ -4,10 +4,10 @@ import { Canvas, useFrame, useThree, type Renderer } from '@react-three/fiber';
 import { CylinderGeometry, Matrix4, PCFShadowMap, Plane, Raycaster, Vector2, Vector3, type BufferGeometry, type Camera, type InstancedBufferGeometry, type Mesh, type Object3D, type Scene as World } from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 
-import type { Terrain, TerrainCell } from '../../api/types';
+import type { Terrain, TerrainBlock, TerrainCell } from '../../api/types';
 import type { Compat } from '../compat';
 import type { Profile } from '../profile';
-import { rectOf, type CellRect } from '../tiles';
+import { BLOCK_HEIGHT, heightsOf, MOST_LEVELS, rectOf, type CellRect, type GroundHeight } from '../tiles';
 import { Bridge } from './Bridge';
 import { Built, LampPool, Wind } from './Built';
 import { FlagIsland, type StageFlag } from './Flag';
@@ -18,6 +18,7 @@ import { AZIMUTH, clampTilt, clampZoom, dragShift, ELEVATION, NO_INSET, wheelZoo
 import { loadDogModel, type DogModel } from './dogModel';
 import { landingsOf } from './estateHome';
 import { CellCursor } from './CellCursor';
+import { GroundContext, useGround } from './levels';
 import { HomeEstate } from './HomeEstate';
 import type { GuestNote } from './GuestPlaques';
 import { Guardian } from './Guardian';
@@ -222,7 +223,7 @@ const DRUM = new CylinderGeometry(1, 1, 1, 48);
  * can be visited: the lake lights its own waves (see the Ocean), since a ring laid over them showed only between them. Memoized: the
  * page around the canvas renders again for every line in a guestbook, and a home is a great deal to go over.
  */
-const Plot = memo(function Plot({ home, island, kind, turn, focused, lush, onVisit, terrain = 'default', tiles, landings, notes, onBoard, guardianAway = false, tree = null }: { home: StageHome; island: StageIsland; kind: IslandKind; turn: number; focused: boolean; lush: boolean; onVisit: ((id: string) => void) | undefined; terrain?: Terrain; tiles?: readonly TerrainCell[]; landings?: readonly number[]; notes?: readonly GuestNote[]; onBoard?: (() => void) | undefined; tree?: readonly [number, number] | null; guardianAway?: boolean }) {
+const Plot = memo(function Plot({ home, island, kind, turn, focused, lush, onVisit, terrain = 'default', tiles, blocks, landings, notes, onBoard, guardianAway = false, tree = null }: { home: StageHome; island: StageIsland; kind: IslandKind; turn: number; focused: boolean; lush: boolean; onVisit: ((id: string) => void) | undefined; terrain?: Terrain; tiles?: readonly TerrainCell[]; blocks?: readonly TerrainBlock[]; landings?: readonly number[]; notes?: readonly GuestNote[]; onBoard?: (() => void) | undefined; tree?: readonly [number, number] | null; guardianAway?: boolean }) {
   const [hovered, setHovered] = useState(false);
   const canvas = useThree((state) => state.gl.domElement);
   const works = useContext(WorksContext);
@@ -273,7 +274,7 @@ const Plot = memo(function Plot({ home, island, kind, turn, focused, lush, onVis
         <Harbor origin={origin} lush={lush} turn={turn} />
       ) : home.profile ? (
         kind === 'home' ? (
-          <HomeEstate profile={home.profile} origin={origin} terrain={terrain} {...(tiles ? { tiles } : {})} playful={focused} lush={lush} turn={turn} bridges={landings} {...(notes ? { notes } : {})} onBoard={onBoard} guardianAway={guardianAway} tree={tree} />
+          <HomeEstate profile={home.profile} origin={origin} terrain={terrain} {...(tiles ? { tiles } : {})} {...(blocks ? { blocks } : {})} playful={focused} lush={lush} turn={turn} bridges={landings} {...(notes ? { notes } : {})} onBoard={onBoard} guardianAway={guardianAway} tree={tree} />
         ) : (
           <Diorama profile={home.profile} origin={origin} playful={focused} lush={lush} turn={turn} kind={kind} />
         )
@@ -596,15 +597,26 @@ function Follow({ at, following, gaze, aim, bounds, touched }: {
   bounds: RefObject<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
   touched: RefObject<number>;
 }) {
-  useFrame(() => {
+  const ground = useGround();
+  useFrame(({ camera }) => {
     if (!following.current) return;
     const spot = at.current?.();
     if (!spot) return;
     const [x, , z] = aim.current;
     const { minX, maxX, minZ, maxZ } = bounds.current;
     const pan = gaze.current.pan;
-    const nextX = Math.min(maxX - x, Math.max(minX - x, spot[0] - x));
-    const nextZ = Math.min(maxZ - z, Math.max(minZ - z, spot[2] - z));
+    // A walker on a stack of blocks stands over the lawn: the camera looks at the walker up there, which is at the
+    // lawn that far on along its line of sight.
+    let [toX, toZ] = [spot[0], spot[2]];
+    const height = ground(toX, toZ);
+    if (height > 0) {
+      camera.getWorldDirection(sight);
+      const along = height / Math.max(0.2, -sight.y);
+      toX += sight.x * along;
+      toZ += sight.z * along;
+    }
+    const nextX = Math.min(maxX - x, Math.max(minX - x, toX - x));
+    const nextZ = Math.min(maxZ - z, Math.max(minZ - z, toZ - z));
     if (Math.abs(nextX - pan.x) < 1e-4 && Math.abs(nextZ - pan.z) < 1e-4) return;
     pan.x = nextX;
     pan.z = nextZ;
@@ -670,6 +682,8 @@ type StageProps = {
   terrain?: Terrain;
   /** The cells of the island at the village's middle its owner painted another terrain. */
   tiles?: readonly TerrainCell[];
+  /** The cells of that island its owner stacked blocks on: what stands and walks there stands on top of them. */
+  blocks?: readonly TerrainBlock[];
   /**
    * Told of a press on the island at the village's middle, where on its ground, while something is being placed on it:
    * a press then places, and visits nothing.
@@ -717,6 +731,7 @@ const pointer = new Vector2();
 const level = new Plane(new Vector3(0, 1, 0), 0);
 const hit = new Vector3();
 const facing = new Vector3();
+const sight = new Vector3();
 
 /**
  * The spot on the level plane `height` metres up that the canvas shows at (`x`, `y`), in pixels from its top left
@@ -728,6 +743,25 @@ function groundAt(camera: Camera | null, box: DOMRect, x: number, y: number, hei
   ray.setFromCamera(pointer, camera);
   level.constant = -height;
   return ray.ray.intersectPlane(level, hit) ? { x: hit.x, z: hit.z } : null;
+}
+
+/** The stacks are looked for this far apart down the line of sight: a quarter of a block. */
+const SIGHT_STEP = BLOCK_HEIGHT / 4;
+
+/** How an island's ground stands for a press: its heights about its middle, and the top of its tallest stack. */
+type Standing = { heights: GroundHeight; top: number };
+
+/**
+ * The spot of the island about (`homeX`, `homeZ`) that the canvas shows at (`x`, `y`): the top or the side of the
+ * first stack of blocks the line of sight meets on its way down from the tallest, else the ground.
+ */
+function standAt(camera: Camera | null, box: DOMRect, x: number, y: number, { heights, top }: Standing, homeX: number, homeZ: number): Spot | null {
+  for (let height = top; height > 0; height -= SIGHT_STEP) {
+    const spot = groundAt(camera, box, x, y, height);
+    if (!spot) return null;
+    if (heights(spot.x - homeX, spot.z - homeZ) >= height - 1e-6) return spot;
+  }
+  return groundAt(camera, box, x, y, 0);
 }
 
 /**
@@ -742,7 +776,7 @@ function groundAt(camera: Camera | null, box: DOMRect, x: number, y: number, hei
  * standing on the island in view brings the camera to it and in close; a double press on the water puts it back where
  * it began.
  */
-export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, flag = null, focus, onVisit, pins, decor, terrain = 'default', tiles, onPlace, onPaint, onSelectItem, onOpenPhoto, notes, onBoard, onWalk, follow, overlay, guardianAway = false, treeAt = null }: StageProps) {
+export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, flag = null, focus, onVisit, pins, decor, terrain = 'default', tiles, blocks, onPlace, onPaint, onSelectItem, onOpenPhoto, notes, onBoard, onWalk, follow, overlay, guardianAway = false, treeAt = null }: StageProps) {
   const box = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const gaze = useRef<Gaze>({ ...UNMOVED, pan: { ...UNMOVED.pan } });
@@ -863,11 +897,18 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
   /** The cells a terrain is being laid over (see `onPaint`): from the press, and where the pointer is now. */
   const painting = useRef<{ pointer: number; from: Spot } | null>(null);
   const cursor = useRef<CellRect | null>(null);
+  /** How high the page's own island stands where blocks are stacked on it; what the presses read. */
+  const ground = useMemo(() => heightsOf(blocks), [blocks]);
+  const standing = useMemo<Standing>(() => ({ heights: ground, top: Math.min(MOST_LEVELS, Math.max(0, ...(blocks ?? []).map((block) => block.h))) * BLOCK_HEIGHT }), [ground, blocks]);
+  const heights = useRef(ground);
+  heights.current = ground;
+  const stood = useRef(standing);
+  stood.current = standing;
   /** The spot on the page's own island under (`x`, `y`) on the page, or null off its firm ground. */
   const homeSpot = (x: number, y: number): Spot | null => {
     const element = box.current;
     const home = islands[0];
-    const spot = element && home ? groundAt(eye.current, element.getBoundingClientRect(), x, y, 0) : null;
+    const spot = element && home ? standAt(eye.current, element.getBoundingClientRect(), x, y, stood.current, home.x, home.z) : null;
     return spot && home && over(home, spot) ? { x: spot.x - home.x, z: spot.z - home.z } : null;
   };
   /** When the viewer's hand was last on the picture: the canvas draws at its moving pace from then (see Cadence). */
@@ -1054,7 +1095,7 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
     if (onPlace) {
       const element = box.current;
       const home = islands[0];
-      const spot = element && groundAt(eye.current, element.getBoundingClientRect(), event.clientX, event.clientY, 0);
+      const spot = element && home && standAt(eye.current, element.getBoundingClientRect(), event.clientX, event.clientY, stood.current, home.x, home.z);
       if (spot && home && over(home, spot)) onPlace({ x: spot.x - home.x, z: spot.z - home.z });
       return;
     }
@@ -1096,10 +1137,10 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
     // press lands (a tree, the house): the camera follows it, and no press brings the camera in on its own.
     if (onWalk && islands[0]) {
       const home = islands[0];
-      const ground = hit && hit.y > STANDING && over(home, { x: hit.x, z: hit.z }) ? { x: hit.x, z: hit.z } : groundAt(camera, area, event.clientX, event.clientY, 0);
-      if (ground && over(home, ground)) {
+      const pressed = hit && hit.y > STANDING && over(home, { x: hit.x, z: hit.z }) ? { x: hit.x, z: hit.z } : standAt(camera, area, event.clientX, event.clientY, stood.current, home.x, home.z);
+      if (pressed && over(home, pressed)) {
         following.current = true;
-        onWalk(ground, twice);
+        onWalk(pressed, twice);
         return;
       }
     }
@@ -1273,20 +1314,23 @@ export function Stage({ ref, onDrawn, homes, bridges, frame, inset = NO_INSET, f
           }}
         >
           <Scene frame={frame} snap={still} gaze={gaze} inset={cover} islands={islands} mood={mood} quality={quality} still={still} onWarm={warmed} onReady={shown} village={village}>
-            {homes.map((home, index) => (
-              <Plot key={`${home.id}:${home.profile ? 'home' : 'lot'}`} home={home} island={islands[index]!} kind={kindAt(index)} turn={index} focused={home.id === focus} lush={lush} onVisit={onVisit} {...(index === 0 ? { terrain, ...(tiles ? { tiles } : {}), landings, ...(notes ? { notes } : {}), onBoard, guardianAway, tree: treeAt } : {})} />
-            ))}
-            {bridges.map((bridge) => (
-              <Bridge key={`${bridge.to.id}:${bridge.colors.join()}`} from={[bridge.from.x, bridge.from.z]} to={[bridge.to.x, bridge.to.z]} colors={bridge.colors} tone={bridge.compat.tone} />
-            ))}
-            {flag && <FlagIsland flag={flag} lush={lush} turn={homes.length} />}
-            {decor}
-            {follow && <Follow at={followed} following={following} gaze={gaze} aim={aim} bounds={bounds} touched={touched} />}
-            {onPaint && <CellCursor rect={cursor} />}
-            <Cadence running={inView && warm} still={still} touched={touched} />
-            {!slow && <Pace onSlow={() => setSlow(true)} />}
-            <Meter bar={meter} village={village} />
-            {glimpse && <Keepsake glimpse={glimpse} touched={touched} />}
+            {/* What stands on the page's own island stands on the blocks stacked there. */}
+            <GroundContext.Provider value={ground}>
+              {homes.map((home, index) => (
+                <Plot key={`${home.id}:${home.profile ? 'home' : 'lot'}`} home={home} island={islands[index]!} kind={kindAt(index)} turn={index} focused={home.id === focus} lush={lush} onVisit={onVisit} {...(index === 0 ? { terrain, ...(tiles ? { tiles } : {}), ...(blocks ? { blocks } : {}), landings, ...(notes ? { notes } : {}), onBoard, guardianAway, tree: treeAt } : {})} />
+              ))}
+              {bridges.map((bridge) => (
+                <Bridge key={`${bridge.to.id}:${bridge.colors.join()}`} from={[bridge.from.x, bridge.from.z]} to={[bridge.to.x, bridge.to.z]} colors={bridge.colors} tone={bridge.compat.tone} />
+              ))}
+              {flag && <FlagIsland flag={flag} lush={lush} turn={homes.length} />}
+              {decor}
+              {follow && <Follow at={followed} following={following} gaze={gaze} aim={aim} bounds={bounds} touched={touched} />}
+              {onPaint && <CellCursor rect={cursor} heights={heights} />}
+              <Cadence running={inView && warm} still={still} touched={touched} />
+              {!slow && <Pace onSlow={() => setSlow(true)} />}
+              <Meter bar={meter} village={village} />
+              {glimpse && <Keepsake glimpse={glimpse} touched={touched} />}
+            </GroundContext.Provider>
           </Scene>
           <Pins homes={homes} layer={layer} />
         </Canvas>

@@ -115,6 +115,73 @@ async fn 바닥_선택은_집주인만_저장하고_배치물과_독립적으로
 }
 
 #[tokio::test]
+async fn 온_섬을_칠하고_쌓은_바닥과_가득_놓은_꾸밈도_한_번에_저장된다() {
+    let app = TestApp::new(None).await;
+    let (host, id) = member(&app, "whole_host", "주인", true).await;
+    let path = "/api/homes/me/saju/terrain";
+    // Every cell of the lawn painted and built on to the top: some 220 kilobytes in one save.
+    let cells: Vec<(i32, i32)> = (-30..30).flat_map(|x| (-30..30).map(move |z| (x, z))).collect();
+    let tiles: Vec<Value> = cells.iter().map(|(x, z)| json!({"x": x, "z": z, "terrain": "desert"})).collect();
+    let blocks: Vec<Value> = cells.iter().map(|(x, z)| json!({"x": x, "z": z, "h": 12})).collect();
+    let whole = json!({"expectedOwnerId": id, "tiles": tiles, "blocks": blocks});
+    assert!(whole.to_string().len() > 200 * 1024);
+    let saved = app.call("PUT", path, Some(whole), Some(&host)).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    let shown = decor(&app, "whole_host", None).await.body;
+    assert_eq!(shown["tiles"].as_array().map(Vec::len), Some(3600));
+    assert_eq!(shown["blocks"].as_array().map(Vec::len), Some(3600));
+    // Blocks alone leave the paint as it was, and the other way round; none at all are not told.
+    let few = json!({"expectedOwnerId": id, "blocks": [{"x": 2, "z": -3, "h": 4}]});
+    assert_eq!(app.call("PUT", path, Some(few), Some(&host)).await.status, StatusCode::OK);
+    let shown = decor(&app, "whole_host", None).await.body;
+    assert_eq!(shown["blocks"], json!([{"x": 2, "z": -3, "h": 4}]));
+    assert_eq!(shown["tiles"].as_array().map(Vec::len), Some(3600));
+    let bare = json!({"expectedOwnerId": id, "tiles": []});
+    assert_eq!(app.call("PUT", path, Some(bare), Some(&host)).await.status, StatusCode::OK);
+    let shown = decor(&app, "whole_host", None).await.body;
+    assert_eq!(shown["blocks"], json!([{"x": 2, "z": -3, "h": 4}]));
+    assert!(shown.get("tiles").is_none());
+    let none = json!({"expectedOwnerId": id, "blocks": []});
+    assert_eq!(app.call("PUT", path, Some(none), Some(&host)).await.status, StatusCode::OK);
+    assert!(decor(&app, "whole_host", None).await.body.get("blocks").is_none());
+    for wrong in [
+        json!([{"x": 0, "z": 0, "h": 0}]),
+        json!([{"x": 0, "z": 0, "h": 13}]),
+        json!([{"x": 41, "z": 0, "h": 1}]),
+        json!([{"x": 1, "z": 1, "h": 1}, {"x": 1, "z": 1, "h": 2}]),
+        json!([{"x": 0.5, "z": 0, "h": 1}]),
+    ] {
+        let body = json!({"expectedOwnerId": id, "blocks": wrong});
+        let refused = app.call("PUT", path, Some(body), Some(&host)).await;
+        assert_eq!(refused.status.as_u16() / 100, 4, "{:?}", refused.body);
+    }
+    // Sixty-four things with their numbers written out in full and their longest ids: some 13 kilobytes.
+    let items: Vec<Value> = (0..64)
+        .map(|at| {
+            json!({
+                "id": format!("{at:02}-{}", "a".repeat(37)),
+                "kind": "prop",
+                "ref": "fence-bamboo",
+                "x": -12.345678901234567 + f64::from(at) * 0.1,
+                "z": 7.123456789012345,
+                "turn": -2.9876543210987654,
+                "scale": 1.75,
+                "color": "#aabbcc",
+            })
+        })
+        .collect();
+    let items = json!(items);
+    assert!(items.to_string().len() > 9 * 1024);
+    let placed = decorate(&app, &host, id, &items).await;
+    assert_eq!(placed.status, StatusCode::OK, "{:?}", placed.body);
+    assert_eq!(decor(&app, "whole_host", None).await.body["items"].as_array().map(Vec::len), Some(64));
+    // Past what an island can hold, a save is still refused for its size.
+    let flood = json!({"expectedOwnerId": id, "tiles": [], "padding": "x".repeat(300 * 1024)});
+    assert_eq!(app.call("PUT", path, Some(flood), Some(&host)).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+    app.cleanup().await;
+}
+
+#[tokio::test]
 async fn 고른_집은_주인만_저장하고_꾸밈과_마을에_함께_보인다() {
     let app = TestApp::new(None).await;
     let (host, id) = member(&app, "house_host", "주인", false).await;

@@ -6,9 +6,10 @@ import { AnimationMixer, SkinnedMesh } from 'three';
 import { float, positionGeometry, sin, uv, vec3 } from 'three/tsl';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 
-import type { DecorFlag, DecorGift, DecorItem, FlagDesign, Terrain, TerrainCell } from '../../api/types';
+import type { DecorFlag, DecorGift, DecorItem, FlagDesign, Terrain, TerrainBlock, TerrainCell } from '../../api/types';
 import type { PropRef } from '../decor';
 import { elementPiece } from '../elementalDecor';
+import { useGround } from './levels';
 import { CompatGiftObject } from './CompatGiftObject';
 import type { BoardPicture } from '../ui/PhotoBoardCard';
 import { BOARD_SPOT, PhotoBoard } from './PhotoBoard';
@@ -352,14 +353,16 @@ export const PICKED_BY: Partial<Record<string, { at: [number, number, number]; s
 };
 
 /** What is placed on the 섬 whose island stands at the village's middle. */
-export type IslandDecor = { items: readonly DecorItem[]; flags: readonly DecorFlag[]; gifts?: readonly DecorGift[]; terrain?: Terrain; tiles?: readonly TerrainCell[]; own: FlagDesign | null; character: string | null; photoBoard?: BoardPicture | null };
+export type IslandDecor = { items: readonly DecorItem[]; flags: readonly DecorFlag[]; gifts?: readonly DecorGift[]; terrain?: Terrain; tiles?: readonly TerrainCell[]; blocks?: readonly TerrainBlock[]; own: FlagDesign | null; character: string | null; photoBoard?: BoardPicture | null };
 export function DecorLayer({ items, flags, gifts, own, character, selectedId, photoBoard }: IslandDecor & { selectedId: string | null }) {
   // A board its owner has not placed stands where boards stood before they could be moved.
   const boardPlaced = items.some((item) => item.kind === 'board');
+  // A thing placed on a cell with blocks stacked on it stands on top of them.
+  const ground = useGround();
   return (
     <group>
       {photoBoard && !boardPlaced && (
-        <group position={[BOARD_SPOT.x, 0, BOARD_SPOT.z]} rotation={[0, BOARD_SPOT.turn, 0]}>
+        <group position={[BOARD_SPOT.x, ground(BOARD_SPOT.x, BOARD_SPOT.z), BOARD_SPOT.z]} rotation={[0, BOARD_SPOT.turn, 0]}>
           <PhotoBoard key={photoBoard.url} photo={photoBoard} />
         </group>
       )}
@@ -381,7 +384,7 @@ export function DecorLayer({ items, flags, gifts, own, character, selectedId, ph
         }
         return (
           shown && (
-            <group key={item.id} position={[item.x, 0, item.z]} rotation={[0, item.turn, 0]} scale={item.scale ?? 1} userData={{ decorId: item.id }}>
+            <group key={item.id} position={[item.x, ground(item.x, item.z), item.z]} rotation={[0, item.turn, 0]} scale={item.scale ?? 1} userData={{ decorId: item.id }}>
               {shown}
               {/* Stones are drawn entirely as shader instances, which the scene's solid-mesh picker passes through. */}
               {item.kind === 'prop' && PICKED_BY[item.ref] && <mesh position={PICKED_BY[item.ref]!.at} scale={PICKED_BY[item.ref]!.size}>

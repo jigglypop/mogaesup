@@ -7,7 +7,7 @@
 
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
@@ -29,6 +29,8 @@ use crate::{
 
 /// Things one island holds at once: fences and paths are laid a piece at a time.
 const MAX_ITEMS: usize = 64;
+/// A save's body: [`MAX_ITEMS`] things of some 250 bytes each as JSON at their longest, and room besides.
+const MOST_BYTES: usize = 32 * 1024;
 /// An item's id: 1 to this many letters, digits, `_` or `-`.
 const ID_MAX: usize = 40;
 /// How far from the island's middle a thing may stand, along x and along z, and how far it may be turned either way.
@@ -130,7 +132,9 @@ const FLAG_COLUMNS: &str = "f.id, f.star, f.element, f.created_at, u.username, u
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/homes/me/saju/decor", put(save))
+        // An island's things all go up in one save: the most of them, each with its longest id and numbers written
+        // out in full, are past the small limit the rest of the API keeps.
+        .route("/api/homes/me/saju/decor", put(save).layer(DefaultBodyLimit::max(MOST_BYTES)))
         .route("/api/homes/me/saju/house", put(choose_house))
         .route("/api/homes/me/saju/flags/{id}", delete(take_down))
         .route("/api/homes/{username}/saju/decor", get(view))
@@ -225,8 +229,10 @@ fn flag(row: &PgRow) -> Value {
 /// the owner the newest [`OWNER_FLAGS`] given besides, the newest first (`flags`); and the owner's character when their
 /// look is ready with a model (`character`), for anyone else only once it is placed.
 pub(super) async fn shown(db: &mut PgConnection, owner: Uuid, own: bool) -> Result<Value, sqlx::Error> {
-    let (items, terrain, tiles, board, house): (Value, String, Value, Option<Value>, Option<Value>) = sqlx::query_as(
+    type Kept = (Value, String, Value, Value, Option<Value>, Option<Value>);
+    let (items, terrain, tiles, blocks, board, house): Kept = sqlx::query_as(
         "SELECT COALESCE(d.items, '[]'::jsonb), COALESCE(d.terrain, 'default'), COALESCE(d.tiles, '[]'::jsonb),
+          COALESCE(d.blocks, '[]'::jsonb),
           CASE WHEN b.version IS NOT NULL THEN jsonb_build_object('version', b.version, 'width', b.width, 'height', b.height) END,
           d.house
          FROM (SELECT $1::uuid AS owner_id) o LEFT JOIN saju_decor d USING (owner_id)
@@ -276,6 +282,9 @@ pub(super) async fn shown(db: &mut PgConnection, owner: Uuid, own: bool) -> Resu
     }
     if tiles.as_array().is_some_and(|cells| !cells.is_empty()) {
         decor["tiles"] = tiles;
+    }
+    if blocks.as_array().is_some_and(|cells| !cells.is_empty()) {
+        decor["blocks"] = blocks;
     }
     if !gifts.is_empty() {
         decor["gifts"] = json!(gifts);

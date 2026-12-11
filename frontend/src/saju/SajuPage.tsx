@@ -5,7 +5,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffec
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 
 import { sajuApi, socialApi } from '../api/endpoints';
-import type { HomeVisibility, HouseChoice, ProfileChanges, Terrain, TerrainCell, User } from '../api/types';
+import type { HomeVisibility, HouseChoice, ProfileChanges, TerrainBlock, TerrainCell, User } from '../api/types';
 import { useAuth } from '../auth/AuthProvider';
 import { useSignInPath } from '../auth/signIn';
 import { NeighborActions, NeighborsTab, useNeighbors } from '../minihome/Ilchons';
@@ -69,7 +69,8 @@ import { CompatGiftCard } from './ui/CompatGiftCard';
 import { PictureCard, PictureView, usePicture } from './ui/Picture';
 import { PhotoBoardCard } from './ui/PhotoBoardCard';
 import { HousePicker } from './ui/HousePicker';
-import { TerrainPicker } from './ui/TerrainPicker';
+import { TerrainPicker, type Brush } from './ui/TerrainPicker';
+import { MOST_LEVELS } from './tiles';
 import { PixelIcon } from './ui/PixelIcon';
 import { Making, ReadingCard, useReading } from './ui/Reading';
 import { SavePicture } from './ui/SavePicture';
@@ -85,6 +86,7 @@ const token = (name: string) => getComputedStyle(document.documentElement).getPr
 const ZOOM_STEP = 1.3;
 /** No cells painted another terrain. */
 const NO_TILES: readonly TerrainCell[] = [];
+const NO_BLOCKS: readonly TerrainBlock[] = [];
 /** No lines hung on the 기념 방명록 yet (another 섬's are not this one's). */
 const NO_NOTES: readonly GuestNote[] = [];
 /** On one's own 섬 there is no bridge to show. */
@@ -553,6 +555,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     items: decor.decor.items, flags: decor.decor.flags, gifts: decor.decor.gifts,
     terrain: decor.decor.terrain ?? 'default',
     tiles: decor.decor.tiles ?? [],
+    blocks: decor.decor.blocks ?? [],
     own: ownFlag, character: decor.decor.character?.modelUrl ?? null, photoBoard,
   }), [decor.decor, ownFlag, photoBoard]);
   const giftFlag = useMemo(() => (!view.isOwner && viewer && mine ? flagDesignOf(mine.birth) : null), [view.isOwner, viewer, mine]);
@@ -561,7 +564,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   const decorSection = decorTab.of === username ? decorTab.section : 'items';
   const canDecorate = view.isOwner && !!host && route.kind === 'home' && route.tab === 'home' && !waiting;
   const placing = canDecorate && placingFor.of === username ? placingFor.placing : null;
-  const [brushFor, setBrushFor] = useState<{ of: string; brush: Terrain | null }>({ of: username, brush: null });
+  const [brushFor, setBrushFor] = useState<{ of: string; brush: Brush | null }>({ of: username, brush: null });
   const brush = canDecorate && !placing && brushFor.of === username ? brushFor.brush : null;
   // Choosing where to leave a keepsake belongs to the 섬 it was begun on: going elsewhere ends it.
   const [leavingOn, setLeavingOn] = useState<string | null>(null);
@@ -618,7 +621,9 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     [placing, decor, selectOnIsland, setPlacing],
   );
   const paintCells = useCallback((cells: readonly { x: number; z: number }[]) => {
-    if (brush) decor.paint(cells, brush);
+    // The picker's two block tools stack one more on each cell or take one away; its tiles are laid on them.
+    if (brush === 'raise' || brush === 'lower') decor.stack(cells, brush === 'raise' ? 1 : -1);
+    else if (brush) decor.paint(cells, brush);
   }, [brush, decor]);
   const compat = useMemo(
     () => (!view.isOwner && chartShared && myProfile && host ? compatOf(myProfile, host.profile) : null),
@@ -869,6 +874,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           onPaint={brush ? paintCells : undefined}
           terrain={islandDecor?.terrain ?? 'default'}
           tiles={islandDecor?.tiles ?? NO_TILES}
+          blocks={islandDecor?.blocks ?? NO_BLOCKS}
           onSelectItem={canDecorate ? selectOnIsland : undefined}
           onOpenPhoto={photoBoard ? showBoard : undefined}
           notes={notes.of === username ? notes.list : NO_NOTES}
@@ -1198,6 +1204,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                         brush={brush}
                         onBrush={(tile) => setBrushFor({ of: username, brush: tile })}
                         onFill={decor.setTerrain}
+                        blocks={decor.decor?.blocks?.length ?? 0}
+                        onLevel={() => decor.stack(decor.decor?.blocks ?? [], -MOST_LEVELS)}
                       />
                     )}
                     photoBoard={

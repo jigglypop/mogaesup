@@ -43,6 +43,7 @@ import type {
   PhotoBoard,
   SajuDecor,
   Terrain,
+  TerrainBlock,
   TerrainCell,
   SharedIsland,
   SajuHome,
@@ -271,7 +272,8 @@ export const sajuApi = {
     api<void>('/homes/me/saju/photo-board', { method: 'DELETE', body: { expectedOwnerId } }),
   /** Places what the caller's 섬 shows (at most 24 things); refused 409 `no_home` before the home is built. */
   placeDecor: (body: { expectedOwnerId: string; items: DecorItem[] }) => api<SajuDecor>('/homes/me/saju/decor', { method: 'PUT', body }),
-  setTerrain: (body: { expectedOwnerId: string; terrain?: Terrain; tiles?: TerrainCell[] }) => api<SajuDecor>('/homes/me/saju/terrain', { method: 'PUT', body }),
+  /** The island's whole ground, the cells painted another and the blocks stacked on cells: each kept as it was when left out. */
+  setTerrain: (body: { expectedOwnerId: string; terrain?: Terrain; tiles?: TerrainCell[]; blocks?: TerrainBlock[] }) => api<SajuDecor>('/homes/me/saju/terrain', { method: 'PUT', body }),
   /** The house the owner's home is built as; null builds the one their chart gives again. */
   setHouse: (body: { expectedOwnerId: string; house: HouseChoice | null }) => api<SajuDecor>('/homes/me/saju/house', { method: 'PUT', body }),
   /** Gives a member's 섬 the caller's flag: once a day for each 섬 (409 `already_given`), not one's own (400 `own_home`). */

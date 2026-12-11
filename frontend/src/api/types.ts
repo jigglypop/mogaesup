@@ -205,8 +205,10 @@ export type DecorGift = { id: string; giver: { username: string; name: string };
 export type Terrain = 'default' | 'snow' | 'desert' | 'moss' | 'gravel' | 'soil';
 /** One painted metre of an island, in the island's own measure. */
 export type TerrainCell = { x: number; z: number; terrain: Exclude<Terrain, 'default'> };
+/** The blocks stacked on one metre of an island: `h` of them, half a metre each. */
+export type TerrainBlock = { x: number; z: number; h: number };
 export type PhotoBoard = { version: string; width: number; height: number };
-export type SajuDecor = { items: DecorItem[]; flags: DecorFlag[]; gifts?: DecorGift[]; terrain?: Terrain; tiles?: TerrainCell[]; character: { modelUrl: string } | null; photoBoard?: PhotoBoard | null; house?: HouseChoice | null };
+export type SajuDecor = { items: DecorItem[]; flags: DecorFlag[]; gifts?: DecorGift[]; terrain?: Terrain; tiles?: TerrainCell[]; blocks?: TerrainBlock[]; character: { modelUrl: string } | null; photoBoard?: PhotoBoard | null; house?: HouseChoice | null };
 
 /** A public island anyone can raise and open. */
 export type SharedIsland = { id: string; slug: string; title: string; creator: string; createdAt: string };
