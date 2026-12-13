@@ -49,9 +49,11 @@ import {
 import {
   MOGAESUP_TAN_HALF_Y_Q14,
   buildMogaesupIslandScene,
+  syncDecorGrass,
   worldSceneKey,
   clearMogaesupSceneCaches,
   type ActorModels,
+  type BuiltMogaesupScene,
   type MogaesupPetInfo,
 } from './mogaesupWorldScene';
 
@@ -293,17 +295,18 @@ function StageImpl({
   // Never put a generated placeholder dog in front of that model.
   const skipStandIn = guardianAway || decor != null;
   const sceneKey = useMemo(() => hasWebGpu ? worldSceneKey({
-    homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, guardianAway: skipStandIn, actorModels,
-  }) : '', [hasWebGpu, homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, skipStandIn, actorModels]);
+    homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, activePet, guardianAway: skipStandIn, actorModels,
+  }) : '', [hasWebGpu, homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, activePet, skipStandIn, actorModels]);
 
   const sceneInputs = {
     homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, decorFlags, activePet, guardianAway: skipStandIn, actorModels,
   };
   const sceneInputsRef = useRef(sceneInputs);
   sceneInputsRef.current = sceneInputs;
-  const sceneMetaRef = useRef<{ petInstIdx: number; petBasePos: [number, number, number] }>({
+  const sceneMetaRef = useRef<Pick<BuiltMogaesupScene, 'petInstIdx' | 'petBasePos' | 'grass'>>({
     petInstIdx: -1,
     petBasePos: [0, 0, 0],
+    grass: [],
   });
   const lastUploadedKeyRef = useRef('');
   const requestRef = useRef({ village, sceneKey, pending: true, notified: false });
@@ -458,7 +461,7 @@ function StageImpl({
     const upload = () => {
       if (engine !== engineRef.current || requestRef.current.sceneKey !== sceneKey) return;
       const built = buildMogaesupIslandScene(sceneInputsRef.current);
-      sceneMetaRef.current = { petInstIdx: built.petInstIdx, petBasePos: built.petBasePos };
+      sceneMetaRef.current = { petInstIdx: built.petInstIdx, petBasePos: built.petBasePos, grass: built.grass };
       engine.setCustomScene(built.scene);
       lastUploadedKeyRef.current = sceneKey;
       lastPetPoseRef.current = { x: 0, z: 0, y: -1 };
@@ -470,6 +473,13 @@ function StageImpl({
     upload();
     return undefined;
   }, [sceneKey]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (engine && engineReadyRef.current && lastUploadedKeyRef.current === sceneKey) {
+      syncDecorGrass(engine, sceneMetaRef.current.grass, decorItems);
+    }
+  }, [decorItems, sceneKey]);
 
   useEffect(() => {
     if (!hasWebGpu || failed) return undefined;
@@ -561,7 +571,7 @@ function StageImpl({
     if (initialKey) {
       const initialBuilt = buildMogaesupIslandScene(sceneInputsRef.current);
       lastUploadedKeyRef.current = initialKey;
-      sceneMetaRef.current = { petInstIdx: initialBuilt.petInstIdx, petBasePos: initialBuilt.petBasePos };
+      sceneMetaRef.current = { petInstIdx: initialBuilt.petInstIdx, petBasePos: initialBuilt.petBasePos, grass: initialBuilt.grass };
       initialScene = initialBuilt.scene;
     }
     const engine = new CeOpticsWorldEngine(canvas, (hud) => {
@@ -584,6 +594,10 @@ function StageImpl({
         if (!alive) return;
         scheduleCacheClear();
         engineReadyRef.current = true;
+        // Pose updates before the first TLAS exists are ignored. Reconcile the latest edit now.
+        if (lastUploadedKeyRef.current === requestRef.current.sceneKey) {
+          syncDecorGrass(engine, sceneMetaRef.current.grass, sceneInputsRef.current.decorItems);
+        }
       },
       onFrame: (cam) => {
         if (!alive) return;

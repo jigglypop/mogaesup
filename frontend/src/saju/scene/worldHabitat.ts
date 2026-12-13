@@ -78,6 +78,15 @@ export function neighbourBank(sprigs: readonly BuiltSprigs[]): HabitatInstance[]
   return result;
 }
 
+/** The same island-local clearance applies both at construction and after a decoration moves. */
+export function coveredByDecor(x: number, z: number, radius: number, items: readonly DecorItem[]): boolean {
+  for (const item of items) {
+    const reach = Math.max(0.55, item.scale ?? 1) + radius;
+    if ((x - item.x) ** 2 + (z - item.z) ** 2 <= reach ** 2) return true;
+  }
+  return false;
+}
+
 export function worldHabitat(
   estate: Estate,
   terrain: Terrain,
@@ -95,7 +104,6 @@ export function worldHabitat(
     [...estate.guardian.at, estate.guardian.reach],
   ];
   for (const slot of estate.decor) reserved.push([...slot.at, slot.reach]);
-  for (const item of items) reserved.push([item.x, item.z, Math.max(0.55, item.scale ?? 1)]);
   for (const landing of estate.landings) reserved.push([...landing.foot, 1.6]);
   for (const p of estate.placements) {
     const timber = p.kind === 'tree' || p.kind === 'fruitTree';
@@ -114,6 +122,7 @@ export function worldHabitat(
   for (const c of blocks) painted.add(c.x + ',' + c.z);
   const { at: [hx, hz], footprint: foot } = estate.house;
   function clear(x: number, z: number, r: number): boolean {
+    if (coveredByDecor(x, z, r, items)) return false;
     if (x >= hx - foot.left - r && x <= hx + foot.right + r &&
         z >= hz - foot.back - r && z <= hz + foot.front + r) return false;
     for (const b of estate.bare) {

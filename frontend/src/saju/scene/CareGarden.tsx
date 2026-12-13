@@ -128,6 +128,13 @@ interface ResolvedPetPos {
   pushZ: number;
 }
 
+type PlayBall = IslandBallState | YardBodyState;
+
+// The pet capsule has a 0.24 m radius. Leave 4 cm for the contact margin.
+function ballApproachRadius(ball: PlayBall): number {
+  return ('kind' in ball ? yardItemMeta(ball.kind).radius : ISLAND_BALL_RADIUS) + 0.28;
+}
+
 /**
  * Enforce island bounds + smooth non-overlap against the player avatar, static props, and other roaming pets.
  * Returns the separation normal `(pushX, pushZ)` so callers can slide tangentially instead of vibrating head-on!
@@ -139,7 +146,8 @@ function resolvePetPosition(
   selfKey: string,
   allPositions: Map<string, readonly [number, number]>,
   fallbackAngle: number,
-  limits: IslandRoamLimits = ISLAND_ROAM_LIMITS,
+  limits: IslandRoamLimits,
+  avoidBall: PlayBall | null,
 ): ResolvedPetPos {
   let [x, z] = clampPetToIsland(wx, wz, limits);
   let pushX = x - wx;
@@ -160,6 +168,16 @@ function resolvePetPosition(
     const beforeX = x;
     const beforeZ = z;
     [x, z] = separateFromCircle(x, z, walkerAt[0], walkerAt[2], OWNER_PERSONAL_RADIUS, fallbackAngle);
+    pushX += x - beforeX;
+    pushZ += z - beforeZ;
+  }
+
+  // Pass a stationary ball like any other small obstacle, including on a long frame.
+  // The normal feeds the same sidestep logic as other pets and the owner.
+  if (avoidBall) {
+    const beforeX = x;
+    const beforeZ = z;
+    [x, z] = separateFromCircle(x, z, avoidBall.x, avoidBall.z, ballApproachRadius(avoidBall), fallbackAngle);
     pushX += x - beforeX;
     pushZ += z - beforeZ;
   }
@@ -655,7 +673,10 @@ const RIPPLE_MAT = new MeshBasicMaterial({
   side: DoubleSide,
 });
 
-/** Physically rolling & bouncing play ball on the island meadow; clickable by user and kicked by dogs. */
+// A ball click is handled by the model. Stage must not also send the walker to that spot.
+const BALL_CONTROL = { ...MOVING, residentControl: true } as const;
+
+/** The player kicks the ball. Moving pets and walkers push it through their colliders. */
 function IslandBall({
   ballRef,
   physicsRef,
@@ -678,6 +699,11 @@ function IslandBall({
     b.ball(ISLAND_BALL_RADIUS * 0.46, [0, ISLAND_BALL_RADIUS * 0.72, 0], '#fde047', { rough: 0.45, detail: 12 });
     return b.finish();
   }, []);
+
+  // The command counter belongs to the selected pet. Switching pets is not a kick.
+  useLayoutEffect(() => {
+    ballRef.current.lastUiKickSeq = flyPetManager.getBallKickSeq(islandId, activePetId);
+  }, [islandId, activePetId, ballRef]);
 
   // Initialize ball position ONCE so React re-renders NEVER snap the rolling ball back to start!
   useLayoutEffect(() => {
@@ -719,7 +745,7 @@ function IslandBall({
   return (
     <group
       ref={posGroup}
-      userData={MOVING}
+      userData={BALL_CONTROL}
       onClick={(event) => {
         event.stopPropagation();
         const ball = ballRef.current;
@@ -916,24 +942,13 @@ function ShallowWaterCove({
   );
 }
 
-/**
- * Botanical grass & wildflower bush zones.
- * The turf ground underlay stays strictly flat & stationary (never tilted/rotated!) while only
- * the upper foliage mounds gently breathe & rustle horizontally when dogs sniff inside.
- */
+/** Use the island lawn beneath the rustling foliage. A second flat disc fights painted tiles for depth. */
 function GrassBushZones({ grassRustleRef }: { grassRustleRef: RefObject<number[]> }) {
   const still = useStill();
   const foliageRefs = useRef<Array<Group | null>>([]);
 
-  const { baseBuilds, foliageBuilds } = useMemo(() => {
-    const bases = GRASS_ZONES.map((zone, zIdx) => {
-      const b = new Builder(3720 + zIdx * 11);
-      const r = zone.radius;
-      // Flat, stationary soft moss/clover root patch flush with the lawn (NEVER tilted or rotated)
-      b.cyl(r * 0.94, 0.006, [0, 0.003, 0], '#649e48', { top: r * 0.9, sides: 24, rough: 0.98, shadowless: true });
-      return b.finish();
-    });
-    const tops = GRASS_ZONES.map((_, zIdx) => {
+  const foliageBuilds = useMemo(() => {
+    return GRASS_ZONES.map((_, zIdx) => {
       const b = new Builder(3740 + zIdx * 11);
       // Layered bush mounds & upright tall grass blades
       for (let i = 0; i < 14; i++) {
@@ -966,7 +981,6 @@ function GrassBushZones({ grassRustleRef }: { grassRustleRef: RefObject<number[]
       }
       return b.finish();
     });
-    return { baseBuilds: bases, foliageBuilds: tops };
   }, []);
 
   useFrame(({ clock }, elapsed) => {
@@ -995,7 +1009,6 @@ function GrassBushZones({ grassRustleRef }: { grassRustleRef: RefObject<number[]
     <>
       {GRASS_ZONES.map((zone, idx) => (
         <group key={zone.id} position={[zone.x, 0, zone.z]} userData={MOVING}>
-          <Built build={baseBuilds[idx]!} origin={[zone.x, 0, zone.z]} />
           <group
             ref={(node) => {
               foliageRefs.current[idx] = node;
@@ -1283,7 +1296,7 @@ const YardPlaygroundItems = memo(function YardPlaygroundItems({
                 outerRefs.current.delete(spec.id);
               }
             }}
-            userData={MOVING}
+            userData={spec.kind === 'ball' ? BALL_CONTROL : MOVING}
             onClick={(event) => {
               event.stopPropagation();
               const body = bodiesRef.current.get(spec.id);
@@ -1673,7 +1686,6 @@ function RoamingPet({
     blockedCooldown: 0,
     slideDirX: 0,
     slideDirZ: 0,
-    lastBallKickSec: -10,
     touchedBalls: new WeakSet<IslandBallState | YardBodyState>(),
     lastYardTouchSec: -10,
     lastPropTouchSec: -10,
@@ -1900,6 +1912,8 @@ function RoamingPet({
     const ball = islandBallRef.current;
     const ballDist = ball ? Math.hypot(ball.x - state.x, ball.z - state.z) : 12;
     const ballSpeed = ball ? Math.hypot(ball.vx, ball.vz) : 0;
+    let restingBall: PlayBall | null = ball && ballSpeed === 0 && ball.vy === 0 ? ball : null;
+    let restingBallDist = restingBall ? ballDist : Infinity;
     const nearestProp = inspectNearestProp(state.x, state.z);
     const waterInfo = inspectWaterProximity(state.x, state.z);
     const grassInfo = inspectGrassProximity(state.x, state.z);
@@ -1936,10 +1950,22 @@ function RoamingPet({
           nearestYardPlayableDist = d;
           nearestYardPlayable = body;
         }
-        // Physical contact nudge/push/wobble when dog reaches a placed yard object!
-        if (body.kind === 'ball' && d > meta.radius + 0.54) state.touchedBalls.delete(body);
-        if (!prevSnap?.is_sleeping && !state.touchedBalls.has(body) && d < meta.radius + 0.44 && t - state.lastYardTouchSec > 0.95 && t - body.lastTouchSec > 0.75) {
-          if (body.kind === 'ball') state.touchedBalls.add(body);
+        // Ball contacts already transfer momentum through the pet capsule. A second
+        // proximity impulse here would keep launching the ball as the pet followed it.
+        if (body.kind === 'ball') {
+          if (d < restingBallDist && body.vx === 0 && body.vy === 0 && body.vz === 0) {
+            restingBall = body;
+            restingBallDist = d;
+          }
+          if (d > meta.radius + 0.54) state.touchedBalls.delete(body);
+          if (!prevSnap?.is_sleeping && !state.touchedBalls.has(body) && d < meta.radius + 0.3 && body.y < meta.restY + 0.28) {
+            state.touchedBalls.add(body);
+            yardInteraction = true;
+            state.celebrate = Math.max(state.celebrate, 0.45);
+          }
+          continue;
+        }
+        if (!prevSnap?.is_sleeping && d < meta.radius + 0.44 && t - state.lastYardTouchSec > 0.95 && t - body.lastTouchSec > 0.75) {
           state.lastYardTouchSec = t;
           const aimPeer = nearestPeer && nearestPeer.dist < 7.5 ? nearestPeer.peer : null;
           const pushX = aimPeer ? aimPeer.x - body.x : Math.sin(state.yaw) + (nextRandom() - 0.5) * 0.65;
@@ -1962,29 +1988,13 @@ function RoamingPet({
     let ballInteraction = false;
     let propInteraction = false;
     let peerInteraction = false;
-    const prevDecision = canUseWasm ? flyPetManager.getCortexDecision(islandId, pet.id) : null;
-
-    // Physical ball nudge/kick when the dog reaches the ball during play or curiosity contact
+    // Notify cognition once per encounter without injecting a new kick on approach.
     if (ball && ballDist > 0.68) state.touchedBalls.delete(ball);
-    if (ball && !state.touchedBalls.has(ball) && !prevSnap?.is_sleeping && ballDist < 0.58 && t - state.lastBallKickSec > 0.85) {
-      const wantsBallContact =
-        prevDecision?.action_code === PET_ACTION.BALL_PLAY ||
-        (prevDecision?.action_code === PET_ACTION.SOCIAL_BOND && prevDecision.social_sub_mode === 'co_play') ||
-        ballSpeed > 0.25 ||
-        ballDist < 0.42;
-      if (wantsBallContact) {
-        state.touchedBalls.add(ball);
-        state.lastBallKickSec = t;
-        const aimPeer = nearestPeer && nearestPeer.dist < 8 ? nearestPeer.peer : null;
-        const dirX = aimPeer ? aimPeer.x - ball.x : Math.sin(state.yaw) + (nextRandom() - 0.5) * 0.7;
-        const dirZ = aimPeer ? aimPeer.z - ball.z : Math.cos(state.yaw) + (nextRandom() - 0.5) * 0.7;
-        const kickSpeed = 2.8 + nextRandom() * 1.1;
-        const kickLift = 2.1 + nextRandom() * 0.8;
-        kickIslandBallState(ball, dirX, dirZ, kickSpeed, kickLift, pet.id, t);
-        physicsRef.current?.kickBall(dirX, dirZ, kickSpeed, kickLift);
-        ballInteraction = true;
-        state.celebrate = Math.max(state.celebrate, 0.55);
-      }
+    if (ball && !state.touchedBalls.has(ball) && !prevSnap?.is_sleeping &&
+        ballDist < ISLAND_BALL_RADIUS + 0.3 && ball.y < ISLAND_BALL_RADIUS + 0.28) {
+      state.touchedBalls.add(ball);
+      ballInteraction = true;
+      state.celebrate = Math.max(state.celebrate, 0.55);
     }
 
     // Physical prop interaction pulse (stick wobble, cushion squish, mossy log nudge)
@@ -2076,6 +2086,7 @@ function RoamingPet({
 
     let rawGoalX: number;
     let rawGoalZ: number;
+    let ballTarget: PlayBall | null = null;
     let autonomousTrot = false;
     let autonomousPace = 1.45;
     if (ownerAbsent) {
@@ -2115,11 +2126,13 @@ function RoamingPet({
       const act = cortexDecision.action_code;
       if (act === PET_ACTION.BALL_PLAY && (ball || nearestYardPlayable)) {
         if (nearestYardPlayable && nearestYardPlayableDist < ballDist - 0.6) {
+          if (nearestYardPlayable.kind === 'ball') ballTarget = nearestYardPlayable;
           rawGoalX = nearestYardPlayable.x;
           rawGoalZ = nearestYardPlayable.z;
           autonomousTrot = nearestYardPlayableDist > 0.38;
           autonomousPace = 1.95;
         } else if (ball) {
+          ballTarget = ball;
           rawGoalX = ball.x;
           rawGoalZ = ball.z;
           autonomousTrot = ballDist > 0.35;
@@ -2130,6 +2143,7 @@ function RoamingPet({
         }
       } else if (act === PET_ACTION.PROP_PLAY) {
         if (nearestYardPlayable && nearestYardPlayableDist < 6.5) {
+          if (nearestYardPlayable.kind === 'ball') ballTarget = nearestYardPlayable;
           rawGoalX = nearestYardPlayable.x;
           rawGoalZ = nearestYardPlayable.z;
           autonomousTrot = nearestYardPlayableDist > 0.42;
@@ -2160,6 +2174,7 @@ function RoamingPet({
         const peer = nearestPeer.peer;
         const mode = cortexDecision.social_sub_mode;
         if (mode === 'co_play' && ball && Math.hypot(ball.x - peer.x, ball.z - peer.z) < 7.5) {
+          ballTarget = ball;
           rawGoalX = ball.x;
           rawGoalZ = ball.z;
           autonomousTrot = ballDist > 0.38;
@@ -2225,6 +2240,13 @@ function RoamingPet({
       }
       rawGoalX = state.goalX;
       rawGoalZ = state.goalZ;
+    }
+
+    // Chasing the centre makes a kinematic pet push its own target across the island.
+    const avoidBall = ballTarget ?? (recalling || heelWalkMode || goingToToilet || hungryForBowl ? null : restingBall);
+    if (ballTarget) {
+      [rawGoalX, rawGoalZ] = computeStandoffTarget(state.x, state.z, ballTarget.x, ballTarget.z, ballApproachRadius(ballTarget), fallbackAngle);
+      autonomousTrot = Math.hypot(rawGoalX - state.x, rawGoalZ - state.z) > 0.08;
     }
 
     // If recently blocked/wedged against a peer, owner, or obstacle, steer along a smooth tangential detour!
@@ -2375,6 +2397,7 @@ function RoamingPet({
         worldPositionsRef.current,
         fallbackAngle,
         roamLimits,
+        avoidBall,
       );
       state.x = resolved.x;
       state.z = resolved.z;
@@ -2495,6 +2518,7 @@ function RoamingPet({
             worldPositionsRef.current,
             fallbackAngle,
             roamLimits,
+            avoidBall,
           );
           state.x = res.x;
           state.z = res.z;
@@ -2509,6 +2533,7 @@ function RoamingPet({
         worldPositionsRef.current,
         fallbackAngle,
         roamLimits,
+        avoidBall,
       );
       state.x = safe.x;
       state.z = safe.z;

@@ -6,7 +6,7 @@
  * `@dimforge/rapier3d-compat` when `?physics=rapier` is requested for live A/B comparison.
  */
 
-import { Quaternion, type Vector3 } from 'three';
+import type { Quaternion, Vector3 } from 'three';
 
 import type { IslandRectObstacle, IslandRoamLimits } from '../../pets/flypet/islandBridge';
 import { bootPhysicsWorld, resolvePhysicsBackend, type IPhysicsWorld, type PhysicsBackendKind } from '../../physics/engine';
@@ -18,6 +18,9 @@ const SHORE_SEGMENTS = 24;
 const STAT_WINDOW = 300;
 const ISLAND_GRAVITY_Y = -14.2;
 const REST_SPEED_SQ = 0.03 ** 2;
+// Turf resistance (m/s²) takes a finite amount of speed off a rolling ball.
+// Multiplicative drag alone can round back to the same fixed-point speed forever.
+const BALL_ROLL_DECEL = 0.42;
 const ZERO_VELOCITY = { x: 0, y: 0, z: 0 };
 
 export interface SajuPhysicsSnapshot {
@@ -43,7 +46,6 @@ export interface SajuPhysicsSnapshot {
 }
 
 class SphereRoll {
-  readonly rotation = new Quaternion();
   x = Number.NaN;
   z = Number.NaN;
 }
@@ -64,8 +66,19 @@ interface DynamicItemEntry {
 
 interface KinematicEntry {
   readonly handle: number;
+  readonly y: number;
   x: number;
   z: number;
+  targetX: number;
+  targetZ: number;
+}
+
+// The solver derives velocity from a single tick's displacement. Split each
+// render-frame move across its ticks and keep the last applied pose on zero-tick frames.
+function advanceCapsule(world: IPhysicsWorld, actor: KinematicEntry, remaining: number): void {
+  actor.x += (actor.targetX - actor.x) / remaining;
+  actor.z += (actor.targetZ - actor.z) / remaining;
+  world.setNextKinematicTranslation(actor.handle, { x: actor.x, y: actor.y, z: actor.z });
 }
 
 declare global {
@@ -101,7 +114,6 @@ export class SajuIslandPhysics {
   private ballHandle = -1;
   private ballRawIndex = -1;
   private readonly ballRoll = new SphereRoll();
-  private readonly rollDelta = new Quaternion();
   private ballPrevX = ISLAND_BALL_START[0];
   private ballPrevY = ISLAND_BALL_RADIUS;
   private ballPrevZ = ISLAND_BALL_START[1];
@@ -357,16 +369,15 @@ export class SajuIslandPhysics {
     const world = this.world;
     if (!world || !this.ready || this.disposed) return;
 
-    // 1. Roaming pet capsules (always submit target so stopped pets immediately zero kinematic vel)
+    // 1. Roaming pet capsules
     for (const [petKey, pos] of petPositions) {
       const existing = this.petKinematics.get(petKey);
       if (!existing) {
         const handle = world.addKinematicCapsule({ x: pos[0], y: 0.28, z: pos[1] }, 0.14, 0.24);
-        this.petKinematics.set(petKey, { handle, x: pos[0], z: pos[1] });
+        this.petKinematics.set(petKey, { handle, x: pos[0], y: 0.28, z: pos[1], targetX: pos[0], targetZ: pos[1] });
       } else {
-        world.setNextKinematicTranslation(existing.handle, { x: pos[0], y: 0.28, z: pos[1] });
-        existing.x = pos[0];
-        existing.z = pos[1];
+        existing.targetX = pos[0];
+        existing.targetZ = pos[1];
       }
     }
     for (const [petKey, entry] of this.petKinematics) {
@@ -380,11 +391,10 @@ export class SajuIslandPhysics {
     if (walkerAt) {
       if (!this.walkerKinematic) {
         const handle = world.addKinematicCapsule({ x: walkerAt[0], y: 0.36, z: walkerAt[2] }, 0.2, 0.28);
-        this.walkerKinematic = { handle, x: walkerAt[0], z: walkerAt[2] };
+        this.walkerKinematic = { handle, x: walkerAt[0], y: 0.36, z: walkerAt[2], targetX: walkerAt[0], targetZ: walkerAt[2] };
       } else {
-        world.setNextKinematicTranslation(this.walkerKinematic.handle, { x: walkerAt[0], y: 0.36, z: walkerAt[2] });
-        this.walkerKinematic.x = walkerAt[0];
-        this.walkerKinematic.z = walkerAt[2];
+        this.walkerKinematic.targetX = walkerAt[0];
+        this.walkerKinematic.targetZ = walkerAt[2];
       }
     } else if (this.walkerKinematic) {
       world.removeBody(this.walkerKinematic.handle);
@@ -402,6 +412,8 @@ export class SajuIslandPhysics {
     const substeps = this.clock.advance(frameDeltaSec);
     const t0 = performance.now();
     for (let i = 0; i < substeps; i++) {
+      for (const pet of this.petKinematics.values()) advanceCapsule(world, pet, substeps - i);
+      if (this.walkerKinematic) advanceCapsule(world, this.walkerKinematic, substeps - i);
       this.applyTurfRollingDamping(world);
       world.step();
       this.sharedView = world.syncSharedRenderBuffer();
@@ -434,11 +446,11 @@ export class SajuIslandPhysics {
    * and come to a clean stop without altering active collisions or waking sleeping bodies.
    */
   private applyTurfRollingDamping(world: IPhysicsWorld): void {
-    this.dampDynamicHandle(world, this.ballHandle, this.ballRawIndex, ISLAND_BALL_RADIUS, 0.976, 0.996);
+    this.dampDynamicHandle(world, this.ballHandle, this.ballRawIndex, ISLAND_BALL_RADIUS, 0.976, true);
     for (const entry of this.itemEntries.values()) {
       if (!entry.movable) continue;
       const groundFactor = entry.kind === 'box' ? 0.968 : entry.kind === 'toy' ? 0.972 : entry.kind === 'apple' ? 0.978 : 0.982;
-      this.dampDynamicHandle(world, entry.handle, entry.rawIndex, entry.restY, groundFactor, 0.996);
+      this.dampDynamicHandle(world, entry.handle, entry.rawIndex, entry.restY, groundFactor, entry.kind === 'ball');
     }
   }
 
@@ -448,7 +460,7 @@ export class SajuIslandPhysics {
     rawIndex: number,
     restY: number,
     groundFactor: number,
-    airFactor: number,
+    ball: boolean,
   ): void {
     if (handle < 0) return;
     const v = world.getLinearVelocity(handle);
@@ -462,7 +474,10 @@ export class SajuIslandPhysics {
       py = world.getBodyPose(handle).pos.y;
     }
     const onGround = py <= restY + 0.04;
-    const f = onGround ? groundFactor : airFactor;
+    let f = onGround ? groundFactor : 0.996;
+    if (ball && onGround && Math.abs(v.y) < 0.5 && speedSq > 0) {
+      f = Math.max(0, f - BALL_ROLL_DECEL / (this.clock.hz * Math.sqrt(speedSq)));
+    }
     const nx = v.x * f;
     const nz = v.z * f;
     if (onGround && nx * nx + nz * nz < REST_SPEED_SQ && Math.abs(v.y) < 0.04) {
@@ -511,7 +526,13 @@ export class SajuIslandPhysics {
       const v = world.getLinearVelocity(handle);
       // Stop the small gravity/restitution cycle at turf contact. The sphere remains
       // dynamic so a moving pet, walker, or another prop can push it on the next step.
-      if (Math.abs(v.y) < 0.5 && v.x * v.x + v.z * v.z < REST_SPEED_SQ) {
+      if (Math.abs(v.y) < 0.5 && v.x * v.x + v.z * v.z >= REST_SPEED_SQ) {
+        // Settle only the tiny vertical bounce. Keep the solver's tangential
+        // velocity and angular momentum until rolling resistance stops both.
+        ny = restY;
+        corrected = Math.abs(py - restY) > 1e-5;
+        if (v.y !== 0) world.setLinearVelocity(handle, { x: v.x, y: 0, z: v.z });
+      } else if (Math.abs(v.y) < 0.5) {
         ny = restY;
         // Contact resolution may still move a resting sphere by one fixed-point unit.
         // Undo only sub-threshold creep, preserving larger separation by a collider.
@@ -550,7 +571,6 @@ export class SajuIslandPhysics {
       world.setTranslation(handle, { x: nx, y: ny, z: nz });
     }
     if (roll) {
-      if (Number.isFinite(roll.x)) this.rollSphere(roll.rotation, nx - roll.x, nz - roll.z, restY);
       roll.x = nx;
       roll.z = nz;
     }
@@ -589,31 +609,21 @@ export class SajuIslandPhysics {
     return true;
   }
 
-  // Driving the collider at speed/radius feeds spin back into the next impact.
-  // Instead rotate the markings by distance/radius around the world-space rolling axis.
-  private rollSphere(roll: Quaternion, dx: number, dz: number, radius: number): void {
-    const distance = Math.hypot(dx, dz);
-    if (distance === 0) return;
-    const halfAngle = distance / (2 * radius);
-    const scale = Math.sin(halfAngle) / distance;
-    this.rollDelta.set(dz * scale, 0, -dx * scale, Math.cos(halfAngle));
-    roll.premultiply(this.rollDelta).normalize();
-  }
-
   /** Sync the island ball's Three.js position & 3D quaternion AND keep `ballState` updated for `gear-cortex` AI. */
-  syncBallToScene(ballState: IslandBallState, posTarget: Vector3, quatTarget: Quaternion, dt: number): boolean {
+  syncBallToScene(ballState: IslandBallState, posTarget: Vector3, quatTarget: Quaternion, _dt: number): boolean {
     if (!this.isReady() || this.ballHandle < 0) return false;
     if (!this.readPoseRaw(this.ballHandle, this.ballRawIndex, this.ballPoseCache)) return false;
 
     const [px, py, pz] = this.ballPoseCache;
     posTarget.set(px, py, pz);
-    quatTarget.copy(this.ballRoll.rotation);
-    this.ballRoll.rotation.toArray(this.ballPoseCache, 3);
-
-    const invDt = dt > 1e-4 ? 1 / Math.min(0.05, dt) : 60;
-    ballState.vx = (px - this.ballPrevX) * invDt;
-    ballState.vy = (py - this.ballPrevY) * invDt;
-    ballState.vz = (pz - this.ballPrevZ) * invDt;
+    // Friction spins the rigid body on contact. Read its actual orientation,
+    // including airborne spin and changes of axis after an impact.
+    quatTarget.fromArray(this.ballPoseCache, 3).normalize();
+    quatTarget.toArray(this.ballPoseCache, 3);
+    const v = this.world!.getLinearVelocity(this.ballHandle);
+    ballState.vx = v.x;
+    ballState.vy = v.y;
+    ballState.vz = v.z;
     ballState.x = px;
     ballState.y = py;
     ballState.z = pz;
@@ -640,11 +650,7 @@ export class SajuIslandPhysics {
 
     const [px, py, pz, qx, qy, qz, qw] = this.tmpItemPose;
     posTarget.set(px, py, pz);
-    if (entry.roll) {
-      quatTarget.copy(entry.roll.rotation);
-    } else {
-      quatTarget.set(qx, qy, qz, qw);
-    }
+    quatTarget.set(qx, qy, qz, qw).normalize();
 
     const invDt = dt > 1e-4 ? 1 / Math.min(0.05, dt) : 60;
     bodyState.vx = (px - entry.prevX) * invDt;
@@ -659,7 +665,7 @@ export class SajuIslandPhysics {
     return true;
   }
 
-  /** Apply a kick to the dynamic sphere. Its visual spin follows the actual travel. */
+  /** Apply a kick to the dynamic sphere. Contact friction supplies angular momentum on landing. */
   kickBall(dirX: number, dirZ: number, speed = 3.4, lift = 2.7): boolean {
     const world = this.world;
     if (!world || !this.ready || this.ballHandle < 0) return false;

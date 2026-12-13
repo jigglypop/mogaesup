@@ -1,5 +1,5 @@
 import { INST_FLAG_DYNAMIC, INST_FLAG_ROTATED, POS_SCALE, TRI_STRIDE_I32, UNIT_Q14 } from 'thousand/eye';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { profileOf } from '../profile';
 import { setHeadlessBuildMode } from '../scene/build';
@@ -7,7 +7,7 @@ import { buildHome } from '../scene/homes';
 import { estateHomeOf } from '../scene/estateHome';
 import { WATER_ZONE } from '../scene/petIslandEnv';
 import { getHabitatBlases } from '../scene/worldHabitat';
-import { buildMogaesupIslandScene, WMAT_MOGAESUP_STONE, worldSceneKey, type MogaesupSceneInput } from '../scene/mogaesupWorldScene';
+import { buildMogaesupIslandScene, syncDecorGrass, WMAT_MOGAESUP_STONE, worldSceneKey, type MogaesupSceneInput } from '../scene/mogaesupWorldScene';
 import { cruisePose, HOME_BEACH } from '../scene/surfBeach';
 import { ISLANDS } from '../scene/terrain';
 import { FLAG_SPOT, PLOT_REACH } from '../village';
@@ -250,13 +250,42 @@ describe('World scene upload identity', () => {
     expect(opened).toEqual(key({ christmasTree: tree(true, 'edited') }));
   });
 
-  it('updates duplicates by position and instance while preserving equivalent input', () => {
+  it('keeps the static upload key across adding, moving, recolouring and removing decorations', () => {
     const item = { id: 'a', kind: 'prop' as const, ref: 'same', x: 1, z: 2, turn: 0 };
     const item2 = { ...item, id: 'b', x: 4 };
     const before = key({ decorItems: [item, item2] });
     expect(key({ decorItems: [{ ...item }, { ...item2 }] })).toEqual(before);
-    expect(key({ decorItems: [item, { ...item2, x: 3 }] })).not.toEqual(before);
-    expect(key({ decorItems: [item, { ...item2, turn: 2 }] })).not.toEqual(before);
+    expect(key({ decorItems: [item, { ...item2, x: 3 }] })).toEqual(before);
+    expect(key({ decorItems: [item, { ...item2, turn: 2, scale: 2, color: '#fff' }] })).toEqual(before);
+    expect(key({ decorItems: [item] })).toEqual(before);
+    expect(key({})).toEqual(before);
+  });
+
+  it('keeps grass slots stable and restores exact world poses after overlapping decorations leave', { timeout: 30_000 }, () => {
+    const input = { ...base, homes: [{ ...home, x: 8, z: -3 }] };
+    const bare = buildMogaesupIslandScene(input);
+    const { plant, index, pose } = bare.grass[0]!;
+    const first = { id: 'a', kind: 'prop' as const, ref: 'same', x: plant.x, z: plant.z, turn: 0 };
+    const second = { ...first, id: 'b' };
+    const planted = buildMogaesupIslandScene({ ...input, decorItems: [first, second] });
+    expect(planted.blasList[0]).toBe(bare.blasList[0]);
+    expect(planted.grass[0]!.index).toBe(index);
+    expect(planted.instances[index]!.ty).toBeLessThan(-POS_SCALE);
+    expect(planted.instances).toHaveLength(bare.instances.length);
+    const engine = { setDynamicInstancePose: vi.fn() };
+    syncDecorGrass(engine, planted.grass, [second]);
+    expect(engine.setDynamicInstancePose).not.toHaveBeenCalled();
+    const covered = planted.grass.filter(t => t.hidden);
+    syncDecorGrass(engine, planted.grass, []);
+    expect(engine.setDynamicInstancePose).toHaveBeenCalledTimes(covered.length);
+    expect(engine.setDynamicInstancePose).toHaveBeenCalledWith(index, [pose.tx, pose.ty, pose.tz], pose.rotQ14, pose.scaleQ10);
+    expect(pose.tx).toEqual(8 * POS_SCALE + Math.round(plant.x * POS_SCALE));
+    expect(pose.tz).toEqual(-3 * POS_SCALE + Math.round(plant.z * POS_SCALE));
+    const nearby = { ...first, x: plant.x + 1 + plant.scale * 0.7, scale: 0.5 };
+    syncDecorGrass(engine, planted.grass, [nearby]);
+    expect(planted.grass[0]!.hidden).toBe(false);
+    syncDecorGrass(engine, planted.grass, [{ ...nearby, scale: 1.5 }]);
+    expect(planted.grass[0]!.hidden).toBe(true);
   });
 
   it('refreshes a changed reading or pet model and ignores visibility controls', () => {

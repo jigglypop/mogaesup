@@ -60,22 +60,50 @@ it('rolls both balls after one kick, settles completely, and accepts another kic
   try {
     expect(sim.kickBall(1, 0, 3.7, 2.9)).toBe(true);
     expect(sim.kickYardItem(spec.id, 1, 0, 1.1)).toBe(true);
-    advance(60);
+    advance(12);
+    // A kick through the centre supplies no torque until contact.
+    expect(rotation.angleTo(new Quaternion())).toBeLessThan(0.001);
+    advance(48);
     expect(position.x).toBeGreaterThan(0.5);
     expect(yardPosition.x).toBeGreaterThan(spec.x + 0.5);
     expect(rotation.angleTo(new Quaternion())).toBeGreaterThan(0.1);
     expect(yardRotation.angleTo(new Quaternion())).toBeGreaterThan(0.1);
     expect(window.__SAJU_PHYSICS__?.snapshot().ballPose).toEqual([...position.toArray(), ...rotation.toArray()]);
+    const landing = position.clone();
+    const atLanding = rotation.clone();
+    const yardLanding = yardPosition.clone();
+    advance(10);
+    expect(position.y).toBeCloseTo(0.14, 3);
+    expect(position.x - landing.x).toBeGreaterThan(0.12);
+    expect(yardPosition.x - yardLanding.x).toBeGreaterThan(0.12);
+    // Over ten ticks the contact speed and physical angular speed must agree.
+    const distance = position.x - landing.x;
+    expect(Math.abs(rotation.angleTo(atLanding) * 0.14 - distance)).toBeLessThan(0.01);
+    advance(170);
     expectStill(660);
 
     const before = position.clone();
     const yardBefore = yardPosition.clone();
     sim.kickBall(-1, 0);
     sim.kickYardItem(spec.id, -1, 0);
-    advance(120);
+    advance(240);
     expect(position.x).toBeLessThan(before.x - 0.5);
     expect(yardPosition.x).toBeLessThan(yardBefore.x - 0.5);
     expectStill(120);
+  } finally {
+    sim.dispose();
+  }
+});
+
+it.each([0.85, 2.45, 4.35, 5.6])('stops both translation and spin after a single diagonal kick at %f rad', async (angle) => {
+  const { sim, advance, expectStill, position } = await setup();
+  try {
+    const start = position.clone();
+    sim.kickBall(Math.cos(angle), Math.sin(angle), 3.7, 2.9);
+    advance(240);
+    expect(position.distanceTo(start)).toBeGreaterThan(2);
+    expect(position.distanceTo(start)).toBeLessThan(5);
+    expectStill(600);
   } finally {
     sim.dispose();
   }
@@ -85,7 +113,7 @@ it.each(['pet', 'walker'])('allows a new %s contact to move a stopped ball and s
   const { sim, advance, expectStill, position, rotation } = await setup();
   try {
     sim.kickBall(1, 0, 3.7, 2.9);
-    advance(120);
+    advance(240);
     expectStill(60);
     const { x, z } = position;
     const before = rotation.clone();
@@ -119,4 +147,51 @@ it.each([20, 30, 60])('stops both fallback balls at %i fps', (fps) => {
   const rest = [{ ...ball }, { ...yard }];
   advance();
   expect([ball, yard]).toEqual(rest);
+});
+
+it.each([
+  { actor: 'walking', speed: 4.2 },
+  { actor: 'running', speed: 8.5 },
+  { actor: 'pet', speed: 2.05 },
+])('keeps a single $actor contact consistent across render rates', async ({ actor, speed }) => {
+  async function measure(fps: number) {
+    const { sim, position } = await setup();
+    const { x, z } = position;
+    const world = sim['world']!;
+    const handle = sim['ballHandle'];
+    const step = world.step.bind(world);
+    let peakSpeed = 0;
+    let distance = 0;
+    // Measure every solver tick. Render deltas miss impact peaks at low FPS.
+    const probe = vi.spyOn(world, 'step').mockImplementation(() => {
+      step();
+      const v = world.getLinearVelocity(handle);
+      const p = world.getBodyPose(handle).pos;
+      peakSpeed = Math.max(peakSpeed, Math.hypot(v.x, v.z));
+      distance = Math.max(distance, Math.hypot(p.x - x, p.z - z));
+    });
+    try {
+      // Start behind the ball and approach once. The pet stops exactly at 0.5 s.
+      const approach = actor === 'pet' ? speed * 0.5 : 1;
+      for (let frame = 0; frame <= fps * 5; frame++) {
+        const actorX = x + Math.min(0, speed * frame / fps - approach);
+        if (actor === 'pet') sim.syncActorKinematics(new Map([['pet', [actorX, z] as const]]), null);
+        else sim.syncActorKinematics(new Map(), [actorX, 0, z]);
+        if (frame > 0) sim.stepFrame(1 + frame / fps, 1 / fps);
+      }
+      return { peakSpeed, distance };
+    } finally {
+      probe.mockRestore();
+      sim.dispose();
+    }
+  }
+
+  const reference = await measure(60);
+  expect(reference.peakSpeed).toBeGreaterThan(0);
+  expect(reference.distance).toBeGreaterThan(0.25);
+  for (const fps of [20, 30, 120]) {
+    const result = await measure(fps);
+    expect(result.peakSpeed).toBeCloseTo(reference.peakSpeed, 2);
+    expect(result.distance).toBeCloseTo(reference.distance, 2);
+  }
 });

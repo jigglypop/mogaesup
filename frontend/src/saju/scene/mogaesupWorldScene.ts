@@ -28,7 +28,7 @@ import {
   type PackedMortonBlas,
   type TlasInstanceDesc,
 } from 'thousand/eye';
-import type { CustomWorldSceneInput } from 'thousand/eye';
+import type { CeOpticsWorldEngine, CustomWorldSceneInput } from 'thousand/eye';
 import {
   ATLAS_HEADER_U32,
   GLTF_POS_Q10,
@@ -73,7 +73,7 @@ import { villageShoreField, villageShores } from './ocean/villageShore';
 import { noise3, rng } from './noise';
 import { drawWorldGableCourses } from './roofFeatures';
 import { fillCrownInteriors } from './worldCrowns';
-import { getHabitatBlases, habitatModel, useWorldTrees, withWadingCove, worldConifer, worldHabitat, type HabitatInstance } from './worldHabitat';
+import { coveredByDecor, getHabitatBlases, habitatModel, useWorldTrees, withWadingCove, worldConifer, worldHabitat, type HabitatInstance } from './worldHabitat';
 import { cruisePose, HOME_BEACH } from './surfBeach';
 import { ISLANDS } from './terrain';
 import type { StageBridge, StageHome } from './Stage';
@@ -124,9 +124,9 @@ export interface MogaesupSceneInput {
   readonly guardianAway?: boolean;
 }
 
-/** Geometry only. Focus, UI state, private gift messages and live pet animation stay out of the upload key. */
+/** DecorLayer owns decorations. Their only effect here is to hide individual tufts. */
 export function worldSceneKey(input: MogaesupSceneInput): string {
-  const { homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, guardianAway, actorModels } = input;
+  const { homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, activePet, guardianAway, actorModels } = input;
   return JSON.stringify([
     homes.map(({ id, x, z, place, profile }, index) => [
       id, x, z, place, profile?.house, index === 0 ? profile?.reading : null,
@@ -135,14 +135,34 @@ export function worldSceneKey(input: MogaesupSceneInput): string {
     bridges.map(({ from, to, colors }) => [from.id, from.x, from.z, to.id, to.x, to.z, colors]),
     flag && [flag.x, flag.z, flag.element], terrain ?? 'default', tiles ?? [], blocks ?? [], treeAt,
     actorModels?.tree ? null : christmasTree?.gifts.map(({ slot, wrap, color, opened }) => [slot, wrap, color, !!opened]) ?? null,
-    decorItems?.map(({ id, kind, ref, x, z, turn, scale, color }) => [id, kind, ref, x, z, turn, scale, color]) ?? [],
     actorModels?.care ? null : activePet && [activePet.id, activePet.modelUrl, activePet.pos, activePet.yaw], Boolean(guardianAway),
     Boolean(actorModels?.care), Boolean(actorModels?.boat),
   ]);
 }
 
+type DecorGrass = {
+  readonly index: number;
+  readonly plant: HabitatInstance;
+  readonly pose: TlasInstanceDesc;
+  hidden: boolean;
+};
+
+// Park a covered tuft below the turf. Its slot, yaw and scale stay valid for restoring it.
+const HIDDEN_GRASS_Y = -2 * POS_SCALE;
+
+export function syncDecorGrass(engine: Pick<CeOpticsWorldEngine, 'setDynamicInstancePose'>, grass: readonly DecorGrass[], items: readonly DecorItem[]) {
+  for (const tuft of grass) {
+    const { plant, pose } = tuft;
+    const hidden = coveredByDecor(plant.x, plant.z, plant.scale * 0.7, items);
+    if (hidden === tuft.hidden) continue;
+    engine.setDynamicInstancePose(tuft.index, [pose.tx, hidden ? HIDDEN_GRASS_Y : pose.ty, pose.tz], [...pose.rotQ14], pose.scaleQ10);
+    tuft.hidden = hidden;
+  }
+}
+
 export interface BuiltMogaesupScene {
   readonly scene: CustomWorldSceneInput;
+  readonly grass: readonly DecorGrass[];
   readonly petInstIdx: number;
   readonly petBasePos: [number, number, number];
   readonly guardianInstIdx: number;
@@ -943,13 +963,12 @@ function getHomeEstateCompiled(
   tiles: readonly TerrainCell[],
   blocks: readonly TerrainBlock[],
   treeAt: readonly [number, number] | null,
-  items: readonly DecorItem[],
   hasCarePond: boolean,
 ): CachedChunkedBuild {
   const reading = home.profile?.reading;
   const house = home.profile?.house;
   const hKey = JSON.stringify([home.id, home.place, house, reading, bridges, terrain, tiles, blocks,
-    items.map(({ x, z, scale }) => [x, z, scale]), treeAt, hasCarePond]);
+    treeAt, hasCarePond]);
   if (cachedHomeEstate && cachedHomeEstateKey === hKey) {
     return cachedHomeEstate;
   }
@@ -970,7 +989,7 @@ function getHomeEstateCompiled(
     const estate = hasCarePond ? withWadingCove(layout) : layout;
     const lawn = lawnOf(estate, house.style, terrain);
     // The original shore's stones already have individual transforms in the estate.
-    const habitat = worldHabitat(estate, terrain, tiles, blocks, items).filter(p => p.form !== 'rock');
+    const habitat = worldHabitat(estate, terrain, tiles, blocks, []).filter(p => p.form !== 'rock');
     const placements = useWorldTrees(terrain) ? estate.placements.filter((p) => !worldConifer(p)) : estate.placements;
     const parts = estateParts({ ...estate, placements }, {
       lush: false,
@@ -1126,6 +1145,8 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
   };
 
   const habitatIds = new Map<ReturnType<typeof habitatModel>, number>();
+  const grass: DecorGrass[] = [];
+  const items = input.decorItems ?? [];
   const pushHabitat = (plants: readonly HabitatInstance[] | undefined, originX: number, originZ: number) => {
     if (!plants?.length) return;
     const models = getHabitatBlases();
@@ -1138,7 +1159,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
         blasList.push(models[model]);
       }
       const scaleQ10 = Math.round(plant.scale * POS_SCALE);
-      instances.push({
+      const pose: TlasInstanceDesc = {
         instanceId: nextInstId++,
         blasId: id,
         matId: -1,
@@ -1149,7 +1170,13 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
         flags: INST_FLAG_ROTATED | INST_FLAG_SCALED,
         scaleQ10,
         invScaleQ14: Math.round((UNIT_Q14 * POS_SCALE) / scaleQ10),
-      });
+      };
+      let hidden = false;
+      if (plant.form === 'grass') {
+        hidden = coveredByDecor(plant.x, plant.z, plant.scale * 0.7, items);
+        grass.push({ index: instances.length, plant, pose, hidden });
+      }
+      instances.push(hidden ? { ...pose, ty: HIDDEN_GRASS_Y } : pose);
     }
   };
 
@@ -1173,7 +1200,6 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       input.tiles ?? [],
       input.blocks ?? [],
       input.treeAt ?? null,
-      input.decorItems ?? [],
       !!input.actorModels?.care,
     );
     ownerCoast = compiled.coast;
@@ -1464,6 +1490,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
 
   return {
     scene,
+    grass,
     petInstIdx,
     petBasePos,
     guardianInstIdx,

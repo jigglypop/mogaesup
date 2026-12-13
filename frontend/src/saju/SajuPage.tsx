@@ -681,17 +681,28 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   // The home's room: everyone signed in here walks its island as their own guardian dog, and what they say shows over
   // them. The viewer's dog walks where they press the island's ground.
   const movingTree = treeDesk.moving && !wide && !placing && !brush && !leavingGift;
-  const walking = !!viewer && !wide && !placing && !brush && !leavingGift && !movingTree;
+  // Placing an item takes over input, while the same walker stays in the room.
+  const onIsland = !!viewer && !wide;
+  const editing = !!(placing || brush || leavingGift || movingTree);
+  const walking = onIsland && !editing;
   const myDog = myProfile?.guardian.dog ?? '02';
   const start = useMemo<[number, number, number]>(() => {
     const seed = [...(viewer?.id ?? '')].reduce((sum, char) => sum + char.charCodeAt(0), 0);
     return [0.5 + ((seed % 7) - 3) * 0.45, 0, 3.6 + ((seed % 5) - 2) * 0.3];
   }, [viewer?.id]);
-  const room = useVillageRoom(username, walking ? (viewer?.id ?? null) : null, myDog, start);
+  const room = useVillageRoom(username, onIsland ? viewer.id : null, myDog, start);
   const beachOpen = route.kind === 'home' && tab === 'home' && !!host && !placing && !brush && !leavingGift && !waiting && !room.elsewhere;
   const trip = useBeachTrip(beachOpen ? username : null, ISLANDS.home, HOME_BEACH);
   // Where the viewer's dog is going (a press on the ground; twice, it runs) and what it was last asked to do.
   const control = useRef<WalkerControl>({ goal: null, run: false, asked: null, at: null });
+  useLayoutEffect(() => {
+    if (!editing) return;
+    // Stop at the current position, even if the previous click started a run.
+    control.current.goal = null;
+    control.current.run = false;
+    control.current.asked = null;
+    control.current.face = null;
+  }, [editing]);
   /** Where the viewer's dog is, for the camera to follow. */
   const walker = useCallback(() => control.current.at ?? null, []);
   const walkTo = useCallback((spot: Spot, twice: boolean) => {
@@ -872,7 +883,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           inset={cover}
           flag={flag}
           focus={wide ? null : username}
-          onVisit={placing || brush || leavingGift || movingTree ? undefined : visit}
+          onVisit={editing ? undefined : visit}
           onPlace={placing ? placeAt : leavingGift ? leaveAt : movingTree ? placeTree : undefined}
           treeAt={treeWanted}
           onPaint={brush ? paintCells : undefined}
@@ -884,8 +895,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           notes={notes.of === username ? notes.list : NO_NOTES}
           onBoard={placing ? undefined : openGuestbook}
           onWalk={walking && !room.elsewhere && !trip.ride ? walkTo : undefined}
-          follow={trip.ride ? trip.position : walking && !room.elsewhere ? walker : undefined}
-          guardianAway={(walking && view.isOwner && !room.elsewhere) || room.ownerHere}
+          follow={editing ? undefined : trip.ride ? trip.position : onIsland && !room.elsewhere ? walker : undefined}
+          guardianAway={(onIsland && view.isOwner && !room.elsewhere) || room.ownerHere}
           christmasTree={!wide ? treeDesk.tree : null}
           activePet={!wide && activePet ? { id: activePet.id, name: activePet.name, modelUrl: activePet.modelUrl } : null}
           decorItems={islandDecor?.items}
@@ -916,7 +927,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               )}
               {!wide && treeDesk.tree && treeSpot && <ChristmasTree tree={treeDesk.tree} at={treeSpot} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
               {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
-              {walking && (
+              {onIsland && (
                 <Walkers
                   key={username}
                   room={room}

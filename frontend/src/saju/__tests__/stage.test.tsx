@@ -7,6 +7,9 @@ import { mount } from '../../__tests__/mount';
 import type { TerrainBlock } from '../../api/types';
 import type { Build } from '../scene/build';
 import { frameOf } from '../scene/frames';
+import * as worldScene from '../scene/mogaesupWorldScene';
+import { profileOf } from '../profile';
+import { personOf } from './people';
 import { Stage, type StageHandle } from '../scene/Stage';
 import { newWorks, useBuild, WorksContext, type Works } from '../scene/works';
 import { PLOT_REACH } from '../village';
@@ -17,6 +20,7 @@ const native = vi.hoisted(() => ({
   engine: vi.fn<(canvas: HTMLCanvasElement, onFrame: (frame: WorldCameraFrame) => void) => void>(),
   firstFrame: vi.fn<(onFirstFrame: () => void) => void>(),
   upload: vi.fn(),
+  pose: vi.fn(),
   snapshot: vi.fn<() => WorldCameraFrame>(),
   disposed: vi.fn(),
 }));
@@ -27,6 +31,7 @@ vi.mock('../scene/ActorLayer', () => ({
     return <div className="mg-saju-actors">{props.children}</div>;
   },
 }));
+vi.mock('../scene/WorldResidents', () => ({ WorldResidents: () => null }));
 vi.mock('thousand/eye', async (load) => ({
   ...(await load<typeof import('thousand/eye')>()),
   CeOpticsWorldEngine: class {
@@ -36,6 +41,7 @@ vi.mock('thousand/eye', async (load) => ({
     }
     setExternalCamera() {}
     setCustomScene = native.upload;
+    setDynamicInstancePose = native.pose;
     getCameraSnapshot() { return native.snapshot(); }
     dispose() { native.disposed(); }
   },
@@ -152,6 +158,58 @@ it('WebGPU에서 캐릭터 레이어를 켜고 꺼도 마을 캔버스와 엔진
     vi.useRealTimers();
   }
   expect(native.disposed).toHaveBeenCalledTimes(1);
+});
+
+it('준비 중 마지막 장식 위치를 반영하고 이후 이동·삭제에도 월드를 다시 만들거나 올리지 않는다', { timeout: 30_000 }, async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+  Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  const build = vi.spyOn(worldScene, 'buildMogaesupIslandScene');
+  native.engine.mockClear();
+  native.upload.mockClear();
+  native.pose.mockClear();
+  let page: Awaited<ReturnType<typeof mount>> | undefined;
+  try {
+    const homes = [{ id: 'sol', x: 0, z: 0, profile: profileOf(personOf('sol').birth) }];
+    const props = { homes, bridges: [], frame: frameOf(homes), focus: 'sol' };
+    const stage = (point?: { x: number; z: number }, turn = 0) => (
+      <Stage {...props} decor={<span data-prop={point?.x} />}
+        decorItems={point ? [{ id: 'lamp', kind: 'prop', ref: 'lamp', x: point.x, z: point.z, turn }] : []} />
+    );
+    page = await mount(stage());
+    await nextPaint();
+    await nextPaint();
+    const grass = build.mock.results[0]!.value.grass as worldScene.BuiltMogaesupScene['grass'];
+    const a = grass[0]!;
+    const b = grass.find(t => Math.abs(t.plant.x - a.plant.x) > 4)!;
+    await page.rerender(stage(a.plant));
+    await page.rerender(stage(b.plant));
+    expect(native.pose).not.toHaveBeenCalled();
+    await act(async () => native.firstFrame.mock.lastCall![0]());
+    expect(native.pose).toHaveBeenCalledWith(b.index, [b.pose.tx, expect.any(Number), b.pose.tz], b.pose.rotQ14, b.pose.scaleQ10);
+    expect(a.hidden).toBe(false);
+    expect(b.hidden).toBe(true);
+    native.pose.mockClear();
+    await page.rerender(stage(b.plant, 1));
+    expect(native.pose).not.toHaveBeenCalled();
+    await page.rerender(stage(a.plant));
+    expect(page.container.querySelector('[data-prop]')?.getAttribute('data-prop')).toBe(String(a.plant.x));
+    expect(native.pose).toHaveBeenCalledWith(b.index, [b.pose.tx, b.pose.ty, b.pose.tz], b.pose.rotQ14, b.pose.scaleQ10);
+    expect(a.hidden).toBe(true);
+    await page.rerender(stage());
+    expect(grass.some(t => t.hidden)).toBe(false);
+    await nextPaint();
+    await nextPaint();
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(native.engine).toHaveBeenCalledTimes(1);
+    expect(native.upload).not.toHaveBeenCalled();
+  } finally {
+    await page?.unmount();
+    build.mockRestore();
+    vi.useRealTimers();
+    if (descriptor) Object.defineProperty(navigator, 'gpu', descriptor);
+    else Reflect.deleteProperty(navigator, 'gpu');
+  }
 });
 
 describe('네이티브 0-Float Thousand-Eye Stage', () => {

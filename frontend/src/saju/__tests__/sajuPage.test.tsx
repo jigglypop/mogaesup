@@ -39,6 +39,7 @@ type StageProps = {
 const { stage, api } = vi.hoisted(() => ({
   stage: { props: null as StageProps | null, zooms: [] as number[] },
   api: {
+    realtimeTicket: vi.fn(),
     breeds: vi.fn(),
     adopt: vi.fn(),
     updatePet: vi.fn(),
@@ -83,6 +84,7 @@ vi.mock('../../shell/Shell', () => ({
 }));
 vi.mock('../../minihome/Guestbook', () => ({ Guestbook: ({ username }: { username: string }) => <p className="guestbook">{username}</p> }));
 vi.mock('../../api/endpoints', () => ({
+  authApi: { realtimeTicket: api.realtimeTicket },
   petApi: { breeds: api.breeds, adopt: api.adopt, update: api.updatePet, release: api.releasePet },
   homeApi: { mine: api.mine, get: api.get, visit: api.visit },
   sajuApi: { village: api.village, save: api.save, remove: api.remove, reading: api.reading, read: api.read, picture: api.picture, draw: api.draw, decor: api.decor, placeDecor: api.placeDecor, giveFlag: api.giveFlag, giveGift: api.giveGift, dropFlag: api.dropFlag },
@@ -139,6 +141,7 @@ describe('섬 화면', () => {
     // Out of season: no tree stands on the 섬 (the tree has tests of its own).
     vi.spyOn(christmasApi, 'read').mockResolvedValue(null);
     vi.spyOn(careApi, 'read').mockResolvedValue({ nextDayAt: new Date(Date.now() + 3600_000).toISOString(), pet: null, plant: null, lastHarvest: null });
+    api.realtimeTicket.mockResolvedValue({ user: { id: 'offline' } });
     api.breeds.mockResolvedValue({ breeds: [] });
     localStorage.clear();
     stage.props = null;
@@ -505,6 +508,52 @@ describe('섬 화면', () => {
     expect(button(own.container, '물 주기')?.disabled).toBe(false);
     expect(own.container.textContent).toContain('오늘 수확 · 해바라기 씨');
     await own.unmount();
+  });
+
+  it('장식을 옮길 때 방과 수호견 위치를 유지하고 이동·점프·카메라 추적만 멈춘다', async () => {
+    const closed = vi.fn();
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      static OPEN = 1;
+      readyState = 1;
+      send = vi.fn();
+      close = closed;
+    });
+    api.realtimeTicket.mockResolvedValue({ user: sol, ticket: 'owner-room' });
+    const bench: DecorItem = { id: 'bench', kind: 'prop', ref: 'bench', x: 2, z: 4, turn: 0 };
+    api.decor.mockResolvedValue({ items: [bench], flags: [], character: null });
+    api.placeDecor.mockImplementation(async ({ items }: { items: DecorItem[] }) => ({ items, flags: [], character: null }));
+    const page = await open('/@sol');
+    try {
+      const stageNow = () => stage.props as StageProps & { onSelectItem: (id: string) => void; onPlace: (spot: { x: number; z: number }) => void };
+      const before = layerProps(Walkers)!;
+      const position = [3, 0, -5] as const;
+      before.control.current.at = position;
+      stageNow().onWalk!({ x: 8, z: 2 }, true);
+      expect(before.control.current.goal).toEqual([8, 0, 2]);
+      const jump = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }));
+      await act(async () => stageNow().onSelectItem(bench.id));
+      await act(async () => button(page.container, '옮기기')!.click());
+      const during = layerProps(Walkers)!;
+      expect(during.own).toBe(before.own);
+      expect(during.control).toBe(before.control);
+      expect(during.control.current).toMatchObject({ at: position, goal: null, run: false });
+      expect(stageNow().guardianAway).toBe(true);
+      expect(stageNow().follow).toBeUndefined();
+      expect(stageNow().onWalk).toBeUndefined();
+      expect(jump()).toBe(true);
+      expect(during.control.current.asked).toBeNull();
+      await act(async () => stageNow().onPlace({ x: 7, z: 1 }));
+      expect(layerProps(Walkers)?.control).toBe(before.control);
+      expect(stageNow().follow!()).toBe(position);
+      expect(stageNow().onWalk).toBeTypeOf('function');
+      expect(jump()).toBe(false);
+      expect(before.control.current.asked?.action).toBe('jump');
+      expect(api.realtimeTicket).toHaveBeenCalledTimes(1);
+      expect(closed).not.toHaveBeenCalled();
+    } finally {
+      await page.unmount();
+    }
+    expect(closed).toHaveBeenCalledTimes(1);
   });
 
   it('벤치 두 개 중 섬에서 고른 한 개만 염색하고 크기와 자리를 바꾼 뒤 삭제한다', async () => {
