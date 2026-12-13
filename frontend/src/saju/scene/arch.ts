@@ -423,7 +423,7 @@ export function lantern(b: Builder, at: V3, look: LanternLook, turn = 0): void {
     b.cone(wide * 0.95, wide * 0.55, [0, y + tall + wide * 0.27, 0], frame, { ...iron, sides: 4 }, Math.PI / 4);
     b.ball(0.014, [0, y + tall + wide * 0.56, 0], frame, { ...iron, detail: 6 });
   };
-  b.group(
+  const draw = () => { b.group(
     at,
     () => {
       if (kind === 'path') {
@@ -464,7 +464,9 @@ export function lantern(b: Builder, at: V3, look: LanternLook, turn = 0): void {
       }
     },
     turn,
-  );
+  ); };
+  if (kind === 'stone') b.structure('lantern', draw);
+  else draw();
 }
 
 /** A fence from one point on the ground to another: `picket`s, `rail`s between posts, or split `bamboo`. */

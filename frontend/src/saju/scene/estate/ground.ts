@@ -59,6 +59,10 @@ export function groundColor(site: EstateSite, paint: GroundPaint): (x: number, z
   const bank = new Color(paint.bank);
   const sand = new Color(paint.sand);
   const wetSand = new Color(paint.sand);
+  const shell = new Color('#eed7ad'), damp = new Color('#ccb084'), strand = new Color();
+  const woodland = paint.surface === 'moss' || paint.surface === undefined;
+  const peat = new Color('#966b45'), loam = new Color('#c49964');
+  const moss = new Color('#879946'), cushion = new Color('#c1ce69'), undergrowth = new Color();
   const bed = new Color(BED_SAND);
   const snow = new Color('#eef2f6');
   const seed = site.estate.seed % 1000;
@@ -67,6 +71,15 @@ export function groundColor(site: EstateSite, paint: GroundPaint): (x: number, z
     if (height > -0.03) {
       const patch = noise2(x * 0.45 + seed * 9, z * 0.45);
       color.copy(lawnA).lerp(lawnB, smooth(0.32, 0.72, patch)).lerp(lawnC, smooth(0.58, 0.9, grain) * 0.55);
+      if (woodland) {
+        // Damp hollows have deep moss. On the higher, thinner patches
+        // the underlying warm earth breaks through between the blades.
+        const moisture = noise2(x * .29, z * .29, site.estate.seed);
+        const depth = smooth(.12, .48, moisture + (patch-.5)*.42 + (grain-.5)*.21);
+        undergrowth.copy(peat).lerp(loam, .24 + .68 * grain)
+          .lerp(moss, depth).lerp(cushion, depth * (.14 + .60 * patch));
+        color.lerp(undergrowth, paint.surface === 'moss' ? .88 : .7);
+      }
       if (paint.cover > 0) color.lerp(snow, paint.cover * (0.78 + grain * 0.22));
       const thin = Math.max(smooth(0.8, 0.45, site.shore(x, z)), smooth(-0.5, -0.32, site.pond(x, z)));
       color.lerp(yard, site.bareness(x, z) * (0.86 + grain * 0.14)).lerp(dirt, thin * 0.85);
@@ -85,6 +98,13 @@ export function groundColor(site: EstateSite, paint: GroundPaint): (x: number, z
     } else {
       // Wet sand under the waterline, paling to the bed's own as the bank goes down into it: the water over it does the tinting.
       color.copy(sand).multiplyScalar(0.9).lerp(bed, smooth(0.4, 1.05, WATER_LEVEL - height));
+    }
+    const cover = site.strand(x, z);
+    if (cover > 0) {
+      const dry = smooth(WATER_LEVEL + .01, -.03, height);
+      const mineral = noise2(x * .79, z * .79, seed + 73);
+      strand.copy(damp).lerp(shell, dry).multiplyScalar(.945 + grain * .055 + mineral * .062);
+      color.lerp(strand, cover * smooth(WATER_LEVEL - .2, WATER_LEVEL, height));
     }
     return color;
   };
@@ -126,6 +146,7 @@ export function estateGround(b: Builder, site: EstateSite, paint: GroundPaint, s
     const inside = site.shore(x, z);
     const { lawn } = site.estate.coast.bank(gearAtan2(z, x));
     if (inside < lawn + 2.2) return true;
+    if (site.strand(x, z) > 0 || site.strand(x-.7, z-.7) > 0 || site.strand(x+.7, z+.7) > 0) return true;
     if (site.pond(x, z) > -3) return true;
     if (site.bareness(x, z) > 0.01 || site.bareness(x + 0.9, z) > 0.01 || site.bareness(x - 0.9, z) > 0.01 || site.bareness(x, z + 0.9) > 0.01 || site.bareness(x, z - 0.9) > 0.01) return true;
     for (const [dx, dz] of [[0, 0], [0.9, 0], [-0.9, 0], [0, 0.9], [0, -0.9]] as const) if (site.path(x + dx, z + dz).share > 0) return true;

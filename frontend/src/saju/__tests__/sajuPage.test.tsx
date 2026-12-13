@@ -261,7 +261,8 @@ describe('섬 화면', () => {
     try {
       page = await open('/@sol');
       expect(layerProps(DecorLayer)?.items).toEqual(items);
-      expect(layerProps(Walkers)).toBeUndefined();
+      expect(layerProps(Walkers)?.own).toBeTruthy();
+      expect(stage.props?.guardianAway).toBe(true);
       expect(stage.props?.actorModels).toEqual({ tree: false, care: false, boat: true });
     } finally {
       await page?.unmount();
@@ -270,7 +271,7 @@ describe('섬 화면', () => {
     }
   });
 
-  it('로그인한 방문자는 자신의 수호견을 조작하고 비로그인 손님에게는 조작을 붙이지 않는다', async () => {
+  it('로그인한 방문자는 자신의 수호견을, 비로그인 손님은 섬의 수호견 한 마리를 로컬로 조작한다', async () => {
     auth = { status: 'signedIn', user: noeul };
     const visitor = await open('/@sol');
     try {
@@ -283,9 +284,14 @@ describe('섬 화면', () => {
     auth = { status: 'anonymous', user: null };
     const guest = await open('/@sol');
     try {
-      expect(layerProps(Walkers)).toBeUndefined();
-      expect(stage.props?.onWalk).toBeUndefined();
-      expect(stage.props?.follow).toBeUndefined();
+      const dog = layerProps(Walkers);
+      expect(dog?.own).toBeTruthy();
+      expect(stage.props?.guardianAway).toBe(true);
+      expect(dog?.room.connected).toBe(false);
+      stage.props!.onWalk!({x: 1, z: 34}, false);
+      expect(dog!.control.current.goal).toEqual([1,0,34]);
+      dog!.control.current.at = [1,0,34];
+      expect(stage.props?.follow?.()).toEqual([1,0,34]);
     } finally {
       await guest.unmount();
     }

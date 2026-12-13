@@ -7,7 +7,7 @@ import { WATER_LEVEL } from '../waterLevel';
 import { ISLANDS } from '../terrain';
 import { apron, BANK, bedHeight, DEEP, FALL, outside, WATERLINE, type OceanIsland } from './shore';
 
-export const WATER = { deep: [0.0042, 0.04, 0.09], scatter: [0.014, 0.085, 0.1], absorb: [2.5, 0.5, 0.27] } as const;
+export const WATER = { deep: [0.0029, 0.031, 0.068], scatter: [0.007, 0.063, 0.086], absorb: [1.24223, 0.53519, 0.38789] } as const;
 
 const HOME_BEACH_RAD = (5 * Math.PI) / 8;
 

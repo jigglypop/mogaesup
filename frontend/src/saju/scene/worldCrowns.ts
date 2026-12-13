@@ -21,8 +21,8 @@ export function fillCrownInteriors(build: Build): void {
       const y = pos.getY(start);
       let stride = 1;
       while (stride <= 15 && start + stride < pos.count && pos.getY(start + stride) === y) stride++;
-      if (stride !== 13 && stride !== 15) break;
-      const rows = stride === 13 ? 9 : 11;
+      if (stride !== 9 && stride !== 13 && stride !== 15) break;
+      const rows = stride === 9 ? 7 : stride === 13 ? 9 : 11;
       const end = start + rows * stride;
       if (end > pos.count) break;
       const x = pos.getX(start), z = pos.getZ(start);
@@ -67,7 +67,8 @@ export function fillCrownInteriors(build: Build): void {
           const ny = y * radius[0] / radius[1];
           const len = gearHypot(x, ny, z) || 1;
           normals.setXYZ(i, x / len, ny / len, z / len);
-          const light = 1.36 + 0.22 * y + 0.32 * clump;
+          // Outer rosettes already carry the sunlit palette. Keep shadow depth at their base.
+          const light = (stride === 9 ? .91 : 1.08) + .21 * y + .23 * clump;
           rgb.setXYZ(i, Math.min(1, tint[0] * light), Math.min(1, tint[1] * light), Math.min(1, tint[2] * light));
         }
       }

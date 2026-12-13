@@ -1,4 +1,4 @@
-import { gearAtan2, gearHypot, gearSqrt } from 'thousand/gear';
+import { gearAtan2, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
 import { WATER_LEVEL } from '../waterLevel';
 import { noise2 } from '../noise';
 import { Site } from '../terrain';
@@ -60,6 +60,7 @@ function nearCourse(course: Course, x: number, z: number, limit: number): { dist
 }
 
 export class EstateSite extends Site {
+  readonly beach: { x: number; z: number; sin: number; cos: number; bearing: number };
   private readonly stream: Course;
   private readonly trails: { course: Course; half: number; stones: boolean }[];
   /** The spring's own pool at the stream's head. */
@@ -67,6 +68,9 @@ export class EstateSite extends Site {
 
   constructor(readonly estate: Estate) {
     super(estate.seed, estate.ponds, estate.coast.hull);
+    const bearing = estate.coast.feature('beach').bearing;
+    const [x, z] = estate.coast.at(bearing);
+    this.beach = { x, z, sin: gearSin(bearing), cos: gearCos(bearing), bearing };
     this.stream = courseOf(estate.stream.line, estate.stream.width[1] * 1.6 + 1);
     this.trails = estate.paths.map((path: EstatePath) => ({ course: courseOf(path.line, path.width), half: path.width / 2, stones: path.style === 'stones' }));
     this.head = { x: estate.stream.spring[0], z: estate.stream.spring[1], r: 0.95 };
@@ -109,13 +113,36 @@ export class EstateSite extends Site {
     return { share, stones };
   }
 
+  /** Local u follows the beach, v points inland past the boards and canopy. */
+  beachPoint(u: number, v: number): [number, number] {
+    const b = this.beach;
+    return [b.x + b.sin * u - b.cos * v, b.z - b.cos * u - b.sin * v];
+  }
+
+  // Irregular inland edge of the strand. The bank and underwater shelf
+  // retain the original coast's heights and continue underneath this sand.
+  strand(x: number, z: number): number {
+    const b = this.beach, dx = x - b.x, dz = z - b.z;
+    const u = dx * b.sin - dz * b.cos, v = -dx * b.cos - dz * b.sin;
+    if (Math.abs(u) >= 10 || v < -2 || v > 10) return 0;
+    const seed = this.estate.seed;
+    const hummock = (noise2(x * .51, z * .51, seed) - .5) * 1.25 +
+      (noise2(x * 1.51, z * 1.51, seed ^ 713) - .5) * .42;
+    const inside = 8.25 - .037 * u * u + .56 * gearSin(u * .81) + hummock;
+    const extent = 8.85 - .11 * Math.abs(v - 2.8) + hummock * .68;
+    return smooth(inside + .8, inside - .78, v) * smooth(extent + .61, extent - .85, Math.abs(u)) *
+      smooth(-2, -.65, v);
+  }
+
   /** How sandy the ground at (x, z) is: 1 on the beach's dry sand and its shelf, 0 on a rocky bank or the lawn. */
   sand(x: number, z: number): number {
+    const strand = this.strand(x, z);
+    if (strand === 1) return 1;
     const bearing = gearAtan2(z, x);
     const beach = this.estate.coast.share(bearing, 'beach');
-    if (beach <= 0) return 0;
+    if (beach <= 0) return strand;
     const { lawn } = this.estate.coast.bank(bearing);
-    return beach * smooth(lawn + 3, lawn - 0.6, this.shore(x, z));
+    return Math.max(strand, beach * smooth(lawn + 3, lawn - 0.6, this.shore(x, z)));
   }
 
   override height(x: number, z: number): number {

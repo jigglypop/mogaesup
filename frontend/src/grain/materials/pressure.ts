@@ -5,7 +5,9 @@ import { S, type TimeEntity } from '../rewind';
 // subset if the visible island has more bodies than available pressure lanes.
 export function pressure(drive:Int32Array,tick:number,entities:Map<string,TimeEntity>) {
   drive[0]=tick;
-  drive[1]=tick>60?112:0;
+  // A travelling breeze from the first live tick. The slower envelope
+  // modulates the spatial wind field identically on CPU, GPU and replay.
+  drive[1]=240+((156*(256-Math.abs((tick&511)-256)))>>8);
   drive[2]=4;
   let count=0;
   for(const id of Array.from(entities.keys()).sort()){

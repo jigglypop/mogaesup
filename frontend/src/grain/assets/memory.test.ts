@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearGrainCache, loadGrain, parseGrain } from './binary';
+import { clearGrainCache, expand, loadGrain, parseGrain } from './binary';
 import { GrainInstance } from './gpu';
-import { GrainModelLoader, releaseGrainImage, restoreGrainImage } from '../model';
-import { grainBindings } from '../animation';
-import type { Mesh, MeshStandardMaterial } from 'thousand/scene';
+import { normalizeRotor, Q } from './motion';
+import { GrainMeshBinding, GrainModelLoader, releaseGrainImage, restoreGrainImage } from '../model';
+import { clone, grainBindings } from '../animation';
+import { Bone, Euler, Matrix4, type Mesh, type MeshStandardMaterial } from 'thousand/scene';
 
 function source(name='02.grain') {
   return Uint8Array.from(readFileSync(resolve('public/gltf/guardians',name))).buffer;
@@ -38,6 +39,103 @@ const encoder={beginComputePass:()=>({setPipeline(){},setBindGroup(){},dispatchW
 afterEach(()=>{clearGrainCache();vi.unstubAllGlobals();});
 
 describe('GRN2 resource ownership',()=>{
+  it('keeps rotor division exact around powers of two and at both sides of the fast path',()=>{
+    const actual=[],expected=[];
+    for(let i=-1088;i<=1088;i++){
+      const rotor=Int32Array.of(-197,i,137,-Q+i);
+      const sum=rotor.reduce((s,x)=>s+x*x,0);
+      const length=BigInt(Math.floor(Math.sqrt(sum)));
+      for(const n of rotor)expected.push(Number((BigInt(n)*BigInt(Q)+(n<0?-1n:1n)*(length>>1n))/length));
+      normalizeRotor(rotor,0);
+      actual.push(...rotor);
+    }
+    expect(actual).toEqual(expected);
+  });
+  it('decodes picking coordinates exactly at each quantized vertex code',()=>{
+    for(const max of [1023,2047])for(const span of [0,1,max-1,max,max+1,1<<20,2147483647,4294967295]) {
+      const actual=[],expected=[];
+      for(let v=0;v<=max;v++) {
+        actual.push(expand(span,v,max));
+        expected.push(Number(BigInt(span*v+(max>>>1))/BigInt(max)));
+      }
+      expect(actual).toEqual(expected);
+    }
+  });
+  it('restores all anchor channels after control overrides, then keeps Euler and quaternion changes linked',async()=>{
+    vi.stubGlobal('createImageBitmap',async()=>({width:1,height:1,close(){}}));
+    const model=await new GrainModelLoader().parseAsync(source(),'',source('_motion.gseam'));
+    const binding=grainBindings.get(model.scene.children[0]!) as GrainMeshBinding;
+    const state={clip:'run',tick:17,loop:true};
+    const snapshot=()=>binding.anchors.map(node=>[
+      ...node.matrix.elements,...node.quaternion.toArray(),node.rotation.x,node.rotation.y,node.rotation.z,
+    ]);
+    expect(binding.anchors.length).toBeGreaterThan(0);
+    const calls=vi.spyOn(Euler.prototype,'setFromQuaternion');
+    try {
+      binding.sample(state);
+      expect(calls).not.toHaveBeenCalled();
+    } finally {calls.mockRestore();}
+    const reference=snapshot();
+    // Check host outputs against the SDK's unmodified decomposition path.
+    const asset=binding.asset;
+    for(let i=0;i<binding.anchors.length;i++){
+      const bone=new Bone(),parent=asset.nodes[i]!.parent;
+      const transform=(n:number)=>new Matrix4().fromArray(asset.matrix(n,state.clip,state.tick));
+      const m=transform(i);
+      if(parent>=0)m.premultiply(transform(parent).invert());
+      m.decompose(bone.position,bone.quaternion,bone.scale);
+      bone.updateMatrix();
+      expect(reference[i]).toEqual([...bone.matrix.elements,...bone.quaternion.toArray(),
+        bone.rotation.x,bone.rotation.y,bone.rotation.z]);
+    }
+    const held=binding.anchors[0]!.rotation;
+    binding.sample({clip:'jump',tick:5,loop:true});
+    const first=binding.anchors[0]!;
+    first.rotation.set(.1,.2,.3);
+    first.position.set(1,2,3);
+    first.scale.set(4,5,6);
+    binding.sample(state);
+    expect(snapshot()).toEqual(reference);
+    expect(binding.overrides()).toBeUndefined();
+    first.rotation.set(.5,.25,0);
+    expect(first.quaternion.w).not.toBe(1);
+    first.quaternion.identity();
+    expect(first.rotation).toBe(held);
+    expect(held.x).toBeCloseTo(0);
+    first.rotation.order='YXZ';
+    binding.sample(state);
+    expect(first.rotation.order).toBe('YXZ');
+    expect(first.matrix.elements).toEqual(reference[0]!.slice(0,16));
+  });
+  it('shares complete idle and walk loops across clones while keeping their controller overrides independent',async()=>{
+    vi.stubGlobal('createImageBitmap',async()=>({width:1,height:1,close(){}}));
+    const {scene}=await new GrainModelLoader().parseAsync(source(),'',source('_motion.gseam'));
+    const a=grainBindings.get(scene.children[0]!) as GrainMeshBinding;
+    const b=grainBindings.get(clone(scene).children[0]!) as GrainMeshBinding;
+    const read=vi.spyOn(a.asset,'worldQ20');
+    for(const clip of ['idle','walk']){
+      const count=a.asset.clips.find(c=>c.name===clip)!.ticks;
+      for(let tick=0;tick<count;tick++)a.sample({clip,tick,loop:true});
+    }
+    expect(read).toHaveBeenCalledTimes(490);
+    read.mockClear();
+    a.sample({clip:'idle',tick:17,loop:true});
+    const anchor=a.anchors[0]!,ref=anchor.matrix.elements.slice();
+    anchor.position.set(1,2,3);
+    anchor.updateMatrix();
+    b.sample({clip:'idle',tick:257,loop:true});
+    expect(b.anchors[0]!.matrix.elements).toEqual(ref);
+    expect(anchor.position.toArray()).toEqual([1,2,3]);
+    expect(b.overrides()).toBeUndefined();
+    b.sample({clip:'walk',tick:5,loop:true});
+    expect(read).not.toHaveBeenCalled();
+    // Exercise eviction and a cold re-sample after reverse playback.
+    for(let tick=80;tick>=0;tick--)b.sample({clip:'jump',tick,loop:true});
+    read.mockClear();
+    a.sample({clip:'idle',tick:17,loop:true});
+    expect(read).toHaveBeenCalledOnce();
+    expect(anchor.matrix.elements).toEqual(ref);
+  });
   it('drops the full input after upload and preserves first-use picking, animation and device recreation',()=>{
     const raw=source(), dictionary=source('_motion.gseam');
     const asset=parseGrain(raw,dictionary);

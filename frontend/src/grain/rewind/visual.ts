@@ -5,6 +5,8 @@ import { grainBindings, type GrainPose } from '../animation';
 import { timeWorld } from './island';
 import { Q, S, q16, fromQ16, type TimeEntity } from './index';
 import { WATER_ZONE } from '../../saju/scene/petIslandEnv';
+import { WATER_LEVEL } from '../../saju/scene/waterLevel';
+import { DecorFracture, isBreakableDecor } from '../../saju/scene/decorFracture';
 
 export const SIDE = 17;
 const water = WATER_ZONE;
@@ -15,7 +17,7 @@ export function pickAt(x:number,y:number,cssWidth=1,cssHeight=1) {
 }
 
 // The id buffer stores a small integer, never a hash. Duplicate models remain separate.
-type Link = { body:TimeEntity; token:number; anchor:Object3D; clips:string[]; mount?:Vector3; parent?:Link; adjustment?:Matrix4 };
+type Link = { body:TimeEntity; token:number; anchor:Object3D; clips:string[]; mount?:Vector3; parent?:Link; adjustment?:Matrix4; masonry?:DecorFracture };
 export class VisualTime {
   private readonly links = new WeakMap<Object3D,Link|null>();
   private readonly roots = new Map<string,Link>();
@@ -24,6 +26,7 @@ export class VisualTime {
   private readonly ids:string[] = [''];
   private readonly seen = new Set<string>();
   readonly waves = new Int32Array(4+SIDE*SIDE);
+  readonly burners: Object3D[] = [];
   token(id:string|null) {
     if (!id) return 0;
     let n=this.tokens.get(id);
@@ -35,18 +38,46 @@ export class VisualTime {
     this.seen.add(id);
     const m=node.matrixWorld.elements;
     let entry=this.roots.get(id);
+    const ref=node.userData['decorRef'];
+    let masonry=entry?.masonry;
+    if (masonry && !masonry.matches(node,ref)) {
+      masonry.dispose();
+      masonry=undefined;
+    }
+    if (isBreakableDecor(ref) && !masonry) {
+      // Built is mounted asynchronously. Do not let an earlier picker sphere
+      // or edit ring determine the material, dimensions or fracture topology.
+      masonry=DecorFracture.mount(node,id,ref);
+      if (!masonry) return null;
+    }
     let mount=entry?.anchor===node ? entry.mount : undefined;
     if(parent && !mount) {
       const bounds=new Box3().setFromObject(node);
       const pos=bounds.isEmpty()?new Vector3(0,fromQ16(45875),0):bounds.getCenter(new Vector3()).applyMatrix4(node.matrixWorld.clone().invert());
       mount=pos;
     }
-    const at=mount?.clone().applyMatrix4(node.matrixWorld);
+    const at=masonry?.center ?? mount?.clone().applyMatrix4(node.matrixWorld);
     const x=q16(at?.x??m[12]!), y=q16(at?.y??m[13]!), z=q16(at?.z??m[14]!);
     let body=timeWorld.get(id);
+    const half=masonry?.half;
+    const selected=timeWorld.selected===id;
+    if(body && this.owned.has(id) && entry?.masonry!==masonry && !body.destroyed &&
+        (!half || body.halfX!==q16(half.x) || body.halfHeight!==q16(half.y) || body.halfZ!==q16(half.z))) {
+      // A turn or resize in the editor changes the world-space collision box.
+      timeWorld.remove(id);
+      body=undefined;
+    }
     if (!body) {
       if (id===coveId) {
-        body=timeWorld.add({id,kind:'fluid',matId:Mat.Sea,x,y,z,cols:SIDE,rows:SIDE,cellSize:mulDiv(q16(water.radius),2,SIDE)});
+        // The garden group is anchored at lawn height. Match the tracer's
+        // rounded Q10 water level and include the mobile volume in history.
+        const surface=((q16(WATER_LEVEL)+32)>>6)<<6;
+        body=timeWorld.add({id,kind:'fluid',matId:Mat.Sea,x,y:surface,z,cols:SIDE,rows:SIDE,
+          liquid:true,gravity:-642253,cellSize:mulDiv(q16(water.radius),2,SIDE)});
+      } else if(half) {
+        body=timeWorld.add({id,kind:'static',matId:Mat.Granite,x,y,z,solid:true,external:true,
+          halfX:Math.max(1,q16(half.x)),halfHeight:Math.max(1,q16(half.y)),halfZ:Math.max(1,q16(half.z))});
+        if(selected)timeWorld.select(id);
       } else if(parent) {
         body=timeWorld.add({id,kind:'dynamic',matId:Mat.Accessory,attachedTo:parent.body.id,external:true,solid:false,
           x,y,z,radius:7864,halfHeight:7864,floor:0});
@@ -57,12 +88,13 @@ export class VisualTime {
       }
       this.owned.set(id,body);
     }
-    if (!entry || entry.body!==body || entry.anchor!==node) {
-      entry={body,anchor:node,token:this.token(id),clips:[],mount,parent};
+    if (!entry || entry.body!==body || entry.anchor!==node || entry.masonry!==masonry) {
+      entry={body,anchor:node,token:this.token(id),clips:[],mount,parent,masonry};
       this.roots.set(id,entry);
     }
     const s=body.state;
     const held=timeWorld.globalHeld || timeWorld.held===id;
+    masonry?.update(body.destroyed,timeWorld.localTick(id),held);
     if (this.owned.has(id) && !body.detached && body.kind!=='fluid' && !held && (s[S.X]!==x || s[S.Y]!==y || s[S.Z]!==z)) {
       timeWorld.drive(id,{x,y,z});
     }
@@ -83,6 +115,7 @@ export class VisualTime {
   private previousGlobal=false;
   update(scene:Scene) {
     this.seen.clear();
+    this.burners.length=0;
     scene.traverse(node=>{
       const data=node.userData;
       const id=data['seamId'] ?? (data['decorId'] ? 'decor:'+data['decorId'] : undefined);
@@ -90,6 +123,7 @@ export class VisualTime {
       const link=parent && data['attachment'] ? this.root(node,'accessory:'+parent.body.id+':'+data['attachment'],parent)
         : typeof id==='string'?this.root(node,id):parent??null;
       this.links.set(node,link);
+      if(data['flameScale'] && !link?.body.destroyed) this.burners.push(node);
       if (!link || timeWorld.globalHeld || timeWorld.held===link.body.id || link.body.destroyed) return;
       const binding=grainBindings.get(node);
       if (!binding) return;
@@ -124,6 +158,7 @@ export class VisualTime {
     return clip?{clip,tick:s[S.PHASE]!,loop:live?.loop??true}:undefined;
   }
   private drop(id:string) {
+    this.roots.get(id)?.masonry?.dispose();
     if(this.owned.has(id) && timeWorld.get(id)===this.owned.get(id)) timeWorld.remove(id);
     this.owned.delete(id); this.roots.delete(id);
   }

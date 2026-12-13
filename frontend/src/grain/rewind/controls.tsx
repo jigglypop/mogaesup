@@ -78,7 +78,9 @@ function nameOf(e: TimeEntity) {
   if (e.id === 'walker') return '캐릭터';
   if (e.id === 'bowl') return '먹이 그릇';
   if (e.id === 'plant') return '화분';
-  if (/house|home|building/i.test(e.id)) return '건물';
+  if (e.id.startsWith('lantern:')) return '석등';
+  if (e.id.startsWith('bridge:stones:')) return '징검돌';
+  if (e.id.startsWith('bridge:')) return '다리';
   if (e.kind === 'kinematic') return '캐릭터';
   return '기물';
 }
@@ -122,7 +124,13 @@ function demo(kind:Pulse) {
   notify();
 }
 
+function assembly(e: TimeEntity) { return /^(bridge|lantern):/.test(e.id); }
+
 function hit(e: TimeEntity) {
+  if (assembly(e)) {
+    timeWorld.strike(e.id,e.grain.fracture_limit,Q,Q >> 2,Q >> 1);
+    return;
+  }
   if (e.kind === 'fluid') timeWorld.splash(e.id, e.state[S.X]!, e.state[S.Z]!, Q >> 2);
   else if (e.protected || e.grain.flags & Protection.DETACHABLE) timeWorld.strike(e.id,2200,Q,Q,Q >> 1);
   else if (e.external) kickIslandBody(e.id);
@@ -223,7 +231,7 @@ export function RewindControls() {
           <div className="mg-rewind-actions">
             <button type="button" onClick={play} disabled={!available} aria-pressed={interaction === 'play'}
                     data-testid="rewind-play">{interaction === 'play' ? '여기서 계속' : '기록 재생'}</button>
-            {!globalMode && body && (body.kind === 'dynamic' || body.kind === 'fluid' || body.kind === 'kinematic') && (
+            {!globalMode && body && (body.kind === 'dynamic' || body.kind === 'fluid' || body.kind === 'kinematic' || assembly(body)) && (
               <button type="button" disabled={actionDisabled} onClick={() => hit(body)} data-testid="rewind-impact">
                 {body.kind === 'fluid' ? '물결' : '충격'}
               </button>

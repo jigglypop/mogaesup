@@ -14,6 +14,8 @@ import { loadDogModel, type DogModel } from './dogModel';
 import { climbed, useGround } from './levels';
 import { makeAhead } from './look';
 import { placeWalkerBody, walkerShadowMap, walkerSole, WalkerGroundingContext, type WalkerShadow } from './walkerGround';
+import { seaWalker, support, walkBasis, walkStep, walkerCapture, type Drive, type WalkArea } from './seaWalker';
+import { WATER_LEVEL } from './waterLevel';
 
 /** A stable name-tag fill for someone who is not the viewer, from the same six colours the live room uses. */
 function tagColor(id: string): string {
@@ -27,10 +29,6 @@ function tagColor(id: string): string {
 
 /** How tall a walker stands, in metres (a home's own dog is 1.44); how fast one walks and runs (metres a second). */
 const HEIGHT = 1.3;
-const WALK = 4.2;
-const RUN = 8.5;
-/** Farther than this, the viewer's dog runs to where they pressed. */
-const RUN_FROM = 5;
 /** A jump: how high, and how long it is in the air (seconds). */
 const JUMP_HEIGHT = 0.9;
 const JUMP_TIME = 0.62;
@@ -44,6 +42,8 @@ const OVER = HEIGHT + 0.25;
 /** What the page can ask of the viewer's own dog, and where it is (`at`, null while it is not on the island). */
 export type WalkerControl = {
   goal: [number, number, number] | null;
+  drive?: Drive | null;
+  area?: WalkArea;
   run: boolean;
   asked: { action: Action; at: number } | null;
   at?: readonly [number, number, number] | null;
@@ -194,10 +194,19 @@ function Figure({ seamId, dog, action, moves, holder, aboard = false }: { seamId
       was.hop += delta * (was.action === 'run' ? 18 : 11);
       lift = Math.abs(Math.sin(was.hop)) * 0.12;
     }
+    const wet = holder.current?.userData['immersion'];
+    const immersion = typeof wet === 'number' ? wet : 0;
+    if (immersion > 0 && now !== 'jump') {
+      // Transition continuously from dry stepping to paddling as the feet
+      // leave the bottom. The same rig and action still drive the limbs.
+      const phase = was.since * (GOING.has(now) ? 7.5 : 3.1);
+      leanX += immersion * ((GOING.has(now) ? .13 : .04) + .035 * Math.sin(phase));
+      lift = lift * (1-immersion) + immersion * (.023 + .023 * Math.sin(phase));
+    }
     made.figure.rotation.x = leanX;
     if (made.sole) {
       if (body.current && shadow.current) {
-        placeWalkerBody(body.current, shadow.current, made.sole(), lift, aboard || now === 'sail');
+        placeWalkerBody(body.current, shadow.current, made.sole(), lift, aboard || now === 'sail' || immersion > 0);
       }
     } else made.figure.position.y = lift / HEIGHT;
   });
@@ -285,7 +294,7 @@ function GoalFlag({ control }: { control: RefObject<WalkerControl> }) {
     const since = now - placed.current.at;
     group.visible = true;
     // On top of the blocks stacked where it is going.
-    const foot = ground(goal[0], goal[2]);
+    const foot = ground(goal[0], goal[2]) || Math.max(WATER_LEVEL,control.current.area?.height(goal[0],goal[2]) ?? 0);
     group.position.set(goal[0], foot, goal[2]);
     // Dropped in: down from a little above, settling with a bounce.
     const drop = Math.max(0, 1 - since / 0.25);
@@ -372,7 +381,8 @@ function CallWave({ control }: { control: RefObject<WalkerControl> }) {
       return;
     }
     group.visible = true;
-    group.position.set(at[0], ground(at[0], at[2]) + 0.03, at[2]);
+    const foot = ground(at[0], at[2]) || Math.max(WATER_LEVEL,control.current.area?.height(at[0],at[2]) ?? 0);
+    group.position.set(at[0], foot + 0.03, at[2]);
 
     const p1 = Math.min(1, elapsed / (CALL_WAVE_DURATION * 0.8));
     if (ring1.current) {
@@ -468,15 +478,34 @@ export function Walkers({
     const held = control.current;
     return () => {
       held.at = null;
+      held.drive = null;
+      seaWalker.state = 'inactive';
+      seaWalker.ready = false;
+      const bench = walkerCapture();
+      if (bench) delete bench.walker;
     };
-  }, [control]);
+  }, [control, own]);
 
   useFrame((_, elapsed) => {
     const delta = Math.min(0.1, elapsed);
+    const floorAt = (x:number,z:number) => ground(x,z) || control.current.area?.height(x,z) || 0;
     // The viewer's own: a move asked for, else toward the ground pressed, turning to face the way.
     if (own) {
       const me = mine.current;
       const ask = control.current;
+      const basis = camera.matrixWorld.elements;
+      const forward = walkBasis(basis[0]!,basis[2]!);
+      const bench = walkerCapture();
+      if (bench?.walkerStart && !ride) {
+        const seed = bench.walkerStart;
+        delete bench.walkerStart;
+        if (Number.isFinite(seed.x) && Number.isFinite(seed.z)) {
+          me.position = [seed.x,0,seed.z];
+          me.facing = Number.isFinite(seed.facing) ? seed.facing! : 0;
+          me.busy = 0;
+          ask.goal = null;
+        }
+      }
       if (landing.current && !ride) {
         me.position = [...landing.current];
         landing.current = null;
@@ -507,29 +536,38 @@ export function Walkers({
         me.asked = ask.asked?.at ?? me.asked;
         going = 'sail';
         landing.current = ride.landing;
-      } else if (target && (me.busy === 0 || me.action === 'jump')) {
-        const dx = target[0] - me.position[0];
-        const dz = target[2] - me.position[2];
-        const away = Math.hypot(dx, dz);
-        if (away < 0.08) ask.goal = null;
+      } else if ((target || ask.drive) && delta > 0 && (me.busy === 0 || me.action === 'jump')) {
+        const initial = support(floorAt(me.position[0],me.position[2]));
+        const running = ask.run || !!(target && me.action === 'run' && Math.hypot(target[0]-me.position[0],target[2]-me.position[2]) > 1);
+        const next = walkStep(me.position,target,ask.drive ?? null,forward,running,delta,initial.immersion,ask.area);
+        if (!next) ask.goal = null;
         else {
-          const running = ask.run || away > RUN_FROM || (me.action === 'run' && away > 1);
-          const step = Math.min(away, (running ? RUN : WALK) * delta);
-          me.position = [me.position[0] + (dx / away) * step, 0, me.position[2] + (dz / away) * step];
-          me.facing = Math.atan2(dx, dz);
-          going = running ? 'run' : 'walk';
+          me.position = [next.x,0,next.z];
+          me.facing = next.facing;
+          going = next.running ? 'run' : 'walk';
         }
       }
       if (me.busy === 0 || (going && me.action !== 'jump')) me.action = going ?? (ONCE.has(me.action) && me.busy > 0 ? me.action : 'idle');
       room.move(me.position, me.facing, me.action, me.moves);
       ask.at = me.position;
-      const under = ride ? 0 : ground(me.position[0], me.position[2]);
+      const contact = support(ride ? 0 : floorAt(me.position[0],me.position[2]));
+      const under = contact.y;
       lift.current = grounded || lift.current === null ? under : climbed(lift.current, under, delta);
       const holder = holders.current.get(SELF)?.current;
       if (holder) {
         holder.position.set(me.position[0], me.position[1] + lift.current, me.position[2]);
         holder.rotation.y = me.facing;
+        holder.userData['immersion'] = contact.immersion;
       }
+      seaWalker.x = me.position[0]; seaWalker.z = me.position[2];
+      seaWalker.y = me.position[1]+lift.current;
+      seaWalker.action = me.action; seaWalker.facing = me.facing;
+      seaWalker.depth = contact.depth;
+      seaWalker.state = ride ? 'sail' : contact.state;
+      seaWalker.forwardX = forward.x; seaWalker.forwardZ = forward.z;
+      seaWalker.ready = !!holder;
+      seaWalker.frame++;
+      if (bench) bench.walker = { ...seaWalker };
     }
     // Everyone else, eased toward where they last were.
     const ease = 1 - Math.exp(-delta * FOLLOW);
@@ -540,7 +578,8 @@ export function Walkers({
         shown.current.set(id, at);
       }
       at.position.lerp(point.set(...walker.position), ease);
-      const under = grounded && walker.action === 'sail' ? 0 : ground(at.position.x, at.position.z);
+      const contact = support(walker.action === 'sail' ? 0 : floorAt(at.position.x,at.position.z));
+      const under = contact.y;
       at.lift = grounded ? under : climbed(at.lift, under, delta);
       const turn = Math.atan2(Math.sin(walker.facing - at.facing), Math.cos(walker.facing - at.facing));
       at.facing += turn * ease;
@@ -548,6 +587,7 @@ export function Walkers({
       if (holder) {
         holder.position.set(at.position.x, at.position.y + at.lift, at.position.z);
         holder.rotation.y = at.facing;
+        holder.userData['immersion'] = contact.immersion;
       }
     }
     for (const id of shown.current.keys()) {
@@ -610,7 +650,7 @@ export function Walkers({
       })}
       <Labels
         layer={layer}
-        ids={[...(own ? [SELF] : []), ...room.present]}
+        ids={[...(own && name ? [SELF] : []), ...room.present]}
         names={(id) => (id === SELF ? name : (room.others.get(id)?.name ?? ''))}
         faces={(id) => (id === SELF ? avatar : (room.others.get(id)?.avatarUrl ?? null))}
         design={design}

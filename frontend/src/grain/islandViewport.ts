@@ -66,7 +66,7 @@ function resizeTargets(world:WorldTargets, setup:Layouts, width:number, height:n
   world.hdrCapture=device.createBuffer({label:'island HDR capture', size:bytes, usage:0x8c});
   for (const name of targets) {
     const usage=name==='worldGBuf' || name==='worldGBufB' ? 0x84 : 0x80;
-    world[name]=device.createBuffer({label:'island '+name,size:pixels*strides[name],usage});
+    world[name]=device.createBuffer({label:'island '+name,size:pixels*(name==='worldAuxBuf' && pixels*64<=Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize) ? 64 : strides[name]),usage});
   }
   if (hdrPipelines) world.hdrHistory=new History(device,hdrPipelines,width,height,
     world.hdrCapture,world.skyEnvLutBuf,world.worldGBuf,world.worldAuxBuf,world.hdrDepth);
@@ -113,7 +113,8 @@ export function createIslandViewport(canvas:HTMLCanvasElement) {
     // Sampling client size also covers a layout change before observer delivery.
     const cssWidth=canvas.clientWidth, cssHeight=canvas.clientHeight;
     if (!cssWidth || !cssHeight) return;
-    const dpr=window.devicePixelRatio || 1;
+    // Keep CSS coordinates independent of the capped physical render target.
+    const dpr=Math.min(1.5,window.devicePixelRatio || 1);
     const prior=cached.get(canvas);
     if (!dirty && cssWidth===prior?.cssWidth && cssHeight===prior.cssHeight && dpr===prior.dpr) return;
     dirty=false;

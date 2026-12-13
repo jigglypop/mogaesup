@@ -16,6 +16,7 @@ import { BOARD_SPOT, PhotoBoard } from './PhotoBoard';
 import { ElementOrnament } from './ElementOrnament';
 import { barrel, bench, boat, clothesline, fence, hanging, jar, jetty, jige, lantern, parasol, pot, sawhorse, steps, stoneWall, tableSet, well, woodpile } from './arch';
 import { Builder, type Build } from './build';
+import { isBreakableDecor } from './decorFracture';
 import { Built } from './Built';
 import { loadDecorModel } from './decorModel';
 import { keptBuild } from './kept';
@@ -84,6 +85,7 @@ function FlagPole({ design: { star, element }, tint }: { design: FlagDesign; tin
 /** A small thing for the garden, built as the island's own are (see build), about its middle. */
 export function propBuild(ref: PropRef, tint?: string): Build {
   const b = new Builder(ref.length * 97 + ref.charCodeAt(0));
+  b.trackPrimitives = isBreakableDecor(ref);
   switch (ref) {
     case 'lantern':
       lantern(b, [0, 0, 0], { kind: 'stone' });
@@ -384,7 +386,7 @@ export function DecorLayer({ items, flags, gifts, own, character, selectedId, ph
         }
         return (
           shown && (
-            <group key={item.id} position={[item.x, ground(item.x, item.z), item.z]} rotation={[0, item.turn, 0]} scale={item.scale ?? 1} userData={{ decorId: item.id }}>
+            <group key={item.id} position={[item.x, ground(item.x, item.z), item.z]} rotation={[0, item.turn, 0]} scale={item.scale ?? 1} userData={{ decorId: item.id, decorRef: item.kind === 'prop' ? item.ref : undefined }}>
               {shown}
               {/* Stones are drawn entirely as shader instances, which the scene's solid-mesh picker passes through. */}
               {item.kind === 'prop' && PICKED_BY[item.ref] && <mesh position={PICKED_BY[item.ref]!.at} scale={PICKED_BY[item.ref]!.size}>

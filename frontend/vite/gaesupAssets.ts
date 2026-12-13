@@ -1,4 +1,5 @@
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, createReadStream, existsSync, statSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { extname, join, normalize, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +34,16 @@ export function gaesupAssets(): Plugin {
     async writeBundle() {
       const out = resolve(config.root, config.build.outDir);
       await cp(config.publicDir, out, { recursive: true, filter: path => !/\.gl(?:b|tf)$/i.test(path) });
+      // The island only needs the original GLB material maps. Geometry
+      // stays in the lab, including the tank. Verify the exact shipped bytes.
+      const dir=join(config.root,'src/saju/scene/coast');
+      const manifest=JSON.parse(readFileSync(join(dir,'integrity.json'),'utf8'));
+      const maps=Object.entries(manifest.maps);
+      if(maps.length!==24) throw new Error('Missing island textures');
+      for (const [name,digest] of [...maps,['coast.js',manifest.bundle]]){
+        const path=name==='coast.js'?join(dir,name):join(out,'assets/glb',name);
+        if(createHash('sha256').update(readFileSync(path)).digest('hex')!==digest)throw new Error('Island material hash mismatch '+name);
+      }
       for (const dir of assets) {
         await cp(join(root, dir), join(out, dir), { recursive: true, force: false, filter: p => shipped(relative(root, p)) });
       }

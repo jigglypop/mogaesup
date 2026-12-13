@@ -187,7 +187,9 @@ describe('integer effect trajectories',()=>{
     for(const j of rows(dry,Particle.Grain)){
       const k=j*8;
       const run=Math.max(0,22528-Math.max(Math.abs(dry.drawData[k]!),Math.abs(dry.drawData[k+2]!)));
-      const height=dry.drawData[k+1]!-1100;
+      // Fine dry ejecta use a 112-unit contact offset. Water retains 1100.
+      const height=dry.drawData[k+1]!-112;
+      expect(height).toBe(Math.trunc(run*740/65535));
       expect(height).toBeGreaterThanOrEqual(0);
       expect(height*65535).toBeLessThanOrEqual(run*38000);
     }

@@ -1,10 +1,12 @@
-import { useMemo } from 'react';
+import { useContext, useMemo } from 'react';
+import { WalkerGroundingContext } from './walkerGround';
+import { charcoal } from './yard';
 
 import type { ElementPiece } from '../elementalDecor';
 import { jar } from './arch';
 import { Builder, type Build, type V3 } from './build';
 import { Built } from './Built';
-import { lilies, pine, toned, tree } from './plants';
+import { lilies, toned } from './plants';
 
 const base: V3 = [0, 0, 0];
 const flat: V3 = [Math.PI / 2, 0, 0];
@@ -23,19 +25,67 @@ function post(b: Builder, x: number, height: number, color: string) {
   b.box([0.13, height, 0.13], [x, height / 2, 0], color, { surface: 'wood' });
 }
 
+/** Small training trees. The canopy grows from each branch endpoint and
+ * each fruit hangs below a real twig rather than the edge of a sphere. */
+function trainedTree(b: Builder, plum: boolean) {
+  const bark=plum?'#724936':'#79553c';
+  const path: V3[]=[[0,.29,0],[-.067,.48,.045],[.048,.73,.027],[-.064,.966,0],[.052,1.24,-.019],[.014,1.46,0]];
+  b.limb(path,[.105,.079,.064,.056,.04,.017],bark,{sides:9});
+  for (let k=0;k<4;k++){
+    const a=.75+k*Math.PI*.5;
+    b.limb([path[0]!,[.157*Math.cos(a),.325,.16*Math.sin(a)]],[.061,.019],bark,{sides:6});
+  }
+  const cushions:V3[]=plum?[[.39,.94,.07],[-.36,1.08,.19],[-.19,1.22,-.29],[.218,1.34,.224],[-.05,1.56,-.012]]:
+    [[.461,.848,-.077],[-.376,1.04,.067],[.12,1.145,.284],[.277,1.295,-.13],[.013,1.51,-.028]];
+  for(const [i,at] of cushions.entries()){
+    const root=path[Math.min(i+1,4)]!;
+    b.limb([root,[at[0]*.79,at[1]-.125,at[2]*.86],at],[.043,.028,.012],bark,{sides:6});
+    const radius=(i===4?.31:.265)*(plum?1:1.13);
+    const dye=plum?['#739953','#99b365','#aec879']:['#427967','#5f9465','#88ad6d'];
+    b.ball(radius,at,dye[0]!,{detail:12,scale:[1,plum?.66:.38,.95]});
+    for(let n=0;n<6;n++){
+      const a=2.399*n+.73*i, f=radius*(.43+.065*n);
+      const x=at[0]+Math.cos(a)*f, z=at[2]+Math.sin(a)*f;
+      const y=at[1]+radius*(.38-.064*n);
+      b.ball(radius*(.47+.075*(n%3)),[x,y,z],dye[n<2?2:1]!,
+        {detail:8,scale:[1,plum?.71:.46,.91]},[.05,-a,.08]);
+      if (!plum || n === 0) continue;
+      // Form the blossom plane on the outside of the lobe. The same radial
+      // normal anchors the upper petals, stem and the fruit hanging below.
+      const dx = Math.cos(a), dz = Math.sin(a);
+      const size = radius * (.47 + .075 * (n % 3));
+      if (n === 4 || (n === 2 && i % 2 === 0)) {
+        const fx = x + size * dx, fz = z + size * dz;
+        const fy = y - size * .92;
+        b.limb([[x,y,z], [fx,fy+.034,fz]], [.013,.007], bark, {sides:5});
+        b.ball(.061,[fx,fy,fz],'#d3473d',{detail:10,scale:[1,1.07,1]});
+        b.ball(.041,[fx+.024*dx,fy+.058,fz+.024*dz],'#729444',
+          {detail:8,scale:[1.34,.38,.68]},[.2,-a,.34]);
+      } else if (n % 2) {
+        const cx=x+.88*size*dx, cy=y+.37*size, cz=z+.88*size*dz;
+        for (let petal=0;petal<5;petal++) {
+          const t=petal*Math.PI*.4+a, u=.035*Math.cos(t), v=.035*Math.sin(t);
+          b.ball(.029,[cx-dz*u-.46*dx*v,cy+.89*v,cz+dx*u-.46*dz*v],
+            petal%2?'#fff1de':'#ffa5a4',{detail:6,scale:[.67,1,1]},[0,-a,0]);
+        }
+        b.ball(.018,[cx+.015*dx,cy+.009,cz+.015*dz],'#ffd175',{detail:6});
+      }
+    }
+  }
+}
+
 /** The inventory illustrations are translated into geometry so each object can be turned and lit in the garden. */
-export function buildOrnament(piece: ElementPiece, dye?: string): Build {
+export function buildOrnament(piece: ElementPiece, dye?: string, liveFire = false): Build {
   const b = new Builder(731 + piece.ref.charCodeAt(0));
   const c = dye ?? accent[piece.element];
   switch (piece.ref) {
     case 'pine-bonsai':
       basin(b, c);
-      pine(b, [0, 0.32, 0], { height: 1.45, spread: 1.45, needles: ['#496a40', '#607e45', '#839855'] });
+      trainedTree(b, false);
       break;
     case 'plum-planter':
       basin(b, c);
-      tree(b, [0, 0.32, 0], { height: 1.45, spread: 1.25, bark: '#6f4835', leaves: ['#81935e','#6f8449'], density: 0.45,
-        blooms: { colors: ['#fff0db','#eaa4a2'], share: 0.8, size: 0.09 }, fruit: '#ae4140' });
+      trainedTree(b, true);
       break;
     case 'bamboo-wheel':
       for (const x of [-0.53, 0.53]) post(b, x, 1.5, '#806043');
@@ -64,7 +114,11 @@ export function buildOrnament(piece: ElementPiece, dye?: string): Build {
       for (const x of [-0.25, 0.25]) for (const z of [-0.21, 0.21]) b.cyl(0.08, 0.3, [x, 0.15, z], '#84563c', metal);
       b.cyl(0.27, 0.33, [0, 0.39, 0], dye ?? '#ad744e', { top: 0.48, ...metal });
       b.ring(0.46, 0.045, [0, 0.56, 0], '#dca36e', metal, flat);
-      for (const x of [-0.22, 0, 0.22]) b.limb([[x, 0.55, 0], [x + 0.05, 0.76, 0.04], [x - 0.035, x === 0 ? 1.17 : 0.97, 0]], [0.11, 0.08, 0.001], '#ffbe57', { glow: '#ff982e', power: 1.25 });
+      if (liveFire) {
+        charcoal(b,.564,.408);
+      } else {
+        for (const x of [-0.22, 0, 0.22]) b.limb([[x, 0.55, 0], [x + 0.05, 0.76, 0.04], [x - 0.035, x === 0 ? 1.17 : 0.97, 0]], [0.11, 0.08, 0.001], '#ffbe57', { glow: '#ff982e', power: 1.25 });
+      }
       break;
     case 'vermilion-lamp':
       post(b, -0.34, 1.7, c);
@@ -138,6 +192,10 @@ export function buildOrnament(piece: ElementPiece, dye?: string): Build {
 }
 
 export function ElementOrnament({ piece, color }: { piece: ElementPiece; color?: string }) {
-  const build = useMemo(() => buildOrnament(piece, color), [piece, color]);
-  return <Built build={build} origin={base} />;
+  const liveFire = useContext(WalkerGroundingContext) && piece.ref === 'copper-brazier';
+  const build = useMemo(() => buildOrnament(piece, color, liveFire), [piece, color, liveFire]);
+  return <>
+    <Built build={build} origin={base} />
+    {liveFire && <group position={[0, 0.565, 0]} userData={{ flameScale: 0.53 }} />}
+  </>;
 }

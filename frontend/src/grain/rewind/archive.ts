@@ -16,9 +16,11 @@ const EMPTY = new Int32Array();
 const second = (t:number) => t - t % HZ;
 const minimum = (a:number,b:number) => a < b ? a : b;
 
-// Each key is self-contained. Zero runs use marker zero and an unsigned
-// length, all other words use signed zigzag LEB128, including INT_MIN.
-function compress(words:Int32Array) {
+// Keys reference only the immutable birth pose and their absolute frame.
+// Storing signed differences makes static coordinates, unit rotations and
+// the normal clock increment all zero, without chaining adjacent keys.
+function compress(words:Int32Array,initial:Int32Array,frame:number) {
+  const base=(i:number)=>i===initial.length?frame:(initial[i]??0);
   const bytes:number[] = [];
   function put(n:number) {
     n >>>= 0;
@@ -26,18 +28,19 @@ function compress(words:Int32Array) {
     bytes.push(n);
   }
   for (let i=0;i<words.length;) {
-    const v=words[i++]!;
+    const v=(words[i]!-base(i))|0;
+    i++;
     if (v) put((v<<1) ^ (v>>31));
     else {
       const start=i-1;
-      while (i<words.length && !words[i]) i++;
+      while (i<words.length && words[i]===base(i)) i++;
       put(0); put(i-start);
     }
   }
   return Uint8Array.from(bytes);
 }
 
-function expand(bytes:Uint8Array,words:Int32Array) {
+function expand(bytes:Uint8Array,words:Int32Array,initial:Int32Array,frame:number) {
   let i=0;
   function read() {
     let n=0;
@@ -48,11 +51,13 @@ function expand(bytes:Uint8Array,words:Int32Array) {
     }
     throw Error('Invalid time key');
   }
-  words.fill(0);
+  words.set(initial);
+  words[initial.length]=frame;
+  words.fill(0,initial.length+1);
   for(let j=0;j<words.length;) {
     const value=read();
     if (!value) j+=read();
-    else words[j++]=(value>>>1) ^ -(value&1);
+    else {words[j]=words[j]!+((value>>>1) ^ -(value&1));j++;}
   }
 }
 
@@ -60,12 +65,12 @@ function expand(bytes:Uint8Array,words:Int32Array) {
 // fits in the low six bits of lane zero. The remaining lanes are a type-
 // specific index or mask and four signed parameters. There are no pointers
 // to mutable state or variable-length events in this stream.
-const CORRECTION=0, IMPULSE=1, SPLASH=2, MATERIAL=3, BOUNDARY=4;
+const CORRECTION=0, IMPULSE=1, SPLASH=2, MATERIAL=3, BOUNDARY=4, HOLD=5, CONTACT_SPLASH=6;
 type Material = Readonly<MaterialGrain>;
 class Page {
   events = EMPTY;
   end = 0;
-  constructor(readonly at:number,readonly key:Uint8Array,readonly grain:Material) {}
+  constructor(readonly at:number,readonly key:Uint8Array,readonly grain:Material,readonly held:boolean) {}
   add(phase:number,kind:number,group:number,index:number,a:number,b:number,c:number,d:number) {
     const i=this.end;
     if(i===this.events.length) {
@@ -80,7 +85,7 @@ class Page {
   }
   finish() { if(this.events.length!==this.end) this.events=this.events.slice(0,this.end); }
   prefix(phase:number) {
-    const copy=new Page(this.at,this.key,this.grain);
+    const copy=new Page(this.at,this.key,this.grain,this.held);
     let i=0;
     while(i<this.end && (this.events[i]!&63)<=phase)i+=STRIDE;
     copy.events=this.events.slice(0,i);copy.end=i;
@@ -97,6 +102,7 @@ class Machine {
   readonly size:number;
   readonly linear:boolean;
   grain:Material;
+  held=false;
   constructor(owner:TimeEntity) {
     this.size=owner.state.length;
     this.words=new Int32Array(this.size+5);
@@ -111,6 +117,7 @@ class Machine {
     }) as TimeEntity;
   }
   advance() {
+    if(this.held)return;
     const b=this.body,s=this.words,n=this.size;
     s[n]=s[n]!+1;
     if(this.linear) {
@@ -135,7 +142,7 @@ class Machine {
     }
   }
   input(kind:number,index:number,x:number,y:number,z:number) {
-    if(kind===SPLASH) disturb(this.body,index,x);
+    if(kind===SPLASH || kind===CONTACT_SPLASH) disturb(this.body,index,x);
     if(kind===IMPULSE) {
       const s=this.words;
       s[S.VX]=sat(s[S.VX]!+x);s[S.VY]=sat(s[S.VY]!+y);s[S.VZ]=sat(s[S.VZ]!+z);
@@ -168,12 +175,19 @@ class Machine {
     let advanced=false;
     while(cursor<page.end && (v[cursor]!&63)===phase) {
       const code=v[cursor]!, kind=(code>>>6)&15;
+      // Contacts sampled after the water solve still belong to this tick.
+      // Advance before that impulse (or its material row), exactly once.
+      if(!advanced && (kind===CORRECTION || kind===CONTACT_SPLASH || (kind===MATERIAL && (code>>>10)))) {
+        this.advance();
+        advanced=true;
+      }
       if(kind===CORRECTION || kind===BOUNDARY) {
-        if(kind===CORRECTION && !advanced){this.advance();advanced=true;}
         const base=(code>>>10)<<5;
         let lane=cursor+2;
         for(let bits=v[cursor+1]!;bits;bits&=bits-1)
           this.correct(base+31-Math.clz32(bits&-bits),v[lane++]!);
+      } else if(kind===HOLD) {
+        this.held=!!v[cursor+1];
       } else if(kind===MATERIAL) {
         const raw=new Uint32Array(8);
         raw.set(v.subarray(cursor+2,cursor+6));cursor+=STRIDE;
@@ -202,8 +216,18 @@ export function blankMemory():ArchiveMemory {
 class Archive {
   private readonly live:Machine;
   private reader?:Machine;
+  private scanPage?:Page;
+  private scanAt=-2;
+  private scanEvent=0;
   private isolatedWater=false;
+  private advanced=false;
   private readonly hot:Int32Array;
+  // Dense grids benefit from one contiguous copy. Most actor frames only
+  // change position and clip phase. Allocate each such lane on first use
+  // and address its 601 entries directly; no scan through earlier ticks.
+  private readonly lanes?:(Int32Array|undefined)[];
+  private readonly active?:Uint16Array;
+  private activeCount=0;
   private readonly pages:(Page|undefined)[];
   private readonly initial:Int32Array;
   private hotStart:number;
@@ -217,7 +241,11 @@ class Archive {
     this.initial=initial??owner.state.slice();
     this.pages=new Array(div(capacity+HZ-1,HZ)+1);
     this.idleThrough=this.hotStart=frame;
-    this.hot=new Int32Array(HOT*(this.initial.length+1));
+    if(owner.kind!=='fluid') {
+      this.lanes=new Array(this.initial.length);
+      this.active=new Uint16Array(this.initial.length);
+    }
+    this.hot=new Int32Array(this.lanes?HOT:HOT*(this.initial.length+1));
     const start=second(frame);
     this.live.words[this.initial.length]=start;
     this.page=this.key(start);
@@ -228,22 +256,53 @@ class Archive {
   get clock(){return this.live.words[this.initial.length]!;}
   private index(frame:number) {return div(frame,HZ)%this.pages.length;}
   private key(frame:number) {
-    const page=new Page(frame,compress(this.live.words),this.live.grain);
+    const page=new Page(frame,compress(this.live.words,this.initial,frame),this.live.grain,this.live.held);
     this.pages[this.index(frame)]=page;
     return page;
   }
+  // Incoming writes call touch in set and curve commits. Allocate once at
+  // the first changed word and initialize its older slots from the birth
+  // pose. Subsequent cache writes only touch the few active channels.
+  touch(index:number) {
+    if(this.lanes && !this.lanes[index]) {
+      this.lanes[index]=new Int32Array(HOT).fill(this.initial[index]!);
+      this.active![this.activeCount++]=index;
+    }
+  }
+  touchCurves(mask:number) {
+    // Prescribed channels advance directly by exact carry, bypassing set.
+    if(mask&1){this.touch(S.DEFORM);this.touch(S.MORPH_PHASE);this.touch(S.MORPH_LEFT);}
+    if(mask&2){this.touch(S.DAMAGE);this.touch(S.DAMAGE_PHASE);this.touch(S.DAMAGE_LEFT);}
+  }
   private cache(frame:number,source:Machine) {
-    const count=this.initial.length+1;
-    this.hot.set(source.words.subarray(0,count),(frame%HOT)*count);
+    const n=this.initial.length,slot=frame%HOT;
+    if(!this.lanes) {
+      this.hot.set(source.words.subarray(0,n+1),slot*(n+1));
+      return;
+    }
+    this.hot[slot]=source.words[n]!;
+    for(let i=0;i<this.activeCount;i++) {
+      const lane=this.active![i]!;
+      this.lanes[lane]![slot]=source.words[lane]!;
+    }
   }
   fork() {
     const other=new Archive(this.owner,this.capacity,this.frame,this.initial);
     other.floor=this.floor;
     other.hot.set(this.hot);
+    if(this.lanes && other.lanes) {
+      other.active!.set(this.active!);
+      other.activeCount=this.activeCount;
+      for(let i=0;i<this.activeCount;i++) {
+        const lane=this.active![i]!;
+        other.lanes[lane]=this.lanes[lane]!.slice();
+      }
+    }
     other.hotStart=this.hotStart;
     other.idleThrough=this.idleThrough;
     other.live.words.set(this.live.words);
     other.live.grain=this.live.grain;
+    other.live.held=this.live.held;
     // Completed seconds are immutable. Only the active tail is copied.
     for(let i=0;i<this.pages.length;i++)other.pages[i]=this.pages[i];
     other.page=this.page.prefix(this.frame%HZ);
@@ -252,33 +311,56 @@ class Archive {
   }
   input(kind:number,index:number,x:number,y:number,z:number) {
     const phase=(this.frame+1)%HZ;
+    // Particle launch can depend on the material active at the impact,
+    // before a further table edit or the end of this same fixed tick.
+    const contact=kind===CONTACT_SPLASH;
+    if(contact && !this.isolatedWater && !this.advanced) {
+      this.live.advance();
+      this.advanced=true;
+    }
+    this.syncMaterial(phase,contact);
     if(phase)this.page.add(phase,kind,0,index,x,y,z,0);
-    this.live.input(kind,index,x,y,z);
+    if(!contact || !this.isolatedWater)this.live.input(kind,index,x,y,z);
   }
   // The isolated cove will run its own integer stencil once on this tick.
   // Capture only the impulses delivered across its boundary. Replay runs
   // that same stencil, avoiding a second full simulation while recording.
-  beforeWater(state:Int32Array) {
+  beforeWater(state:Int32Array,isolated:boolean) {
     const phase=(this.frame+1)%HZ;
+    this.syncHold(phase,false);
+    this.syncMaterial(phase);
     if(phase)this.live.reconcile(state,this.clock,this.page,phase,BOUNDARY);
-    this.isolatedWater=true;
+    this.isolatedWater=isolated;
   }
-  append(state:Int32Array,clock:number) {
-    const phase=++this.frame%HZ;
+  private syncMaterial(phase:number,afterStep=false) {
     const m=this.owner.grain;
     if(this.live.grain!==m) {
       if(phase) {
         const v=packMaterial(m);
-        for(let i=0;i<8;i+=4)this.page.add(phase,MATERIAL,0,i,v[i]!,v[i+1]!,v[i+2]!,v[i+3]!);
+        for(let i=0;i<8;i+=4)this.page.add(phase,MATERIAL,Number(afterStep),i,v[i]!,v[i+1]!,v[i+2]!,v[i+3]!);
       }
       this.live.grain=m;
     }
+  }
+  private syncHold(phase:number,held:boolean) {
+    // A frozen cove is a stationary boundary for the world. Journal a
+    // single transition, not fictitious corrections for every liquid lane.
+    if(this.live.held!==held) {
+      this.live.held=held;
+      if(phase)this.page.add(phase,HOLD,0,Number(held),0,0,0,0);
+    }
+  }
+  append(state:Int32Array,clock:number,held=false) {
+    const phase=++this.frame%HZ;
+    this.syncMaterial(phase,this.advanced||this.isolatedWater);
+    this.syncHold(phase,held);
     if(this.isolatedWater) {
       this.live.words.set(state);
       this.live.words[this.initial.length]=clock;
       this.isolatedWater=false;
     } else {
-      this.live.advance();
+      if(!this.advanced)this.live.advance();
+      this.advanced=false;
       this.live.reconcile(state,clock,phase?this.page:undefined,phase);
     }
     if(!phase) {
@@ -311,6 +393,7 @@ class Archive {
     if(!page || page.at!==start) {
       // Before the entity's first change the immutable initial pose is
       // the key for every idle second. No allocation for static scenery.
+      machine.held=false;
       machine.words.fill(0);
       machine.words.set(this.initial);
       for(let t=cacheFrom<0?frame:Math.max(start,cacheFrom);t<=frame;t++){
@@ -319,13 +402,29 @@ class Archive {
       }
       return;
     }
+    // Sequential playback of a coupled liquid page already has the exact
+    // preceding state in the private decoder. Never reuse the visible state,
+    // skip an event, or continue across a key boundary or changed page.
+    const sequential=this.owner.liquid && machine===this.reader;
+    if(sequential && this.scanPage===page && this.scanAt+1===frame) {
+      this.scanEvent=machine.forward(page,frame-start,this.scanEvent);
+      this.scanAt=frame;
+      this.lastReplay=1;
+      return;
+    }
     machine.grain=page.grain;
-    expand(page.key,machine.words);
+    machine.held=page.held;
+    expand(page.key,machine.words,this.initial,page.at);
     if(cacheFrom>=0 && start>=cacheFrom)this.cache(start,machine);
     let cursor=0;
     for(let i=1;i<=frame-start;i++){
       cursor=machine.forward(page,i,cursor);
       if(cacheFrom>=0 && start+i>=cacheFrom)this.cache(start+i,machine);
+    }
+    if(sequential) {
+      this.scanPage=page;
+      this.scanAt=frame;
+      this.scanEvent=cursor;
     }
   }
   read(age:number,state:Int32Array) {
@@ -333,9 +432,18 @@ class Archive {
     if(frame<this.idleThrough) {state.set(this.initial);this.lastReplay=0;return frame;}
     if(frame>=this.hotStart) {
       const n=this.initial.length;
-      const offset=(frame%HOT)*(n+1);
-      state.set(this.hot.subarray(offset,offset+n));
+      const slot=frame%HOT;
       this.lastReplay=0;
+      if(this.lanes) {
+        state.set(this.initial);
+        for(let i=0;i<this.activeCount;i++){
+          const lane=this.active![i]!;
+          state[lane]=this.lanes[lane]![slot]!;
+        }
+        return this.hot[slot]!;
+      }
+      const offset=slot*(n+1);
+      state.set(this.hot.subarray(offset,offset+n));
       return this.hot[offset+n]!;
     }
     const machine=this.reader??=new Machine(this.owner);
@@ -346,6 +454,7 @@ class Archive {
   truncate(age:number) {
     if(!age)return;
     const frame=this.frame-clamp(age,0,this.available);
+    this.scanPage=undefined;
     // Refill the displaced section of the direct address cache once at the
     // branch. Subsequent arbitrary seeks within ten seconds are O(1) in age.
     const first=Math.max(this.floor,frame-HOT_TICKS);
@@ -371,9 +480,14 @@ class Archive {
   }
   measure(m:ArchiveMemory,seen:Set<object>) {
     m.hotBytes+=this.hot.byteLength;
+    if(this.lanes) {
+      m.indexBytes+=this.lanes.length*8+this.active!.byteLength+4;
+      for(const lane of this.lanes)m.hotBytes+=lane?.byteLength??0;
+    }
     m.indexBytes+=this.pages.length*8;
     m.stagingBytes+=this.live.words.byteLength+this.live.body.acceleration.byteLength;
     if(this.reader)m.stagingBytes+=this.reader.words.byteLength+this.reader.body.acceleration.byteLength;
+    if(this.owner.liquid && this.reader)m.indexBytes+=16;
     if(!seen.has(this.initial)){seen.add(this.initial);m.stagingBytes+=this.initial.byteLength;}
     for(const page of this.pages) {
       if(!page || seen.has(page))continue;
@@ -386,7 +500,7 @@ class Archive {
       m.events+=div(page.end,STRIDE);
       m.eventBytes+=page.end*4;
       m.storageBytes+=page.events.byteLength;
-      m.indexBytes+=8; // integer timestamp and used event words
+      m.indexBytes+=9; // integer timestamp, used event words and hold flag
     }
   }
 }
@@ -399,6 +513,7 @@ export class HourRing {
   private globalClock?:number;
   private localStamp?:number;
   private pendingWrite=false;
+  private waterStep=false;
   constructor(private readonly owner:TimeEntity,readonly capacity:number) {}
   get state(){return this.owner.state;}
   private activate(){return this.archive??=new Archive(this.owner,this.capacity,this.frames);}
@@ -414,7 +529,11 @@ export class HourRing {
     if(this.cursor)throw Error('Cannot write to held entity');
     if(natural(i)>=this.state.length)throw RangeError('Invalid state word');
     if(this.state[i]===word(v))return;
-    this.activate();
+    const local=this.activate();
+    if(this.owner.kind!=='fluid'){
+      local.touch(i);
+      this.global?.touch(i);
+    }
     this.pendingWrite=true;
     this.state[i]=v;
   }
@@ -423,9 +542,12 @@ export class HourRing {
     this.global?.replaceHead(this.state);
     this.pendingWrite=false;
   }
-  beforeWater() {
-    this.archive?.beforeWater(this.state);
-    this.global?.beforeWater(this.state);
+  beforeWater(isolated=true) {
+    // All swept wakes have arrived. Subsequent splashes come from the
+    // contact callback after finishFluid and before the end-of-tick commit.
+    this.waterStep=true;
+    this.archive?.beforeWater(this.state,isolated);
+    this.global?.beforeWater(this.state,isolated);
   }
   impulse(x:number,y:number,z:number) {
     if(!(x||y||z))return;
@@ -435,15 +557,21 @@ export class HourRing {
   }
   splash(i:number,v:number) {
     this.pendingWrite=true;
-    this.activate().input(SPLASH,i,v,0,0);
-    this.global?.input(SPLASH,i,v,0,0);
+    const kind=this.waterStep?CONTACT_SPLASH:SPLASH;
+    this.activate().input(kind,i,v,0,0);
+    this.global?.input(kind,i,v,0,0);
   }
-  commit(_mask=0) {
+  commit(mask=0) {
     if(this.cursor)throw Error('Cannot commit in the past');
+    if(mask) {
+      this.archive?.touchCurves(mask);
+      this.global?.touchCurves(mask);
+    }
     const clock=this.localClock+1;
     this.frames++;
     this.archive?.append(this.state,clock);
     this.global?.append(this.state,clock);
+    this.waterStep=false;
     this.pendingWrite=false;
   }
   idle(count:number) {
@@ -462,7 +590,7 @@ export class HourRing {
     // While one clock is scrubbed, the other keeps the actual pose seen
     // by the forward world. Fork only bodies whose clocks diverge.
     const global=this.global??=this.activate().fork();
-    global.append(this.state,this.localClock);
+    global.append(this.state,this.localClock,true);
   }
   branch() {
     if(this.cursor) {

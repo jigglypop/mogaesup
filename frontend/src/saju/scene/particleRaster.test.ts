@@ -109,3 +109,15 @@ it('generates snow without row traffic and restores the tick, camera and wind ac
   expect(buffers).toHaveLength(2);
   expect(pipelines).toHaveLength(2);
 });
+
+it('does not allocate a draw or upload for retired and unknown particle kinds',()=>{
+  const {draw,effects,calls,uploads,axes}=fixture();
+  effects.count=3;
+  effects.drawData[3]=1;
+  effects.drawData[11]=0;
+  effects.drawData[19]=99;
+  draw();
+  expect(calls).not.toHaveBeenCalled();
+  expect(uploads).toHaveLength(0);
+  expect(axes).toHaveLength(0);
+});

@@ -46,6 +46,10 @@ fn flux(a:i32,b:vec4i,limit:i32,delta:i32)->i32{
   return sign(diff)*min((excess+7)/8,max(stock,0)/4);
 }
 fn triangle(t:i32)->i32{return 128-abs((t&511)-256);}
+fn breeze(t:i32)->i32{let q=triangle(t);return (q*(49152-q*q)+16384)>>15u;}
+fn canopyWave(p:vec2i,t:i32)->i32{
+  return (3*breeze(11*p.x+17*p.y+t*2)+breeze(23*p.x-13*p.y+t)+2)>>2u;
+}
 @compute @workgroup_size(8,8)
 fn integrate(@builtin(global_invocation_id) idx:vec3u){
   let p=vec2i(idx.xy);
@@ -62,7 +66,7 @@ fn integrate(@builtin(global_invocation_id) idx:vec3u){
   let flags=(m.mechanical.x>>4u)&4095u;
   let e=inputs[0];
   // A time-varying integer pressure source is enabled on the island only.
-  var pressure=rnd(triangle(p.x*13+p.y*21+e.x*5)*e.y,128);
+  var pressure=rnd(canopyWave(p,e.x)*e.y,128);
   let impulse=loadAt(p);
   pressure=clamp(pressure+impulse,-4096,4096);
   let velocity=a.y;
@@ -108,7 +112,7 @@ fn fields(p:vec2i,load:i32,lag:i32)->vec4i{
   let e=inputs[0];
   let t=e.x-lag;
   if(t<=0){return vec4i(0);}
-  var gust=load+rnd(triangle(13*p.x+21*p.y+t*5)*e.y,128);
+  var gust=load+rnd(canopyWave(p,t)*e.y,128);
   var ripple=rnd(triangle(17*p.x+5*p.y+t*3)*e.z,128)*32;
   var bed=load;
   var body=load;

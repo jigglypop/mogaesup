@@ -14,6 +14,7 @@ import type { BufferGeometry } from 'thousand/scene';
 
 import type { DecorFlag, DecorItem, Terrain, TerrainBlock, TerrainCell } from '../../api/types';
 import {
+  WMAT_GRASS,
   INST_FLAG_DYNAMIC,
   INST_FLAG_INST_COLOR,
   INST_FLAG_ROTATED,
@@ -29,7 +30,9 @@ import {
   type TlasInstanceDesc,
 } from 'thousand/eye';
 import type { CeOpticsWorldEngine, CustomWorldSceneInput } from 'thousand/eye';
-import { buildings, collectBuilding, HOUSE_ROW, takeHouseRows, type BuildingGroup } from '../../grain/rewind/buildingLayout';
+import { structuralCells, type PartOwner } from '../../grain/rewind/buildingGeometry';
+import type { Masonry } from './build';
+import { buildings, collectBuilding, structureOf, type BuildingGroup } from '../../grain/rewind/buildingLayout';
 import { POS_SCALE, UNIT_Q14, type BlasEntry } from 'thousand/eye';
 import type { ChristmasTree } from '../christmas';
 import { bridgeSpan } from '../village';
@@ -47,10 +50,11 @@ import {
 import { giftsBuild, treeBuild } from './christmasBuild';
 import type { Coast } from './estate/coast';
 import { estateParts } from './estate/draw';
-import { CARE_YARD } from './estate/layout';
+import { CARE_YARD, type EstatePond } from './estate/layout';
 import { paintedGround } from './estate/painted';
 import { raisedGround } from './estate/raised';
 import { EstateSite } from './estate/site';
+import { beachStone, buildStrand } from './estate/strand';
 import { estateHomeOf, landingsOf, lawnOf, TERRAIN_GROUND } from './estateHome';
 import {
   buildFlagIsland,
@@ -63,10 +67,13 @@ import { buildHarbor } from './harbor';
 import { buildHome, buildHouse, buildLot, GUARDIAN_AT, HOUSE } from './homes';
 import { WATER_LEVEL } from './waterLevel';
 import { villageShoreField, villageShores } from './ocean/villageShore';
-import { noise3, rng } from './noise';
+import { noise3 } from './noise';
+import { leafSpray } from './nativeFoliage';
+import { collectFire, placeFire, type FireSource } from './fireSources';
+import { autumnMaple } from './autumnMaple';
 import { drawWorldGableCourses } from './roofFeatures';
 import { fillCrownInteriors } from './worldCrowns';
-import { coveredByDecor, getHabitatBlases, habitatModel, useWorldTrees, withWadingCove, worldConifer, worldHabitat, type HabitatInstance } from './worldHabitat';
+import { coveredByDecor, getHabitatBlases, habitatModel, mapleSites, useWorldTrees, withWadingCove, worldConifer, worldHabitat, type HabitatInstance } from './worldHabitat';
 import { cruisePose, HOME_BEACH } from './surfBeach';
 import { ISLANDS } from './terrain';
 import type { StageBridge, StageHome } from './Stage';
@@ -133,12 +140,40 @@ export function worldSceneKey(input: MogaesupSceneInput): string {
   ]);
 }
 
-type DecorGrass = {
+// Metres and TLAS slots, with the same mutable visibility as the interaction
+// layer. Only the owner's actual instances belong in the island feature list.
+export type NativeHabitatSlot = {
   readonly index: number;
-  readonly plant: HabitatInstance;
+  readonly form: HabitatInstance['form'] | SprigKind | 'maple';
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly scale: number;
+  readonly yaw: number;
   readonly pose: TlasInstanceDesc;
   hidden: boolean;
 };
+
+type DecorGrass = NativeHabitatSlot & { readonly plant: HabitatInstance };
+type Crown = NativeHabitatSlot & { readonly sprig?: boolean };
+
+export type NativeHabitat = {
+  readonly fires?: readonly FireSource[];
+  readonly grass: readonly NativeHabitatSlot[];
+  readonly rocks: readonly NativeHabitatSlot[];
+  readonly trees: readonly NativeHabitatSlot[];
+  readonly maple?: NativeHabitatSlot;
+  readonly pond?: EstatePond & { y: number };
+  readonly beach?: { x: number; y: number; z: number; bearing: number; grid: Float32Array };
+};
+
+function habitatSlot(index: number, pose: TlasInstanceDesc, form: NativeHabitatSlot['form'], hidden = false): NativeHabitatSlot {
+  return {
+    index, pose, form, hidden,
+    x: pose.tx / POS_SCALE, y: pose.ty / POS_SCALE, z: pose.tz / POS_SCALE,
+    scale: (pose.scaleQ10 ?? POS_SCALE) / POS_SCALE, yaw: gearAtan2(pose.rotQ14[2], pose.rotQ14[8]),
+  };
+}
 
 // Park a covered tuft below the turf. Its slot, yaw and scale stay valid for restoring it.
 const HIDDEN_GRASS_Y = -2 * POS_SCALE;
@@ -154,9 +189,9 @@ export function syncDecorGrass(engine: Pick<CeOpticsWorldEngine, 'setDynamicInst
 }
 
 export interface BuiltMogaesupScene {
-  readonly scene: CustomWorldSceneInput;
+  readonly scene: CustomWorldSceneInput & { nativeHabitat: NativeHabitat };
   readonly grass: readonly DecorGrass[];
-  readonly crowns?: readonly (Omit<DecorGrass, 'plant'> & {readonly sprig?: boolean})[];
+  readonly crowns?: readonly Crown[];
   readonly petInstIdx: number;
   readonly petBasePos: [number, number, number];
   readonly guardianInstIdx: number;
@@ -238,49 +273,6 @@ function buildPuffSprigBlas(
     mats[f] = matId;
   }
   return buildMortonBlasFromVertexColored(pos, norm, vcol, mats, triCount, true);
-}
-
-function buildLeafSpray(conifer: boolean): PackedMortonBlas {
-  const random = rng(conifer ? 0x733f : 0x138b);
-  // At village scale a whole sprig can be just a few pixels across. A
-  // pair of overlapping whorls reads as foliage at that size, with the
-  // individual folded blades still visible when zooming in.
-  const blades = conifer ? 6 : 7;
-  const count = blades * 2;
-  const pos = new Float32Array(count * 4 * 9);
-  const norm = new Float32Array(pos.length);
-  const shade = new Uint32Array(count * 4 * 3);
-  const materials = new Uint8Array(count * 4).fill(WMAT_MOGAESUP_FOLIAGE);
-  let index = 0;
-  for (let i = 0; i < count; i++) {
-    const upper = i >= blades;
-    const azimuth = ((i % blades) + (upper ? 0.5 : 0) + (random() - 0.5) * 0.24) * Math.PI * 2 / blades;
-    const dx = gearCos(azimuth), dz = gearSin(azimuth);
-    const reach = (upper ? 0.36 : 0.52) * (0.9 + random() * 0.19);
-    const width = reach * (conifer ? 0.29 : 0.37);
-    const y = upper ? 0.065 : -0.045;
-    const rise = (upper ? 0.14 : -0.08) + (random() - 0.5) * 0.105;
-    const tilt = conifer ? 0.72 : 1;
-    const root: V3 = [0, y * 0.44, 0];
-    const ridge: V3 = [dx * reach * 0.55, y + rise * 0.49 * tilt + width * 0.31, dz * reach * 0.55];
-    const tip: V3 = [dx * reach, y + rise * tilt, dz * reach];
-    const tint = (upper ? 1 : 0.91) + (random() - 0.5) * 0.09;
-    for (const face of [-1, 1]) {
-      const edge: V3 = [ridge[0] - dz * width * face, y + rise * 0.49 * tilt, ridge[2] + dx * width * face];
-      // Opposite sides share identical normals on the ridge and consistent winding.
-      const points = face < 0 ? [root, ridge, edge, edge, ridge, tip] : [root, edge, ridge, edge, tip, ridge];
-      for (const point of points) {
-        const fold = point === edge ? 0.28 * face : 0;
-        const nx = -dz * fold - dx * rise;
-        const nz = dx * fold - dz * rise;
-        const length = gearHypot(nx, 1, nz);
-        pos.set(point, index * 3);
-        norm.set([nx / length, 1 / length, nz / length], index * 3);
-        shade[index++] = Math.min(255, Math.round(tint * (point === root ? 194 : point === tip ? 249 : 226)));
-      }
-    }
-  }
-  return buildMortonBlasFromVertexColored(pos, norm, shade, materials, count * 4, true);
 }
 
 function buildBloomSprigBlas(): PackedMortonBlas {
@@ -375,8 +367,8 @@ let cachedSprigBlases: Record<SprigKind, PackedMortonBlas> | null = null;
 function getSprigBlases(): Record<SprigKind, PackedMortonBlas> {
   if (cachedSprigBlases) return cachedSprigBlases;
   cachedSprigBlases = {
-    leaf: buildLeafSpray(false),
-    needle: buildLeafSpray(true),
+    leaf: leafSpray(false, WMAT_MOGAESUP_FOLIAGE),
+    needle: leafSpray(true, WMAT_MOGAESUP_FOLIAGE),
     puff: buildPuffSprigBlas(11, 0.5, [1, 0.94, 1], 0.19, WMAT_MOGAESUP_FOLIAGE),
     rock: buildPuffSprigBlas(19, 0.50, [1.05, 0.85, 1.05], 0.34, WMAT_MOGAESUP_STONE, true),
     pebble: buildPuffSprigBlas(23, 0.46, [1.05, 0.72, 1.05], 0.24, WMAT_MOGAESUP_STONE, true),
@@ -472,7 +464,7 @@ interface TriAccumulator {
   norm: Float32Array;
   vcol: Uint32Array;
   mat: Uint8Array;
-  hasBuilding?: boolean;
+  owner?: PartOwner;
   count: number;
   cap: number;
 }
@@ -512,7 +504,7 @@ function appendBuiltMeshTriangles(
   terrainCells: Map<string, TriAccumulator>,
   solidCells: Map<string, TriAccumulator>,
   forceSingleCell: boolean,
-  building?: true | readonly [number, number],
+  bodies?: Map<Masonry, PartOwner>,
 ): void {
   const geom: BufferGeometry = mesh.geometry;
   const posAttr = geom.getAttribute('position');
@@ -526,7 +518,7 @@ function appendBuiltMeshTriangles(
 
   const { matId, extra8, overrideRgb } = classifyMeshLook(mesh.look);
   const isTerrain = matId === WMAT_MOGAESUP_TERRAIN;
-  const targetMap = isTerrain ? terrainCells : solidCells;
+  const cells = bodies && structuralCells(mesh,offset,bodies);
   // Both sides of a sandy bank have continuous vertex colour. Keep the
   // sloped bank in its spatial chunk but shade it with the shore material,
   // avoiding a step from rock cracks to sand along the grid-cell boundary.
@@ -553,15 +545,18 @@ function appendBuiltMeshTriangles(
     const cz = e1x * e2y - e1y * e2x;
     if (cx * cx + cy * cy + cz * cz < 1e-10) continue;
 
-    let key = '0,0';
-    if (!forceSingleCell) {
+    const part = cells?.get(t);
+    const targetMap = isTerrain && !part ? terrainCells : solidCells;
+    let key = part?.key ?? '0,0';
+    if (!part && !forceSingleCell) {
       const gx = Math.floor(((x0 + x1 + x2) / 3) / cellSize);
       const gz = Math.floor(((z0 + z1 + z2) / 3) / cellSize);
       key = `${gx},${gz}`;
     }
     let acc = targetMap.get(key);
     if (!acc) {
-      acc = createTriAcc(forceSingleCell ? 2048 : 512);
+      acc = createTriAcc(part ? 96 : forceSingleCell ? 2048 : 512);
+      if (part) acc.owner = part.owner;
       targetMap.set(key, acc);
     }
     if (acc.count >= acc.cap) growTriAcc(acc);
@@ -603,10 +598,6 @@ function appendBuiltMeshTriangles(
       const p = packLinearRgbToSrgb8(0.8, 0.8, 0.8, extra8) >>> 0;
       acc.vcol[vo] = p; acc.vcol[vo + 1] = p; acc.vcol[vo + 2] = p;
     }
-    if (building && (building === true || t >= building[0] && t < building[1])) {
-      finalMat |= HOUSE_ROW;
-      acc.hasBuilding = true;
-    }
     acc.mat[ti] = finalMat;
     acc.count = ti + 1;
   }
@@ -622,7 +613,7 @@ function buildBlasFromAcc(acc: TriAccumulator): PackedMortonBlas {
     n,
     true,
   );
-  if (acc.hasBuilding) takeHouseRows(mesh);
+  if (acc.owner) structureOf.set(mesh, acc.owner);
   return mesh;
 }
 
@@ -645,6 +636,7 @@ function packBuildToSingleBlas(build: Build, isTerrain: boolean): PackedMortonBl
 
 interface SprigInstanceSeed {
   readonly kind: SprigKind;
+  readonly stonePath?: string;
   readonly tx: number;
   readonly ty: number;
   readonly tz: number;
@@ -719,6 +711,7 @@ function extractSprigSeeds(
 
       out.push({
         kind: sp.kind,
+        stonePath: sp.stonePaths?.get(i),
         tx: Math.round(tx * POS_SCALE) | 0,
         ty: Math.round(ty * POS_SCALE) | 0,
         tz: Math.round(tz * POS_SCALE) | 0,
@@ -754,7 +747,7 @@ function buildCompatBridgeGeometry(bridge: StageBridge): Build {
   const end = new Color(colors[1]);
   const timber = new Color('#8a6648');
 
-  b.group(
+  b.structure('bridge', () => b.group(
     [span.middle[0], 0, span.middle[1]],
     () => {
       for (let i = 0; i < PLANKS; i += 1) {
@@ -778,7 +771,7 @@ function buildCompatBridgeGeometry(bridge: StageBridge): Build {
       }
     },
     turn,
-  );
+  ));
   return b.finish();
 }
 
@@ -825,9 +818,13 @@ function buildFlagBannerExtras(flag: StageFlag): Build {
 // ============================================================================
 
 interface CachedChunkedBuild {
+  readonly fires: readonly FireSource[];
   readonly sailboat?: PackedMortonBlas;
   readonly coast?: Coast;
+  readonly strand?: ReturnType<typeof buildStrand>;
+  readonly pond?: EstatePond;
   readonly habitat?: readonly HabitatInstance[];
+  readonly mapleSites?: ReturnType<typeof mapleSites>;
   readonly terrainBlases: readonly PackedMortonBlas[];
   readonly solidBlases: readonly PackedMortonBlas[];
   readonly sprigs: readonly SprigInstanceSeed[];
@@ -859,7 +856,7 @@ function putBounded<T>(map: Map<string, T>, key: string, val: T): void {
   map.set(key, val);
 }
 
-type ChunkPart = { build: Build; at: V3; building?: true | Map<BuiltMesh, readonly [number, number]> };
+type ChunkPart = { build: Build; at: V3 };
 
 function compileBuildToChunks(
   builds: readonly ChunkPart[],
@@ -871,7 +868,9 @@ function compileBuildToChunks(
 ): CachedChunkedBuild {
   const terrainCells = new Map<string, TriAccumulator>();
   const solidCells = new Map<string, TriAccumulator>();
+  const bodies = new Map<Masonry,PartOwner>();
   const sprigs: SprigInstanceSeed[] = [];
+  const fires: FireSource[] = [];
 
   // Exact pre-count for unified terrain BLAS so growTriAcc NEVER doubles a huge Float32Array!
   let estTerrainTris = 0;
@@ -897,7 +896,8 @@ function compileBuildToChunks(
   const puffBoost = puffStride > 1 ? Math.min(1.42, gearSqrt(puffStride) * 1.02) : 1.0;
   const detailStride = totalDetails > maxDetailSprigs ? Math.ceil(totalDetails / maxDetailSprigs) : 1;
 
-  for (const { build, at, building } of builds) {
+  for (const { build, at } of builds) {
+    collectFire(fires, build.lives, at);
     for (const mesh of build.meshes) {
       const isTerr = classifyMeshLook(mesh.look).matId === WMAT_MOGAESUP_TERRAIN;
       appendBuiltMeshTriangles(
@@ -907,7 +907,7 @@ function compileBuildToChunks(
         terrainCells,
         solidCells,
         forceSingleCell || isTerr,
-        building === true ? true : building?.get(mesh),
+        bodies,
       );
     }
     if (build.sprigs.length > 0) {
@@ -927,14 +927,14 @@ function compileBuildToChunks(
     if (acc.count > 0) solidBlases.push(buildBlasFromAcc(acc));
   }
   solidCells.clear();
-  return { terrainBlases, solidBlases, sprigs };
+  return { terrainBlases, solidBlases, sprigs, fires };
 }
 
 function addRoofDetail(parts: ChunkPart[], profile: NonNullable<StageHome['profile']>, at: V3): void {
   const detail = new Builder(0x4814);
   drawWorldGableCourses(detail, profile.house);
   const build = detail.finish();
-  if (build.meshes.length) parts.push({ build, at, building: true });
+  if (build.meshes.length) parts.push({ build, at });
 }
 
 function getNeighbourTemplate(home: StageHome): CachedChunkedBuild {
@@ -944,14 +944,13 @@ function getNeighbourTemplate(home: StageHome): CachedChunkedBuild {
 
   setHeadlessBuildMode(true);
   try {
-    const houseRows = new Map<BuiltMesh, readonly [number, number]>();
     const build = home.place === 'harbor'
       ? buildHarbor(false)
       : home.profile
-        ? buildHome(home.profile.house, false, 'neighbour', houseRows)
+        ? buildHome(home.profile.house, false, 'neighbour')
         : buildLot(false, 'neighbour');
     fillCrownInteriors(build);
-    const parts: ChunkPart[] = [{ build, at: [0, 0, 0], building: houseRows }];
+    const parts: ChunkPart[] = [{ build, at: [0, 0, 0] }];
     if (home.profile && home.place !== 'harbor') addRoofDetail(parts, home.profile, HOUSE);
     const compiled = compileBuildToChunks(parts, 32, 32, 32, 6, true);
     putBounded(neighbourCache, key, compiled);
@@ -995,7 +994,12 @@ function getHomeEstateCompiled(
     const lawn = lawnOf(estate, house.style, terrain);
     // The original shore's stones already have individual transforms in the estate.
     const habitat = worldHabitat(estate, terrain, tiles, blocks, []).filter(p => p.form !== 'rock');
-    const placements = useWorldTrees(terrain) ? estate.placements.filter((p) => !worldConifer(p)) : estate.placements;
+    const shoreSite = new EstateSite(estate);
+    const placements = estate.placements.filter((p) => {
+      if (useWorldTrees(terrain) && worldConifer(p)) return false;
+      if (p.by === 'estate' && ['ferns', 'wildflowers', 'bush'].includes(p.kind) && shoreSite.strand(...p.at) > .1) return false;
+      return true;
+    });
     const parts = estateParts({ ...estate, placements }, {
       lush: false,
       detailedParasol: true,
@@ -1005,7 +1009,7 @@ function getHomeEstateCompiled(
     const builtParts: ChunkPart[] = parts.map((p) => {
       const build = p.make();
       if (useWorldTrees(terrain) && ['paths', 'day', 'month', 'hour', 'year'].includes(p.key)) fillCrownInteriors(build);
-      return { build, at: p.at, ...(p.key === 'house' ? { building: true as const } : {}) };
+      return { build, at: p.at };
     });
 
     addRoofDetail(builtParts, home.profile, [estate.house.at[0], 0, estate.house.at[1]]);
@@ -1025,6 +1029,9 @@ function getHomeEstateCompiled(
       ...base,
       sailboat: buildSailboatBlas(),
       coast: estate.coast,
+      strand: buildStrand(shoreSite),
+      pond: hasCarePond ? estate.ponds.at(-1) : estate.ponds[0],
+      mapleSites: useWorldTrees(terrain) ? mapleSites(estate, tiles, blocks) : [],
       habitat,
       treeSpot: estate.tree,
       guardianAt: estate.guardian.at,
@@ -1128,9 +1135,13 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     blasList.push(sprigLib[kind]);
   }
 
-  const pushSprigs = (seeds: readonly SprigInstanceSeed[], offX = 0, offZ = 0) => {
+  const rocks: NativeHabitatSlot[] = [];
+  const fires: FireSource[] = [];
+  const pushSprigs = (seeds: readonly SprigInstanceSeed[], offX = 0, offZ = 0, owner = false) => {
     const oxQ = Math.round(offX * POS_SCALE) | 0;
     const ozQ = Math.round(offZ * POS_SCALE) | 0;
+    const crossings = new Map<string, BuildingGroup>();
+    const ordinals = new Map<string,number>();
     for (const s of seeds) {
       const scaled = Math.abs(s.scaleQ10 - POS_SCALE) > 16;
       instances.push({
@@ -1149,15 +1160,57 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       });
       // Deciduous crowns already own individual leaf sprays. Track the original
       // TLAS slot so a detached spray can return to its own branch on seek.
+      const index = instances.length - 1;
+      if (owner && s.stonePath !== undefined) {
+        const pose = instances[index]!;
+        instances[index] = { ...pose, flags: pose.flags | INST_FLAG_DYNAMIC };
+        // The shared pebble mesh is centred asymmetrically. Project its
+        // original vertices with this slot's rotation and scale before
+        // rounding out to enclosing whole Q10 coordinates.
+        const mesh = sprigLib[s.kind], words = mesh.triWords;
+        const stride = words.length / mesh.triCount;
+        const r = s.rotQ14, k = (scaled ? s.scaleQ10 : POS_SCALE) / (UNIT_Q14 * POS_SCALE);
+        let x = Infinity, y = Infinity, z = Infinity, X = -Infinity, Y = -Infinity, Z = -Infinity;
+        for (let t = 0; t < words.length; t += stride) {
+          for (let j = t; j < t + 12; j += 4) {
+            const a = words[j]!, b = words[j+1]!, c = words[j+2]!;
+            const px = pose.tx + k * (r[0]*a + r[1]*b + r[2]*c);
+            const py = pose.ty + k * (r[3]*a + r[4]*b + r[5]*c);
+            const pz = pose.tz + k * (r[6]*a + r[7]*b + r[8]*c);
+            x = Math.min(x, px); y = Math.min(y, py); z = Math.min(z, pz);
+            X = Math.max(X, px); Y = Math.max(Y, py); Z = Math.max(Z, pz);
+          }
+        }
+        x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+        X = Math.ceil(X); Y = Math.ceil(Y); Z = Math.ceil(Z);
+        // A strike releases the local run, not every stone on a 30 m trail.
+        const order=ordinals.get(s.stonePath)??0;
+        ordinals.set(s.stonePath,order+1);
+        const key=s.stonePath+':'+Math.floor(order/6);
+        let group = crossings.get(key);
+        if (!group) {
+          group = { id: 'bridge:stones:' + key, kind: 'bridge', owner: false,
+            groundY: Math.round(-.08 * POS_SCALE), bounds: [x,y,z,X,Y,Z], pieces: [] };
+          crossings.set(key, group);
+          houses.push(group);
+        }
+        const bounds = group.bounds;
+        group.bounds = [Math.min(bounds[0],x), Math.min(bounds[1],y), Math.min(bounds[2],z),
+          Math.max(bounds[3],X), Math.max(bounds[4],Y), Math.max(bounds[5],Z)];
+        group.pieces.push({ slot: index, center: [(x+X)*32,(y+Y)*32,(z+Z)*32],
+          half: [(X-x)*32,(Y-y)*32,(Z-z)*32] });
+      }
       if (s.ty >= 1536 && (s.kind === 'leaf' || s.kind === 'needle' || s.kind === 'puff')) {
-        crowns.push({index:instances.length-1,pose:instances[instances.length-1]!,hidden:false,sprig:true});
+        crowns.push({ ...habitatSlot(index, instances[index]!, s.kind), sprig: true });
+      } else if (owner && (s.kind === 'rock' || s.kind === 'pebble')) {
+        rocks.push(habitatSlot(index, instances[index]!, s.kind));
       }
     }
   };
 
   const habitatIds = new Map<ReturnType<typeof habitatModel>, number>();
   const grass: DecorGrass[] = [];
-  const crowns: (Omit<DecorGrass, 'plant'> & {readonly sprig?: boolean})[] = [];
+  const crowns: Crown[] = [];
   const items = input.decorItems ?? [];
   const pushHabitat = (plants: readonly HabitatInstance[] | undefined, originX: number, originZ: number) => {
     if (!plants?.length) return;
@@ -1186,9 +1239,9 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       let hidden = false;
       if (plant.form === 'grass') {
         hidden = coveredByDecor(plant.x, plant.z, plant.scale * 0.7, items);
-        grass.push({ index: instances.length, plant, pose, hidden });
+        grass.push({ ...habitatSlot(instances.length, pose, plant.form, hidden), plant });
       } else if (plant.form === 'fir' || plant.form === 'pine') {
-        crowns.push({index:instances.length,pose,hidden:false});
+        crowns.push(habitatSlot(instances.length, pose, plant.form));
       }
       instances.push(hidden ? { ...pose, ty: HIDDEN_GRASS_Y } : pose);
     }
@@ -1197,6 +1250,9 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
   const homes = input.homes;
   const home0 = homes[0];
   let ownerCoast: Coast | undefined;
+  let pond: NativeHabitat['pond'];
+  let beach: NativeHabitat['beach'];
+  let maple: NativeHabitatSlot | undefined;
   let sailboat: PackedMortonBlas | undefined;
   const landings = landingsOf(input.bridges.map(bridge => bridge.to));
 
@@ -1217,6 +1273,17 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       !!input.actorModels?.care,
     );
     ownerCoast = compiled.coast;
+    if (compiled.pond) {
+      const p = compiled.pond;
+      pond = { ...p, x: home0.x + p.x, y: WATER_LEVEL, z: home0.z + p.z };
+    }
+    if (ownerCoast && compiled.strand) {
+      const bearing = ownerCoast.features.find(f => f.kind === 'beach')?.bearing ?? HOME_BEACH;
+      const [x, z] = ownerCoast.at(bearing);
+      const grid = home0.x || home0.z ? compiled.strand.grid.slice() : compiled.strand.grid;
+      grid[0] = home0.x + x; grid[1] = home0.z + z;
+      beach = { x: home0.x + x, y: WATER_LEVEL, z: home0.z + z, bearing, grid };
+    }
     sailboat = compiled.sailboat;
     treeSpot = compiled.treeSpot;
     if (compiled.guardianAt) guardianPos = [compiled.guardianAt[0], 0, compiled.guardianAt[1]];
@@ -1249,9 +1316,43 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       });
     }
     collectBuilding(houses, home0.id, true, 0, instances, blasList);
-    pushSprigs(compiled.sprigs, home0.x, home0.z);
+    pushSprigs(compiled.sprigs, home0.x, home0.z, true);
+    placeFire(fires, compiled.fires, home0.x, home0.z);
     pushHabitat(compiled.habitat, hx, hz);
+    const stoneIds = new Map<number, number>();
+    for (const [i, p] of (compiled.strand?.stones ?? []).entries()) {
+      if (coveredByDecor(p.x, p.z, p.scale, items)) continue;
+      const variant = i % 3;
+      let id = stoneIds.get(variant);
+      if (id === undefined) {
+        id = blasList.length;
+        stoneIds.set(variant, id);
+        blasList.push(beachStone(variant, WMAT_MOGAESUP_STONE));
+      }
+      const scaleQ10 = Math.round(p.scale * POS_SCALE);
+      const pose: TlasInstanceDesc = {
+        instanceId: nextInstId++, blasId: id, matId: -1,
+        tx: hx + Math.round(p.x * POS_SCALE), ty: Math.round(p.y * POS_SCALE), tz: hz + Math.round(p.z * POS_SCALE),
+        rotQ14: rotYMatQ14Local(p.yaw), flags: INST_FLAG_ROTATED | INST_FLAG_SCALED,
+        scaleQ10, invScaleQ14: Math.round((UNIT_Q14 * POS_SCALE) / scaleQ10),
+      };
+      rocks.push(habitatSlot(instances.length, pose, 'rock'));
+      instances.push(pose);
+    }
+    const site = compiled.mapleSites?.find(([x,,z]) => !coveredByDecor(x, z, 2.2, items));
+    if (site) {
+      const [x, y, z] = site;
+      const pose: TlasInstanceDesc = {
+        instanceId: nextInstId++, blasId: blasList.length, matId: -1,
+        tx: hx + Math.round(x * POS_SCALE), ty: Math.round(y * POS_SCALE), tz: hz + Math.round(z * POS_SCALE),
+        rotQ14: IDENTITY_ROT, flags: 0,
+      };
+      blasList.push(autumnMaple(WMAT_MOGAESUP_WOOD, WMAT_MOGAESUP_FOLIAGE));
+      maple = habitatSlot(instances.length, pose, 'maple');
+      instances.push(pose);
+    }
   }
+  const nativeHabitat: NativeHabitat = { grass, rocks, trees: maple ? [...crowns, maple] : crowns.slice(), beach, pond, maple, fires };
 
   // 2) Christmas Tree & Live Gifts
   // A spot is reserved even out of season. Only an actual event puts a tree on it.
@@ -1342,6 +1443,13 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     }
     collectBuilding(houses, nb.id, false, firstSlot, instances, blasList);
     pushSprigs(tmpl.sprigs, nb.x, nb.z);
+    // Preserve all geometry in visibility, picking and water. Exclude the
+    // distant island from direct sun occlusion only.
+    for (let i=firstSlot;i<instances.length;i++) {
+      const instance=instances[i]!;
+      instances[i]={...instance,flags:instance.flags | 0x20000};
+    }
+    placeFire(fires, tmpl.fires, nb.x, nb.z);
   }
 
   // 4) Compatibility Bridges
@@ -1350,20 +1458,14 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     try {
       for (const br of input.bridges) {
         const bBuild = buildCompatBridgeGeometry(br);
-        const bBlas = packBuildToSingleBlas(bBuild, false);
-        disposeBuild(bBuild);
-        if (bBlas.triCount > 0) {
-          const bid = blasList.length;
-          blasList.push(bBlas);
-          instances.push({
-            instanceId: nextInstId++,
-            blasId: bid,
-            matId: -1,
-            tx: 0, ty: 0, tz: 0,
-            rotQ14: IDENTITY_ROT,
-            flags: 0,
-          });
+        const start = instances.length;
+        const parts = compileBuildToChunks([{ build:bBuild, at:[0,0,0] }], 12,10,1,1,true);
+        for (const part of parts.solidBlases) {
+          const blasId = blasList.push(part)-1;
+          instances.push({instanceId:nextInstId++, blasId, matId:-1,
+            tx:0,ty:0,tz:0,rotQ14:IDENTITY_ROT,flags:INST_FLAG_DYNAMIC});
         }
+        collectBuilding(houses, br.from.id+'-'+br.to.id, false, start, instances, blasList);
       }
     } finally {
       setHeadlessBuildMode(false);
@@ -1380,6 +1482,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
         [{ build: fBase, at: [0, 0, 0] }, { build: fCloth, at: [0, 0, 0] }],
         20, 20, 48, 12, true,
       );
+      const flagStart = instances.length;
       const fx = Math.round(input.flag.x * POS_SCALE) | 0;
       const fz = Math.round(input.flag.z * POS_SCALE) | 0;
       for (const tb of fCompiled.terrainBlases) {
@@ -1392,6 +1495,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
         blasList.push(sb);
         instances.push({ instanceId: nextInstId++, blasId: bid, matId: -1, tx: fx, ty: 0, tz: fz, rotQ14: IDENTITY_ROT, flags: 0 });
       }
+      collectBuilding(houses, "flag", false, flagStart, instances, blasList);
       pushSprigs(fCompiled.sprigs, input.flag.x, input.flag.z);
     } finally {
       setHeadlessBuildMode(false);
@@ -1483,18 +1587,32 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     });
   }
 
+  // These flags are consumed by the matching islandSeams SDK transform.
+  // A still structure remains cached until the first real rigid edit.
+  const moving = 0x10000, noSun = 0x20000;
+  const motionFlags = new Uint32Array(instances.length);
+  for (const tuft of grass) motionFlags[tuft.index] = moving | noSun;
+  for (const tree of crowns) motionFlags[tree.index] = moving;
+  for (let slot=0;slot<instances.length;slot++) {
+    const pose=instances[slot]!;
+    // The native dynamic flag already partitions boat, pet and breakables.
+    const mask=motionFlags[slot]!;
+    if(mask)instances[slot]={...pose,flags:pose.flags | mask};
+  }
   const blasBuffers = packCustomBlasBuffers(blasList.map(compactStaticBlas));
   const { meshletWords, meshletCount } = buildMeshletsForInstances(blasBuffers.blases, instances);
   const shore = villageShoreField(villageShores(homes, input.flag), ownerCoast);
   const buildMs = Number((performance.now() - t0).toFixed(2));
 
-  const scene: CustomWorldSceneInput = {
+  const scene: BuiltMogaesupScene['scene'] = {
+    nativeHabitat,
     blasBuffers,
     instances,
     meshletWords,
     meshletCount,
     atlas: createEmptyTextureAtlas(),
     separateTerrainMatId: WMAT_MOGAESUP_TERRAIN,
+    separateGrassMatId: WMAT_GRASS,
     shore,
     oceanYQ10: MOGAESUP_OCEAN_Y_Q10,
     tanHalfYQ14: MOGAESUP_TAN_HALF_Y_Q14,

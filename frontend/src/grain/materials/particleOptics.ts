@@ -73,13 +73,13 @@ fn glyphAt(vertex:u32,index:u32,opaque:bool)->Glyph {
   let solid=kind==2 || kind==7 || kind==8 || kind==9;
   let age=row.channel.x;
   let life=max(1,row.channel.y);
-  if(opaque!=solid || age<0 || age>=life){return Glyph(vec3i(0),vec2i(0),vec4i(0));}
+  if(kind<2 || kind>10 || opaque!=solid || age<0 || age>=life){return Glyph(vec3i(0),vec2i(0),vec4i(0));}
   let material=clamp(row.channel.z,0,63);
   // Dense rows move when older neighbours expire. Derive variation from the
   // event's initial heading and lifetime so a row move cannot change the image.
   var tag=life;
   switch kind {
-    case 1,2: {tag=row.channel.w-age*293;}
+    case 2: {tag=row.channel.w-age*293;}
     case 4,5: {tag=row.channel.w-age*5;}
     case 6: {tag=row.channel.w-age*91;}
     case 10: {tag=i32(index-count);}
@@ -97,12 +97,7 @@ fn glyphAt(vertex:u32,index:u32,opaque:bool)->Glyph {
   let pixel=clamp(((depth*3850)>>11u)/max(1,lens.eyeHeight.w),12,328);
   var r=vec2i(0);
   switch kind {
-    case 1: {
-      let w=max(pixel,times(132+(amplitude>>1u),3072+(remain>>2u)));
-      r=vec2i(w,w+times(w,remain));
-      angle=(heading(angle)>>1u)+wave;
-    }
-    case 2: {r=vec2i(max(pixel,105+(amplitude>>1u)),max(pixel,86+(amplitude>>1u)));}
+    case 2: {r=vec2i(max(pixel>>2u,4+(amplitude>>6u)),max(pixel>>2u,3+(amplitude>>6u)));}
     case 3: {
       let core=times(6554,4096-sq(remain));
       r=vec2i(510+core);
@@ -169,20 +164,12 @@ fn particleShade(p:vec2i,style:vec4i)->vec4i {
   let fade=unit(remain*5);
   let wave=phaseWave(phase*3+seed);
   switch kind {
-    case 1: {
-      let d=sq(times(p.x,4096+(p.y>>2u)))+sq(p.y);
-      let rim=unit((d-1050)*2);
-      let shine=sq(unit(4096-radius2(p-vec2i(-1220,790))*4));
-      let ocean=tint(vec3i(110,1900,2620),white-rgb,scatter);
-      let color=tint(ocean,white,(rim>>1u)+shine);
-      return coverage(color,times(times(unit((4096-d)*3),fade),1810+(rim>>2u)+(shine>>1u)));
-    }
     case 2: {
       let facet=abs(p.x)+abs(p.y);
       let inside=facet<4872+(seed&1023) && max(abs(p.x),abs(p.y))<3640;
       let gloss=select(1030,0,p.y*2<p.x);
-      let albedo=tint(vec3i(3120,1730,690),white-rgb,scatter);
-      return coverage(paint(albedo,2130+gloss+(seed&2047)),select(0,4096,inside));
+      let albedo=tint(vec3i(3100,2600,1820),white-rgb,scatter);
+      return coverage(paint(albedo,2130+gloss+(seed&2047)),select(0,times(3600,fade),inside));
     }
     case 3: {
       let pulse=phaseWave(p.x*3+p.y+phase*4)+phaseWave(p.y*4-p.x*2-phase*3);

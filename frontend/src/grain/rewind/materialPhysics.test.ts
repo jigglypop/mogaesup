@@ -36,7 +36,7 @@ describe('material-driven integer forces and accessory boundaries', () => {
       setMaterial(Mat.Sea,{viscosity});
       advance(w,18);
       let h=0,v=0,energy=0;
-      for (let i=S.CELLS;i<e.state.length;i+=2) {
+      for (let i=S.CELLS;i<e.liquidOffset;i+=2) {
         h+=e.state[i]!; v+=e.state[i+1]!;
         energy+=e.state[i]! ** 2 + e.state[i+1]! ** 2;
       }

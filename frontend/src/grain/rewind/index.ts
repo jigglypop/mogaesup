@@ -381,7 +381,7 @@ export class LocalTimeWorld {
           const to = body.centre;
           if (different(from, to)) displace(f, body, from, to);
         }
-        if(!this.links.length && f.ring instanceof HourRing)f.ring.beforeWater();
+        if(f.ring instanceof HourRing)f.ring.beforeWater(!this.links.length);
         startFluid(f);
       }
       for (const body of this.movers) if (body !== this.frozen) buoyancy(f, body, this.reactions);

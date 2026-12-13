@@ -1,4 +1,4 @@
-import type { Scene, SkinnedMesh } from '../../grain/scene';
+import type { Scene, SkinnedMesh, Object3D } from '../../grain/scene';
 import { POS_SCALE, type CustomWorldSceneInput, type WorldCameraFrame } from 'thousand/eye';
 import { GrainEye, SeamWorld, seamSize, type SeamView } from 'thousand/grain';
 import { readIslandBodies } from './sajuPhysics';
@@ -15,13 +15,61 @@ const index = (x: number, y: number, z: number) => {
   return i < 0 || i >= W || j < 0 || j >= D || k < 0 || k >= H ? -1 : i + W * (j + D * k);
 };
 type Bindings = { ids: GPUBuffer; ranges: GPUBuffer; contacts: GPUBuffer; particles: GPUBuffer };
-type Point = [number, number, number, number];
+const byHeight = (a:number,b:number) => a-b;
 
 // This is a spatial index, never a replacement for the native TLAS or the actor meshes.
 // Cells can have many members. Only the index is quantized, not a single scene pose.
 export class IslandSeams {
   private readonly view: SeamView;
+  private readonly views: SeamView[];
+  private readonly ray = { origin: [0,0,0] as [number,number,number], direction: [0,0,0] as WorldCameraFrame['f'] };
   private world?: SeamWorld;
+  // A column can have several exact contacts. Keep the order of insertion
+  // (bodies, then the scene traversal), even when they occupy the same cell.
+  private readonly columns = new Uint32Array(W * D);
+  private readonly top = new Uint32Array(W * D);
+  private readonly head = new Uint32Array(W * D);
+  private readonly tail = new Uint32Array(W * D);
+  private next = new Uint32Array(128);
+  private contact = new Int32Array(4 * 128);
+  private columnCount = 0;
+  private count = 0;
+  private readonly keys: number[] = [];
+  private present?: (encoder:GPUCommandEncoder,buffers:Bindings)=>void;
+  private readonly submit = (enc:GPUCommandEncoder) => this.present!(enc,this.bindings!);
+
+  private add(x:number, y:number, z:number, radius:number) {
+    const key = index(x,y,z);
+    if (key < 0) return;
+    const col = key % (W*D);
+    const id = ++this.count; // zero terminates a column
+    if (id === this.next.length) {
+      const next = new Uint32Array(id*2), contact = new Int32Array(id*8);
+      next.set(this.next);
+      contact.set(this.contact);
+      this.next = next;
+      this.contact = contact;
+    }
+    if (!this.head[col]) {
+      this.columns[this.columnCount++] = col;
+      this.head[col] = id;
+      this.top[col] = this.tops[col]!;
+    } else this.next[this.tail[col]!] = id;
+    this.next[id] = 0;
+    this.tail[col] = id;
+    this.top[col] = Math.max(this.top[col]!, key);
+    this.contact[4*id] = Math.round(x*POS_SCALE);
+    this.contact[4*id+1] = Math.round(y*POS_SCALE);
+    this.contact[4*id+2] = Math.round(z*POS_SCALE);
+    this.contact[4*id+3] = Math.round(radius*POS_SCALE);
+  }
+
+  private readonly visit = (node:Object3D) => {
+    const skin = (node as SkinnedMesh).isSkinnedMesh;
+    if (!skin && !node.userData['decorId']) return;
+    const m = node.matrixWorld.elements;
+    this.add(m[12]!, m[13]!, m[14]!, skin ? 0.54 : 0.34);
+  };
   private source?: CustomWorldSceneInput;
   private readonly terrain = new Set<number>();
   private readonly tops = new Uint32Array(W * D);
@@ -33,6 +81,7 @@ export class IslandSeams {
   constructor(private readonly device: GPUDevice) {
     this.view = { eye: new GrainEye(device, W, D),
       camera: { zoom: 1, right: [1, 0, 0], up: [0, 0, -1], center: [-0.5, 0, -0.5] } };
+    this.views = [this.view];
   }
 
   private rebuild(keys: number[], capacity: number) {
@@ -57,7 +106,7 @@ export class IslandSeams {
       particles[o + 28] = 1;
     }
     this.release();
-    this.active = keys;
+    this.active = keys.slice();
     // Hand already integrates gravity, contacts and rotation at its fixed timestep.
     // Applying gravity a second time to the occupancy cells would move their shadows.
     this.world = new SeamWorld(this.device, { particles, moving }, 0);
@@ -84,57 +133,47 @@ export class IslandSeams {
         this.tops[col] = Math.max(this.tops[col]!, k);
       }
     }
-    const columns = new Map<number, Point[]>();
-    let count = 0;
-    const add = (x: number, y: number, z: number, radius: number) => {
-      const key = index(x, y, z);
-      if (key < 0) return;
-      const col = key % (W * D);
-      const entry: Point = [x, y, z, radius];
-      const bin = columns.get(col);
-      if (bin) bin.push(entry);
-      else columns.set(col, [entry]);
-      ++count;
-    };
-    // Only real shapes with visible counterparts can cast a contact shadow.
-    for (const body of readIslandBodies()) {
+    for (let i=0;i<this.columnCount;i++) this.head[this.columns[i]!] = 0;
+    this.count = this.columnCount = 0;
+    const bodies = readIslandBodies();
+    for (let i=0;i<bodies.length;i++) {
+      const body = bodies[i]!;
       if (body.motion === 'static') continue;
-      const [x, y, z] = body.position;
-      const [w, h, d] = body.halfExtents;
-      add(x, y - h, z, Math.min(0.94, Math.max(w, d) * 1.45));
+      const p = body.position, h = body.halfExtents;
+      this.add(p[0],p[1]-h[1],p[2],Math.min(0.94, Math.max(h[0], h[2]) * 1.45));
     }
-    scene.traverseVisible(node => {
-      const skin = (node as SkinnedMesh).isSkinnedMesh;
-      if (!skin && !node.userData['decorId']) return;
-      const m = node.matrixWorld.elements;
-      add(m[12]!, m[13]!, m[14]!, skin ? 0.54 : 0.34);
-    });
-    const keys: number[] = [];
-    for (const [col, members] of columns) {
-      // The top of each occupied column is the lookup key for all its exact members.
-      let cell = this.tops[col]!;
-      for (const [x, y, z] of members) cell = Math.max(cell, index(x, y, z));
-      keys.push(cell);
+    scene.traverseVisible(this.visit);
+    let dirty = changed || this.count * 4 > this.points.length || this.columnCount !== this.active.length;
+    for (let i=0;!dirty && i<this.active.length;i++) {
+      const k = this.active[i]!, col = k % (W*D);
+      dirty = !this.head[col] || this.top[col] !== k;
     }
-    keys.sort((a, b) => a - b);
-    if (changed || count * 4 > this.points.length || keys.length !== this.active.length ||
-        keys.some((v, i) => v !== this.active[i])) this.rebuild(keys, count);
+    if (dirty) {
+      this.keys.length = this.columnCount;
+      for (let i=0;i<this.columnCount;i++) this.keys[i] = this.top[this.columns[i]!]!;
+      this.rebuild(this.keys.sort(byHeight),this.count);
+    }
     const buffers = this.bindings!;
     let offset = 0;
-    for (const [i, k] of keys.entries()) {
-      this.ranges[i * 2] = offset;
-      for (const v of columns.get(k % (W * D))!) {
-        const start = 4 * offset++;
-        for (let lane = 0; lane < 4; ++lane) this.points[start + lane] = Math.round(v[lane]! * POS_SCALE);
+    for (let i=0;i<this.active.length;i++) {
+      this.ranges[i*2] = offset;
+      const col = this.active[i]! % (W*D);
+      for (let id=this.head[col]!;id;id=this.next[id]!) {
+        for (let lane=0;lane<4;lane++) this.points[4*offset+lane] = this.contact[4*id+lane]!;
+        ++offset;
       }
-      this.ranges[i * 2 + 1] = offset;
+      this.ranges[i*2+1] = offset;
     }
     this.device.queue.writeBuffer(buffers.ranges, 0, this.ranges);
     if (offset) this.device.queue.writeBuffer(buffers.contacts, 0, this.points, 0, offset * 4);
-    const [x, y, z] = camera.posQ10;
-    const unit = POS_SCALE * CELL;
-    this.world!.frame(encoder, { origin: [x / unit, y / unit + BASE, z / unit], direction: camera.f },
-      [this.view], enc => present(enc, buffers));
+    const unit = POS_SCALE * CELL, origin = this.ray.origin;
+    origin[0] = camera.posQ10[0] / unit;
+    origin[1] = camera.posQ10[1] / unit + BASE;
+    origin[2] = camera.posQ10[2] / unit;
+    this.ray.direction = camera.f;
+    this.present = present;
+    try { this.world!.frame(encoder,this.ray,this.views,this.submit); }
+    finally { this.present = undefined; }
   }
 
   private release() {

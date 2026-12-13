@@ -682,15 +682,17 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   // them. The viewer's dog walks where they press the island's ground.
   const movingTree = treeDesk.moving && !wide && !placing && !brush && !leavingGift;
   // Placing an item takes over input, while the same walker stays in the room.
-  const onIsland = !!viewer && !wide;
+  // Guests can move the existing resident locally. Only signed-in visitors
+  // join a live room; no account or synthetic participant is created.
+  const onIsland = !wide;
   const editing = !!(placing || brush || leavingGift || movingTree);
   const walking = onIsland && !editing;
-  const myDog = myProfile?.guardian.dog ?? '02';
+  const myDog = (viewer ? myProfile : host?.profile)?.guardian.dog ?? '02';
   const start = useMemo<[number, number, number]>(() => {
     const seed = [...(viewer?.id ?? '')].reduce((sum, char) => sum + char.charCodeAt(0), 0);
     return [0.5 + ((seed % 7) - 3) * 0.45, 0, 3.6 + ((seed % 5) - 2) * 0.3];
   }, [viewer?.id]);
-  const room = useVillageRoom(username, onIsland ? viewer.id : null, myDog, start);
+  const room = useVillageRoom(username, onIsland ? viewer?.id ?? null : null, myDog, start);
   const beachOpen = route.kind === 'home' && tab === 'home' && !!host && !placing && !brush && !leavingGift && !waiting && !room.elsewhere;
   const trip = useBeachTrip(beachOpen ? username : null, ISLANDS.home, HOME_BEACH);
   // Where the viewer's dog is going (a press on the ground; twice, it runs) and what it was last asked to do.
@@ -699,6 +701,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     if (!editing) return;
     // Stop at the current position, even if the previous click started a run.
     control.current.goal = null;
+    control.current.drive = null;
     control.current.run = false;
     control.current.asked = null;
     control.current.face = null;
@@ -895,8 +898,9 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           notes={notes.of === username ? notes.list : NO_NOTES}
           onBoard={placing ? undefined : openGuestbook}
           onWalk={walking && !room.elsewhere && !trip.ride ? walkTo : undefined}
+          walkerControl={onIsland ? control : undefined}
           follow={editing ? undefined : trip.ride ? trip.position : onIsland && !room.elsewhere ? walker : undefined}
-          guardianAway={(onIsland && view.isOwner && !room.elsewhere) || room.ownerHere}
+          guardianAway={(onIsland && (!viewer || view.isOwner) && !room.elsewhere) || room.ownerHere}
           christmasTree={!wide ? treeDesk.tree : null}
           activePet={!wide && activePet ? { id: activePet.id, name: activePet.name, modelUrl: activePet.modelUrl } : null}
           decorItems={islandDecor?.items}

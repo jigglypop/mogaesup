@@ -100,6 +100,9 @@ export class IslandEnvironment {
           }else if(e.kind!=='static'){
             // Transfer the impulse to the real Hand body, respecting the material lock.
             w.strike(e.id,Math.min(12000,impulse),dx||Q,Q+Math.abs(o.y-y),dz||Q);
+          }else if(e===active && (e.id.startsWith('bridge:') || e.id.startsWith('lantern:'))){
+            // Background props stay put unless the player targets one directly.
+            w.strike(e.id,impulse,dx||Q,Q+Math.abs(o.y-y),dz||Q);
           }else if(e.id.startsWith('decor:')&&impulse>2200){
             w.morph(e.id,Math.min(7000,impulse),1);
             w.morph(e.id,0,36);

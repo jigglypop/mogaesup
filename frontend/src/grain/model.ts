@@ -2,6 +2,7 @@ import {
   Bone, Box3, BufferAttribute, BufferGeometry, DoubleSide, FrontSide, Group, Matrix4, Mesh,
   MeshStandardMaterial, Skeleton, Sphere, type Material, SkinnedMesh, SRGBColorSpace, Texture, Vector3, type Object3D,
 } from 'thousand/scene';
+import { gearHypot } from 'thousand/gear';
 import { displayQ20 } from './displayAssets';
 import { isUploadedModel, importUploadedModel, type ImportMetadata } from './import/source';
 import { GrainAsset, type GrainPrimitive, loadGrain, parseGrain } from './assets/binary';
@@ -14,7 +15,50 @@ export type GLTF = {
 
 const empty=new Uint32Array(0);
 const point:[number,number,number]=[0,0,0];
-const parentMatrix=new Matrix4();
+// Packed anchors normally feed the GPU and socket controllers through their
+// quaternions only. Euler inversion is pure presentation work. Delay it until
+// the first consumer requests rotation, then restore the adapter's ordinary
+// eager linking permanently so even a retained Euler reference stays live.
+const deferred=new WeakSet<Object3D>();
+function deferEuler(node:Object3D) {
+  if(deferred.has(node))return;
+  const field=Object.getOwnPropertyDescriptor(node,'rotation');
+  if(!field?.configurable||!field.value)return;
+  deferred.add(node);
+  const q=node.quaternion;
+  const sync=q._onChangeCallback;
+  let dirty=false;
+  const changed=()=>{dirty=true;};
+  q._onChangeCallback=changed;
+  Object.defineProperty(node,'rotation',{
+    configurable:true,enumerable:field.enumerable,
+    get(){
+      Object.defineProperty(node,'rotation',field);
+      if(q._onChangeCallback===changed)q._onChangeCallback=sync;
+      if(dirty)sync.call(q);
+      return field.value;
+    },
+  });
+}
+
+// Same normalization, reflection sign and evaluation order as the adapter's
+// Matrix4.decompose. Use one synchronous temporary instead of cloning a
+// full Matrix4 and backing array for every joint on every sample.
+const normalizedRotation=new Matrix4();
+function decomposeAnchor(node:Object3D) {
+  const m=node.matrix,e=m.elements;
+  let x=gearHypot(e[0]!,e[1]!,e[2]!);
+  const y=gearHypot(e[4]!,e[5]!,e[6]!),z=gearHypot(e[8]!,e[9]!,e[10]!);
+  if(m.determinant()<0)x=-x;
+  node.position.set(e[12]!,e[13]!,e[14]!);
+  const r=normalizedRotation.copy(m).elements;
+  const ix=x===0?0:1/x,iy=y===0?0:1/y,iz=z===0?0:1/z;
+  for(let j=0;j<3;j++){
+    r[j]=e[j]!*ix;r[j+4]=e[j+4]!*iy;r[j+8]=e[j+8]!*iz;
+  }
+  node.quaternion.setFromRotationMatrix(normalizedRotation);
+  node.scale.set(x,y,z);
+}
 function setWorld(target:Matrix4,state:Readonly<Int32Array>,node:number) {
   const k=node*12, e=target.elements;
   for(let i=0;i<3;i++) {
@@ -26,6 +70,29 @@ function setWorld(target:Matrix4,state:Readonly<Int32Array>,node:number) {
   e[3]=e[7]=e[11]=0;e[15]=1;
   return target;
 }
+
+// Each immutable packed asset owns its own frame numbers. The authored
+// guardian idle/walk loops span 240 and 250 ticks, often with several actors
+// at different offsets. Cache only actually sampled host poses. No live bone,
+// controller adjustment or borrowed Q20 palette is retained in a cache row.
+const channels=10;
+class HostFrames {
+  readonly slots=new Map<number,number>();
+  readonly keys:Int32Array;
+  readonly blocks:Float64Array[]=[];
+  readonly width:number;
+  readonly parents:Matrix4[]=[];
+  readonly parentKey:Int32Array;
+  next=0;
+  constructor(nodeCount:number){
+    this.width=nodeCount*channels;
+    // At most 512 poses, 1 MiB of channel data per asset (one row for
+    // oversized external rigs). Allocate in small blocks on demand.
+    this.keys=new Int32Array(Math.max(1,Math.min(512,Math.floor(131072/this.width)))).fill(-1);
+    this.parentKey=new Int32Array(nodeCount).fill(-1);
+  }
+}
+const hostFrames=new WeakMap<GrainAsset,HostFrames>();
 
 // A packed draw uses GPU-decoded topology. CPU triangle data is materialized
 // only for a query that actually reads the index values.
@@ -55,13 +122,18 @@ class PackedAttribute extends BufferAttribute {
 export class GrainMeshBinding implements GrainBinding {
   pose?: GrainPose;
   readonly resting: Matrix4[];
+  private readonly frames?:HostFrames;
   constructor(readonly asset: GrainAsset, readonly part: number, readonly mesh: Mesh, readonly anchors: Object3D[]) {
     this.resting=anchors.map(a=>a.matrix.clone());
+    if(anchors.length){
+      this.frames=hostFrames.get(asset)??new HostFrames(asset.nodes.length);
+      hostFrames.set(asset,this.frames);
+    }
     grainBindings.set(mesh,this);
     mesh.getVertexPosition=(i,v)=> {
       const p=this.pose;
       const xyz=this.asset.vertex(this.part,i,p?.clip ?? -1,p?.tick,p?.loop,point);
-      return v.set(...xyz);
+      return v.set(xyz[0],xyz[1],xyz[2]);
     };
     if ((mesh as SkinnedMesh).isSkinnedMesh) {
       const skin=mesh as SkinnedMesh;
@@ -73,20 +145,56 @@ export class GrainMeshBinding implements GrainBinding {
     this.pose=pose;
     // The rasterizer reads the integer palette itself. Only attachment nodes
     // need a host transform for the existing pet controllers.
-    if(!this.anchors.length)return;
-    const world=this.asset.worldQ20(this.asset.frame(pose?.clip??-1,pose?.tick??0,pose?.loop));
-    for (const [i,node] of this.anchors.entries()) {
-      const parent=this.asset.nodes[i]!.parent;
-      const m=node.matrix;
-      setWorld(m,world,i);
-      if(parent>=0)m.premultiply(setWorld(parentMatrix,world,parent).invert());
-      m.decompose(node.position,node.quaternion,node.scale);
+    const frames=this.frames;
+    if(!frames)return;
+    const key=this.asset.frame(pose?.clip??-1,pose?.tick??0,pose?.loop);
+    const found=frames.slots.get(key);
+    const slot=found??frames.next;
+    const index=slot>>>4;
+    const data=frames.blocks[index]??=new Float64Array(frames.width*Math.min(16,frames.keys.length-16*index));
+    const base=(slot&15)*frames.width;
+    const world=found===undefined?this.asset.worldQ20(key):undefined;
+    if(world){
+      frames.slots.delete(frames.keys[slot]!);
+      frames.keys[slot]=-1;
+    }
+    for (let i=0;i<this.anchors.length;i++) {
+      const node=this.anchors[i]!;
+      const {position,quaternion,scale}=node;
+      const k=base+i*channels;
+      if(world){
+        const parent=this.asset.nodes[i]!.parent;
+        const m=setWorld(node.matrix,world,i);
+        if(parent>=0){
+          const inv=frames.parents[parent]??=new Matrix4();
+          if(frames.parentKey[parent]!==key){
+            setWorld(inv,world,parent).invert();
+            frames.parentKey[parent]=key;
+          }
+          m.premultiply(inv);
+        }
+        decomposeAnchor(node);
+        data[k]=position.x;data[k+1]=position.y;data[k+2]=position.z;
+        data[k+3]=quaternion.x;data[k+4]=quaternion.y;data[k+5]=quaternion.z;data[k+6]=quaternion.w;
+        data[k+7]=scale.x;data[k+8]=scale.y;data[k+9]=scale.z;
+      }else{
+        position.set(data[k]!,data[k+1]!,data[k+2]!);
+        quaternion.set(data[k+3]!,data[k+4]!,data[k+5]!,data[k+6]!);
+        scale.set(data[k+7]!,data[k+8]!,data[k+9]!);
+      }
       node.updateMatrix();
-      this.resting[i]!.copy(m);
+      this.resting[i]!.copy(node.matrix);
+    }
+    if(world){
+      frames.keys[slot]=key;
+      frames.slots.set(key,slot);
+      frames.next=(slot+1)%frames.keys.length;
     }
   }
   overrides() {
-    if(!this.anchors.some((a,i)=>!a.matrix.equals(this.resting[i]!)))return;
+    let i=0;
+    while(i<this.anchors.length&&this.anchors[i]!.matrix.equals(this.resting[i]!))i++;
+    if(i===this.anchors.length)return;
     const result=new Map<number,readonly number[]>();
     const inverse=this.mesh.matrixWorld.clone().invert();
     for(const [i,n] of this.anchors.entries())if(this.asset.nodes[i]!.joint)result.set(i,new Matrix4().multiplyMatrices(inverse,n.matrixWorld).elements);
@@ -94,6 +202,7 @@ export class GrainMeshBinding implements GrainBinding {
   }
   copyTo(other:Object3D,map:Map<Object3D,Object3D>){
     const clone=new GrainMeshBinding(this.asset,this.part,other as Mesh,this.anchors.map(n=>map.get(n)!));
+    for(const anchor of clone.anchors)deferEuler(anchor);
     clone.pose=this.pose;
   }
 }
@@ -211,7 +320,7 @@ async function model(asset: GrainAsset, uploaded?: ImportMetadata): Promise<GLTF
       geometry.setAttribute('skinIndex',new PackedAttribute(asset,part,'skinIndex'));
       geometry.setAttribute('skinWeight',new PackedAttribute(asset,part,'skinWeight'));
       if(!anchors.length) {
-        for(const n of asset.nodes){const bone=new Bone();bone.name=n.name;anchors.push(bone);}
+        for(const n of asset.nodes){const bone=new Bone();deferEuler(bone);bone.name=n.name;anchors.push(bone);}
         for(const [i,n] of asset.nodes.entries()) (anchors[n.parent]??(uploaded?scene:mesh)).add(anchors[i]!);
       }
       mesh.bind(new Skeleton(p.joints.map(i=>anchors[i]!),p.joints.map(i=>new Matrix4().fromArray(asset.nodes[i]!.inverseBind))),new Matrix4());

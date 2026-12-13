@@ -11,6 +11,7 @@ import * as worldScene from '../scene/mogaesupWorldScene';
 import { profileOf } from '../profile';
 import { personOf } from './people';
 import { Stage, type StageHandle } from '../scene/Stage';
+import type { WalkerControl } from '../scene/Walkers';
 import { newWorks, useBuild, WorksContext, type Works } from '../scene/works';
 import { PLOT_REACH } from '../village';
 
@@ -209,6 +210,44 @@ it('준비 중 마지막 장식 위치를 반영하고 이후 이동·삭제에�
     vi.useRealTimers();
     if (descriptor) Object.defineProperty(navigator, 'gpu', descriptor);
     else Reflect.deleteProperty(navigator, 'gpu');
+  }
+});
+
+it('방향키와 WASD는 이동을 즉시 시작하고, 입력창·편집·포커스 해제 시 멈춘다', async () => {
+  const control: { current: WalkerControl } = {current:{goal:[3,0,4],run:false,asked:null}};
+  const homes = [{id:'sol',x:0,z:0,profile:null}];
+  const props = {homes,bridges:[],frame:frameOf(homes),focus:'sol',walkerControl:control,onWalk:vi.fn()};
+  const page = await mount(<Stage {...props} />);
+  const key = (code:string,type='keydown',target:EventTarget=window) => {
+    const event = new KeyboardEvent(type,{code,bubbles:true,cancelable:true});
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const chat = document.createElement('input');
+  document.body.append(chat);
+  try {
+    expect(key('KeyW')).toBe(true);
+    expect(control.current.goal).toBeNull();
+    expect(control.current.drive).toEqual({along:1,across:0,run:false});
+    key('ArrowUp');key('KeyW','keyup');key('KeyD');key('ShiftLeft');
+    expect(control.current.drive).toEqual({along:1,across:1,run:true});
+    chat.focus();
+    expect(control.current.drive).toBeNull();
+    expect(key('ArrowLeft','keydown',chat)).toBe(false);
+    expect(control.current.drive).toBeNull();
+    chat.blur();key('KeyA');
+    expect(control.current.drive?.across).toBe(-1);
+    window.dispatchEvent(new Event('blur'));
+    expect(control.current.drive).toBeNull();
+    key('KeyS');
+    expect(control.current.drive?.along).toBe(-1);
+    await page.rerender(<Stage {...props} onPlace={vi.fn()} />);
+    expect(control.current.drive).toBeNull();
+    key('ArrowRight');
+    expect(control.current.drive).toBeNull();
+  } finally {
+    chat.remove();
+    await page.unmount();
   }
 });
 

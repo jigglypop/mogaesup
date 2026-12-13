@@ -6,6 +6,7 @@ import { windField } from '../../grain/materials/wind';
 import { effects } from '../../grain/materials/effects';
 import { environment } from '../../grain/materials/environment';
 import { MaterialTuner } from '../../grain/materials/MaterialTuner';
+import { init as initHand } from 'thousand/hand';
 import { BuildingTime } from '../../grain/rewind/buildingTime';
 import { RewindControls, mode } from '../../grain/rewind/controls';
 import { pickAt } from '../../grain/rewind/visual';
@@ -21,6 +22,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react';
 
 import type { DecorFlag, DecorItem, Terrain, TerrainBlock, TerrainCell } from '../../api/types';
@@ -38,6 +40,10 @@ import type { Compat } from '../compat';
 import type { Profile } from '../profile';
 import { WorldResidents } from './WorldResidents';
 import { ActorLayer, type ModelFrame, type PickActor } from './ActorLayer';
+import type { WalkerControl } from './Walkers';
+import { directionalCodes, readDrive } from './seaWalker';
+import { walkerTerrain } from './walkerTerrain';
+import { WATER_LEVEL } from './waterLevel';
 import type { StageFlag } from './Flag';
 import type { GuestNote } from './GuestPlaques';
 import {
@@ -139,6 +145,7 @@ type StageProps = {
   notes?: readonly GuestNote[];
   onBoard?: (() => void) | undefined;
   onWalk?: ((spot: Spot, twice: boolean) => void) | undefined;
+  walkerControl?: RefObject<WalkerControl> | undefined;
   follow?: (() => readonly [number, number, number] | null) | undefined;
   guardianAway?: boolean;
   treeAt?: readonly [number, number] | null;
@@ -150,6 +157,7 @@ type StageProps = {
 };
 
 import { villageShores } from './ocean/villageShore';
+import { coastCamera } from './coastCamera';
 
 const TURN_PER_PIXEL = 0.0026;
 const TILT_PER_PIXEL = 0.0026;
@@ -247,6 +255,7 @@ function StageImpl({
   onPlace,
   onPaint,
   onWalk,
+  walkerControl,
   follow,
   guardianAway = false,
   treeAt = null,
@@ -342,6 +351,13 @@ function StageImpl({
   const islands = useMemo<StageIsland[]>(() => villageShores(homes, flag), [homes, flag]);
   const islandsRef = useRef(islands);
   islandsRef.current = islands;
+  useLayoutEffect(() => {
+    const home = homes[0];
+    if (!walkerControl || !home) return;
+    const held = walkerControl.current;
+    held.area = walkerTerrain(home, islands, bridges, treeAt, !!actorModels?.care);
+    return () => { delete held.area; };
+  }, [walkerControl, homes, islands, bridges, treeAt, actorModels?.care]);
 
   const bounds = useRef({ minX: -30, maxX: 30, minZ: -30, maxZ: 30 });
   bounds.current = islands.length > 0
@@ -580,19 +596,18 @@ function StageImpl({
     };
 
     const buildingTime = new BuildingTime();
+    let rigidReady = false;
+    void initHand().then(() => { rigidReady=true; }).catch(error=>console.error('Island dynamics unavailable',error));
     const grassMotion = new GrassMotion();
     const crownMotion = new GrassMotion();
     const windInput = new Int32Array(80);
     let habitat: typeof sceneMetaRef.current | undefined;
-    const sampleWind = (x:number,z:number)=>windField(x,z,timeWorld.tick,windInput,effects.pulses);
+    const windCells=new Int16Array(128*128);
+    const sampleWind = (x:number,z:number)=>windField(x,z,timeWorld.tick,windInput,effects.pulses,windCells);
     const sampleCrown = (x:number,z:number)=>sampleWind(x,z)>>3;
-    const reconcileGrass = () => {
-      const grass = sceneMetaRef.current.grass;
-      for (const tuft of grass) {
-        tuft.hidden = worldScene.current?.instances[tuft.index]?.ty !== tuft.pose.ty;
-      }
-      syncDecorGrass(engine, grass, sceneInputsRef.current.decorItems);
-    };
+    let lastEl:number|undefined,lastAz:number|undefined;
+    let cosEl=0,sinEl=0,cosAz=0,sinAz=0;
+    const refreshCamera=()=>{if(alive)lastCamRef.current=engine.getCameraSnapshot();};
     const initialKey = sceneKey;
     let initialScene = undefined;
     if (initialKey) {
@@ -617,6 +632,10 @@ function StageImpl({
         if (!alive) return;
         lastCamRef.current = surface.camera;
         updatePins(surface.camera);
+        // Borrow the SDK's existing RGB10 display buffer for refraction.
+        // The swap-chain texture is render-only and cannot be sampled.
+        const {curRawRgbBuf:rawRgb}=engine as unknown as {curRawRgbBuf:GPUBuffer};
+        Object.assign(surface,{rawRgb,waterPaths:(engine as unknown as {worldAuxBuf:GPUBuffer}).worldAuxBuf});
         modelFrame.current?.(surface);
       },
       onFirstFrame: () => {
@@ -630,7 +649,7 @@ function StageImpl({
       },
       onFrame: (cam) => {
         if (!alive) return;
-        buildingTime.sync(engine, worldScene, reconcileGrass);
+        if (rigidReady) buildingTime.sync(engine, worldScene);
         const plants=sceneMetaRef.current;
         if(habitat!==plants){
           habitat=plants;
@@ -638,6 +657,9 @@ function StageImpl({
         }
         pressure(windInput,timeWorld.tick,timeWorld.entities);
         environment.present();
+        // All grass and tree anchors share this snapshot. Reset even when
+        // revisiting the same tick because edits can change pressure or gusts.
+        windCells.fill(-32768);
         grassMotion.sync(engine, worldScene.current, plants.grass, timeWorld.tick, sampleWind,true,effects.detached);
         if(plants.crowns) crownMotion.sync(engine,worldScene.current,plants.crowns,timeWorld.tick,sampleCrown,true,effects.detached);
         lastCamRef.current = cam;
@@ -687,10 +709,8 @@ function StageImpl({
 
         const az = AZIMUTH + cur.turn;
         const el = clampTilt(cur.tilt);
-        const cosEl = gearCos(el);
-        const sinEl = gearSin(el);
-        const cosAz = gearCos(az);
-        const sinAz = gearSin(az);
+        if(lastEl!==el){lastEl=el;cosEl=gearCos(el);sinEl=gearSin(el);}
+        if(lastAz!==az){lastAz=az;cosAz=gearCos(az);sinAz=gearSin(az);}
 
         const tanY = MOGAESUP_TAN_HALF_Y_Q14 / UNIT_Q14;
         const dist = Math.max(9.0, Math.min(185.0, ((cssH * 0.5) / pxPerMetre) / tanY));
@@ -716,9 +736,16 @@ function StageImpl({
         const tgtArr = targetScratch.current;
         eyeArr[0] = ex; eyeArr[1] = ey; eyeArr[2] = ez;
         tgtArr[0] = tx; tgtArr[1] = ty; tgtArr[2] = tz;
+        const bench = (window as Window & { __coastBench?: { shot: string } }).__coastBench;
+        if (bench && ['127.0.0.1','localhost'].includes(location.hostname)) {
+          const structures = ('fracture' in bench) ? buildingTime.inspect() : [];
+          Object.assign(bench,{structures,physicsTick:timeWorld.tick});
+          const group = structures.find(g=>g.id===bench.shot);
+          coastCamera(bench.shot, eyeArr, tgtArr, tanY, cam.width / Math.max(1,cam.height), group?.bounds);
+        }
         engine.setExternalCamera(eyeArr, tgtArr, false);
         // World applies external camera changes after this callback, before submitting its frame.
-        queueMicrotask(() => { if (alive) lastCamRef.current = engine.getCameraSnapshot(); });
+        queueMicrotask(refreshCamera);
 
         // Gently drive live FlyPet dog pose in the front lawn at ~6 Hz (0 heap alloc, single-slot GPU write!)
         const meta = sceneMetaRef.current;
@@ -863,7 +890,18 @@ function StageImpl({
   }, []);
 
   const pressed = useRef(new Set<Move>());
-  useEffect(() => {
+  const steering = onWalk && !onPlace && !onPaint ? walkerControl : undefined;
+  useLayoutEffect(() => {
+    const held = new Set<string>();
+    const updateDrive = () => {
+      if (!steering) return;
+      const drive = readDrive(held);
+      steering.current.drive = drive;
+      if (drive) {
+        steering.current.goal = null;
+        following.current = true;
+      }
+    };
     let raf = 0;
     let last = 0;
     const step = (now: number) => {
@@ -893,7 +931,14 @@ function StageImpl({
       raf = requestAnimationFrame(step);
     };
     const down = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || keptByPage(event.target)) return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || keptByPage(event.target)) return;
+      if (steering && !mode.enabled && (directionalCodes.has(event.code) || event.code === 'ShiftLeft' || event.code === 'ShiftRight')) {
+        if (directionalCodes.has(event.code)) event.preventDefault();
+        if (event.repeat || held.has(event.code)) return;
+        held.add(event.code);
+        updateDrive();
+        return;
+      }
       const move = KEYS[event.code];
       const factor = ZOOM_KEYS[event.code];
       if (!move && !factor && event.code !== 'Home') return;
@@ -907,20 +952,31 @@ function StageImpl({
       }
     };
     const up = (event: KeyboardEvent) => {
+      if (held.delete(event.code)) updateDrive();
       const move = KEYS[event.code];
       if (move) pressed.current.delete(move);
     };
-    const away = () => pressed.current.clear();
+    const away = () => {
+      pressed.current.clear();
+      held.clear();
+      updateDrive();
+    };
+    const focusChanged = (event: FocusEvent) => { if (keptByPage(event.target)) away(); };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', away);
+    window.addEventListener('focusin', focusChanged);
+    document.addEventListener('visibilitychange', away);
     return () => {
+      away();
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', away);
+      window.removeEventListener('focusin', focusChanged);
+      document.removeEventListener('visibilitychange', away);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, []);
+  }, [steering, village]);
 
   const press = (event: PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === 'touch') {
@@ -1000,14 +1056,23 @@ function StageImpl({
     }
     if (spot && onWalk && home && over(home, spot)) {
       following.current = true;
-      onWalk(spot, twice);
+      const submerged = (walkerControl?.current.area?.height(spot.x,spot.z) ?? 0) < WATER_LEVEL;
+      onWalk(submerged ? screenToGround(event.clientX,event.clientY,WATER_LEVEL) ?? spot : spot, twice);
       return;
     }
     if (spot && onVisit) {
       const targetHome = homesRef.current.find(
         (h, idx) => !h.closed && idx > 0 && islandsRef.current[idx] && over(islandsRef.current[idx]!, spot),
       );
-      if (targetHome) onVisit(targetHome.id);
+      if (targetHome) return onVisit(targetHome.id);
+    }
+    // A single tap on open water is a swim destination. Keep the existing
+    // double tap to reset, and give neighbour links and editing precedence.
+    if (spot && steering && onWalk && !islandsRef.current.some(i => over(i,spot))) {
+      const water = screenToGround(event.clientX,event.clientY,WATER_LEVEL);
+      if (!water) return;
+      following.current = true;
+      onWalk(water,false);
     }
   };
 

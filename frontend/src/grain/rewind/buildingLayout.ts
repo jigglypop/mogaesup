@@ -1,60 +1,40 @@
-import { smaller, larger } from './fixed';
-import type { CustomWorldSceneInput, PackedMortonBlas, TlasInstanceDesc } from 'thousand/eye';
+import { INST_FLAG_DYNAMIC, type CustomWorldSceneInput, type PackedMortonBlas, type TlasInstanceDesc } from 'thousand/eye';
+import type { PartOwner } from './buildingGeometry';
 
-/** Temporary high bit only while the offline-style vertex encoder permutes the rows. */
-export const HOUSE_ROW = 128;
-const rows = new WeakMap<PackedMortonBlas, Int32Array>();
-
-export function takeHouseRows(blas: PackedMortonBlas) {
-  const indices: number[] = [];
-  for (let i = 0; i < blas.triCount; i++) {
-    const p = i * 20 + 3;
-    if (blas.triWords[p]! & HOUSE_ROW) {
-      blas.triWords[p] = blas.triWords[p]! & ~HOUSE_ROW;
-      indices.push(i);
-    }
-  }
-  if (indices.length) rows.set(blas, Int32Array.from(indices));
-}
-
-export interface BuildingPiece { slot: number; rows: Int32Array }
-export interface BuildingGroup {
-  id: string;
+export type BuildingGroup = {
+  id:string;
+  kind:PartOwner['kind'];
+  /** Exact Q10 bounds before transmission to the Hand API. */
+  bounds:[number,number,number,number,number,number];
   owner: boolean;
-  pieces: BuildingPiece[];
-  /** One unrotated slot at the same origin, used as the destination of the first piece's garden. */
-  garden: number;
-  /** XYZ min and max in world Q10, measured solely from tagged triangles. */
-  bounds: Int32Array;
-}
+  groundY?: number;
+  pieces: {slot:number; center:[number,number,number]; half:[number,number,number]}[];
+};
+export const structureOf = new WeakMap<PackedMortonBlas,PartOwner>();
 export const buildings = new WeakMap<CustomWorldSceneInput, readonly BuildingGroup[]>();
 
-export function collectBuilding(groups: BuildingGroup[], id: string, owner: boolean,
-    start: number, instances: readonly TlasInstanceDesc[], meshes: readonly PackedMortonBlas[]) {
-  const pieces: BuildingPiece[] = [];
-  const bounds = Int32Array.of(2147483647,2147483647,2147483647,-2147483647,-2147483647,-2147483647);
-  let garden = -1;
-  for (let slot = start; slot < instances.length; slot++) {
-    const p = instances[slot]!;
-    const mesh = meshes[p.blasId]!;
-    const selected = rows.get(mesh);
-    if (!selected) {
-      if (garden < 0 || p.matId === -1) garden = slot;
-      continue;
+/** Attach a native slot to each authored cluster, reusing the BLAS across
+ * neighbouring homes. Bounds are Q10, half-extents and pivots are Q16. */
+export function collectBuilding(groups: BuildingGroup[], id:string, owner:boolean,
+    start:number, instances:TlasInstanceDesc[], meshes:readonly PackedMortonBlas[]) {
+  const batch = new Map<string,BuildingGroup>();
+  for (let slot=start;slot<instances.length;slot++) {
+    const t=instances[slot]!, mesh=meshes[t.blasId]!;
+    const part=structureOf.get(mesh);
+    if (!part) continue;
+    const a=mesh.localAabb;
+    const x=(a.minX+t.tx),y=(a.minY+t.ty),z=(a.minZ+t.tz);
+    const X=(a.maxX+t.tx),Y=(a.maxY+t.ty),Z=(a.maxZ+t.tz);
+    let group=batch.get(part.key);
+    if (!group) {
+      group={id:part.kind+':'+id+':'+part.key,kind:part.kind,owner,pieces:[],bounds:[x,y,z,X,Y,Z]};
+      batch.set(part.key,group);
+      groups.push(group);
     }
-    pieces.push({ slot, rows: selected });
-    for (let i = 0; i < selected.length; i++) {
-      const o = selected[i]! * 20;
-      for (let v = o; v <= o + 8; v += 4) {
-        const x = mesh.triWords[v]! + p.tx, y = mesh.triWords[v + 1]! + p.ty, z = mesh.triWords[v + 2]! + p.tz;
-        bounds[0] = smaller(bounds[0]!,x); bounds[3] = larger(bounds[3]!,x);
-        bounds[1] = smaller(bounds[1]!,y); bounds[4] = larger(bounds[4]!,y);
-        bounds[2] = smaller(bounds[2]!,z); bounds[5] = larger(bounds[5]!,z);
-      }
-    }
+    const b=group.bounds;
+    group.bounds=[Math.min(b[0],x),Math.min(b[1],y),Math.min(b[2],z),
+                  Math.max(b[3],X),Math.max(b[4],Y),Math.max(b[5],Z)];
+    instances[slot]={...t,flags:t.flags|INST_FLAG_DYNAMIC};
+    group.pieces.push({slot,center:[(x+X)*32,(y+Y)*32,(z+Z)*32],half:[(X-x)*32,(Y-y)*32,(Z-z)*32]});
   }
-  if (!pieces.length) return;
-  // Prefer a mixed solid at the same origin over a separate terrain chunk.
-  if (pieces.length > 1) garden = pieces[1]!.slot;
-  groups.push({ id: 'building:' + id, owner, pieces, garden, bounds });
 }

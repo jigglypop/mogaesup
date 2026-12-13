@@ -39,6 +39,14 @@ export function impact(e: TimeEntity, impulse: number, dx: number, dy: number, d
     e.ring.set(S.FLAGS,e.state[S.FLAGS]! | F.DETACHED);
     e.driven = false;
   } else if (breaks && !joint) {
+    if (e.kind==='static' && e.external) {
+      // Static bodies have no recoil animation. Journal the incoming direction
+      // for replay of the release, even if the display skips the strike tick.
+      e.ring.set(S.RECOIL_VX,mulDiv(dx,Q,len));
+      e.ring.set(S.RECOIL_VY,mulDiv(dy,Q,len));
+      e.ring.set(S.RECOIL_VZ,mulDiv(dz,Q,len));
+      e.ring.set(S.RECOIL_H,impulse);
+    }
     scheduleCurve(e,true,Q,1);
     return true;
   }

@@ -156,8 +156,10 @@ function writeTrack(out:HostPose,track:VectorKeyframeTrack,tick:number,weight:nu
   out.mask|=rotation?2:offset===0?1:4;
 }
 
+const byStrength=(a:AnimationAction,b:AnimationAction)=>b.strength-a.strength||a.order-b.order;
 export class AnimationMixer {
   private readonly actions:AnimationAction[]=[];
+  private readonly active:AnimationAction[]=[];
   private readonly finished:Ended[]=[];
   private readonly targets:HostPose[]=[];
   private readonly bindings:GrainBinding[]=[];
@@ -217,8 +219,13 @@ export class AnimationMixer {
     return this;
   }
   private present() {
-    const active=this.actions.filter(a=>a.running&&a.enabled&&a.strength>0)
-      .sort((a,b)=>b.strength-a.strength||a.order-b.order);
+    const active=this.active;
+    active.length=0;
+    for(let i=0;i<this.actions.length;i++){
+      const a=this.actions[i]!;
+      if(a.running&&a.enabled&&a.strength>0)active.push(a);
+    }
+    if(active.length>1)active.sort(byStrength);
     if(this.bindings.length&&active.length) {
       const [a,b]=active;
       const state:GrainPose=a!.sample();
@@ -251,6 +258,6 @@ export class AnimationMixer {
     this.pending=0;
     return this;
   }
-  uncacheRoot(_root:Object3D){this.actions.length=0;this.targets.length=0;}
+  uncacheRoot(_root:Object3D){this.actions.length=0;this.active.length=0;this.targets.length=0;}
   getRoot(){return this.root;}
 }

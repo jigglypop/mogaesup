@@ -4,6 +4,7 @@ import { lutWGSL } from '../../grain/materials/kernel';
 import { opticsWGSL } from '../../grain/materials/optics';
 import { grainVertexLayouts, actorVertexLayouts, type ActorDraw } from './seamActorGeometry';
 import { timeWorld } from '../../grain/rewind/island';
+import { ActorBatch, batchLayout, batchShader } from './seamActorBatch';
 
 // The caller owns the depth attachments, encoder and presentation. Both passes read
 // the same skin output, placement buffers, wind phase and material coverage.
@@ -196,7 +197,7 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
     .replace('@fragment fn color', 'struct Layer { @location(0) rgba:vec4f, @location(1) entity:vec4f }; @fragment fn color')
     .replace('-> @location(0) vec4f {','-> Layer {')
     .replace('return vec4f(rgb * opacity, opacity);','return Layer(vec4f(rgb * opacity, opacity),unpack4x8unorm(v.entity>>6u));') : source;
-  const module = device.createShaderModule({ label: 'island meshes', code });
+  const module = device.createShaderModule({ label: 'island meshes', code:code+batchShader });
   const materialTable=acquireMaterials(device);
   // Only the raster interface widens a Q20 vertex to a WebGPU clip coordinate.
   const packedCode=code
@@ -229,6 +230,12 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
   const materialLayout = device.createBindGroupLayout({ entries });
   const depthPass = device.createPipelineLayout({ bindGroupLayouts: [shadowLayout, materialLayout] });
   const colorPass = device.createPipelineLayout({ bindGroupLayouts: [colorLayout, materialLayout] });
+  const poseLayout=device.createBindGroupLayout({entries:[
+    {binding:0,visibility:1,buffer:{type:'read-only-storage'}},
+  ]});
+  const batchDepth=device.createPipelineLayout({bindGroupLayouts:[shadowLayout,materialLayout,poseLayout]});
+  const batchColor=device.createPipelineLayout({bindGroupLayouts:[colorLayout,materialLayout,poseLayout]});
+  const batches=new ActorBatch(device,poseLayout);
   const sharedEntries: GPUBindGroupEntry[] = [
     { binding: 0, resource: { buffer: constants } }, { binding: 1, resource: { buffer: cameraData } },
   ];
@@ -237,7 +244,7 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
     ...sharedEntries, {binding:13,resource:{buffer:materialTable.buffer}}, { binding: 2, resource: shadow },
     { binding: 3, resource: device.createSampler({ compare: 'less-equal', minFilter: 'linear', magFilter: 'linear' }) },
   ] });
-  const pipelines = new Map<string, GPURenderPipeline>();
+  const pipelines = new Map<number | string, GPURenderPipeline>();
   const materials = new Map<Material, BoundMaterial>();
   const staging = new Float32Array(48);
   let tick = 0;
@@ -246,9 +253,13 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
     const m = draw.material;
     let item = materials.get(m);
     if (item && item.tick === tick) return item.group;
-    const textures = [draw.map, draw.sampler, draw.alphaMap, draw.alphaSampler,
-      draw.normalMap, draw.normalSampler, draw.emissiveMap, draw.emissiveSampler];
-    if (!item || textures.some((entry, index) => item!.textures[index] !== entry)) {
+    const old = item?.textures;
+    if (!item || !old || old[0] !== draw.map || old[1] !== draw.sampler ||
+        old[2] !== draw.alphaMap || old[3] !== draw.alphaSampler ||
+        old[4] !== draw.normalMap || old[5] !== draw.normalSampler ||
+        old[6] !== draw.emissiveMap || old[7] !== draw.emissiveSampler) {
+      const textures = [draw.map, draw.sampler, draw.alphaMap, draw.alphaSampler,
+        draw.normalMap, draw.normalSampler, draw.emissiveMap, draw.emissiveSampler];
       const buffer = item?.buffer ?? device.createBuffer({ label: 'island surface', size: staging.byteLength, usage: uniformCopy });
       const group = device.createBindGroup({
         layout: materialLayout, entries: [
@@ -260,7 +271,9 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
       materials.set(m, item);
     }
     materialData(staging, m);
-    if (item.tick < 0 || staging.some((value, i) => value !== item!.data[i])) {
+    let changed = item.tick < 0;
+    for (let i = 0; !changed && i < staging.length; i++) changed = staging[i] !== item.data[i];
+    if (changed) {
       item.data.set(staging);
       device.queue.writeBuffer(item.buffer, 0, item.data);
     }
@@ -276,14 +289,23 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
     const cullMode = depth || side === DoubleSide ? 'none' : side === BackSide ? 'front' : 'back';
     const bias = !depth && m.polygonOffset ? Math.round(m.polygonOffsetUnits) : 0;
     const slope = !depth && m.polygonOffset ? m.polygonOffsetFactor : 0;
-    const key = draw.integer + '/' + (depth ? 'depth/' + topology : [topology, frontFace, cullMode, blend ? m.blending : 0,
-      m.depthWrite, m.depthTest, m.colorWrite, bias, slope].join('/'));
+    // Fixed state fits in 13 bits. Only polygon-offset draws need an arbitrary numeric suffix.
+    const input = draw.palette ? 2 : draw.integer ? 1 : 0;
+    const primitive = topology === 'triangle-list' ? 0 : topology === 'line-list' ? 1 : topology === 'line-strip' ? 2 : 3;
+    const state = input | (primitive << 2) | (Number(depth) << 4) | (Number(frontFace === 'cw') << 5) |
+      ((cullMode === 'none' ? 0 : cullMode === 'front' ? 1 : 2) << 6) |
+      ((!blend ? 0 : blend === blendLight ? 1 : 2) << 8) |
+      (Number(depth || m.depthWrite) << 10) | (Number(depth || m.depthTest) << 11) | (Number(!depth && m.colorWrite) << 12);
+    const key = bias || slope ? state + '/' + bias + '/' + slope : state;
     let result = pipelines.get(key);
     if (result) return result;
+    const label = (draw.palette?'batch':draw.integer) + '/' + (depth ? 'depth/' + topology : [topology, frontFace, cullMode, blend ? m.blending : 0,
+      m.depthWrite, m.depthTest, m.colorWrite, bias, slope].join('/'));
     result = device.createRenderPipeline({
-      label: 'island ' + key, layout: depth ? depthPass : colorPass,
-      vertex: { module:draw.integer?packedModule:module, entryPoint: depth ? 'caster' : 'model', buffers: draw.integer?grainVertexLayouts:actorVertexLayouts },
-      fragment: { module:draw.integer?packedModule:module, entryPoint: depth ? 'depthOnly' : 'color',
+      label: 'island ' + label, layout: draw.palette ? (depth?batchDepth:batchColor) : (depth ? depthPass : colorPass),
+      vertex: draw.palette ? {module,entryPoint:depth?'batchCaster':'batchModel',buffers:[batchLayout]} :
+        { module:draw.integer?packedModule:module, entryPoint: depth ? 'caster' : 'model', buffers: draw.integer?grainVertexLayouts:actorVertexLayouts },
+      fragment: depth && draw.palette ? undefined : { module:draw.integer?packedModule:module, entryPoint: depth ? 'depthOnly' : 'color',
         targets: depth ? [] : [{ format, blend, writeMask: m.colorWrite ? 15 : 0 },
           ...(picking ? [{format:'rgba8unorm' as const, writeMask:m.colorWrite?15:0}] : [])] },
       primitive: { topology, frontFace, cullMode, stripIndexFormat: topology === 'line-strip' ? 'uint32' : undefined },
@@ -303,7 +325,8 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
     pass.setPipeline(pipeline(draw, depth, twoPass ? BackSide : m.side));
     pass.setBindGroup(1, material(draw));
     pass.setVertexBuffer(0, draw.vertex);
-    pass.setVertexBuffer(1, draw.instances);
+    if(draw.palette)pass.setBindGroup(2,draw.palette);
+    else pass.setVertexBuffer(1, draw.instances);
     pass.setIndexBuffer(draw.index, 'uint32');
     pass.drawIndexed(draw.count, draw.instanceCount, draw.first);
     if (twoPass) {
@@ -314,11 +337,20 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
 
   const opaque: ActorDraw[] = [];
   const translucent: ActorDraw[] = [];
+  let zx = 0, zy = 0, zz = 0;
+  function distance(draw: ActorDraw) {
+    const p = draw.object.matrixWorld.elements;
+    return zx * p[12]! + zy * p[13]! + zz * p[14]!;
+  }
+  function order(a: ActorDraw, b: ActorDraw) { return a.object.renderOrder - b.object.renderOrder; }
+  function alphaOrder(a: ActorDraw, b: ActorDraw) { return order(a, b) || distance(a) - distance(b); }
+  let frameDraws:readonly ActorDraw[]=[];
   return {
     shadows(pass: GPURenderPassEncoder, draws: readonly ActorDraw[]) {
       tick++;
       pass.setBindGroup(0, shadowFrame);
-      for (const draw of draws) if (draw.castShadow) submit(pass, draw, true);
+      frameDraws=batches.prepare(draws);
+      for (const draw of frameDraws) if (draw.castShadow) submit(pass, draw, true);
     },
     color(pass: GPURenderPassEncoder, draws: readonly ActorDraw[], camera: Camera) {
       // Both passes are recorded before the caller submits this command buffer.
@@ -327,16 +359,13 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
       device.queue.writeBuffer(cameraData, 0, eye);
       pass.setBindGroup(0, colorFrame);
       opaque.length = translucent.length = 0;
-      for (const draw of draws) {
-        if (!draw.shadowOnly) (draw.material.transparent ? translucent : opaque).push(draw);
+      for (const draw of frameDraws.length ? frameDraws : draws) {
+        if (!draw.shadowOnly && !draw.outside) (draw.material.transparent ? translucent : opaque).push(draw);
       }
       const z = camera.matrixWorldInverse.elements;
-      const distance = (draw: ActorDraw) => {
-        const p = draw.object.matrixWorld.elements;
-        return z[2]! * p[12]! + z[6]! * p[13]! + z[10]! * p[14]!;
-      };
-      opaque.sort((a, b) => a.object.renderOrder - b.object.renderOrder);
-      translucent.sort((a, b) => a.object.renderOrder - b.object.renderOrder || distance(a) - distance(b));
+      zx = z[2]!; zy = z[6]!; zz = z[10]!;
+      opaque.sort(order);
+      translucent.sort(alphaOrder);
       for (const draw of opaque) submit(pass, draw, false);
       for (const draw of translucent) submit(pass, draw, false);
       if (tick % 60 === 0) for (const [key, item] of materials) if (item.tick < tick - 60) {
@@ -345,6 +374,7 @@ export function seamActorDraw(device: GPUDevice, constants: GPUBuffer, format: G
       }
     },
     dispose() {
+      batches.dispose();
       materialTable.release();
       cameraData.destroy();
       for (const item of materials.values()) item.buffer.destroy();

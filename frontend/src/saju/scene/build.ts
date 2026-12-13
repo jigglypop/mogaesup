@@ -68,7 +68,7 @@ export type Life =
 export type PaneStyle = 'room' | 'paper' | 'lantern';
 
 type Template = { positions: ArrayLike<number>; normals: ArrayLike<number>; uvs: ArrayLike<number>; indices: ArrayLike<number>; wrap: boolean };
-type Pile = { material: MeshStandardMaterial; look: Finishing; cast: boolean; tile: number; grain: boolean; positions: number[]; normals: number[]; uvs: number[]; colors: number[]; indices: number[] };
+type Pile = { material: MeshStandardMaterial; look: Finishing; cast: boolean; tile: number; grain: boolean; positions: number[]; normals: number[]; uvs: number[]; colors: number[]; indices: number[]; partEnds?: number[] };
 type Sprigs = { matrices: number[]; colors: number[]; outs: number[] };
 
 /**
@@ -92,7 +92,10 @@ export class BuiltGeometry extends BufferGeometry {
 
 /** A mesh of a build: `look` is what its material is made from (a build that has none for a mesh is not kept between visits). */
 export type BuiltMesh = { geometry: BuiltGeometry; material: MeshStandardMaterial; cast: boolean; look?: Finishing };
-export type BuiltSprigs = { kind: SprigKind; count: number; matrices: Float32Array; colors: Float32Array; outs: Float32Array };
+export type BuiltSprigs = {
+  kind: SprigKind; count: number; matrices: Float32Array; colors: Float32Array; outs: Float32Array;
+  stonePaths?: ReadonlyMap<number, string>;
+};
 export type Build = { meshes: BuiltMesh[]; sprigs: BuiltSprigs[]; lamps: Lamp[]; lives: Life[] };
 
 const templates = new Map<string, Template>();
@@ -354,6 +357,7 @@ export function mergeBuilds(parts: readonly { build: Build; at: V3 }[]): Build {
   const piles = new Map<string, { material: MeshStandardMaterial; cast: boolean; look: Finishing | undefined; items: { geometry: BuiltGeometry; at: V3 }[] }>();
   const meshes: BuiltMesh[] = [];
   const scattered = new Map<SprigKind, { matrices: Float32Array[]; colors: Float32Array[]; outs: Float32Array[]; count: number }>();
+  let stonePaths: Map<number, string> | undefined;
   const lamps: Lamp[] = [];
   const lives: Life[] = [];
   for (const { build, at } of parts) {
@@ -379,6 +383,10 @@ export function mergeBuilds(parts: readonly { build: Build; at: V3 }[]): Build {
       kind.matrices.push(matrices);
       kind.colors.push(sprigs.colors);
       kind.outs.push(sprigs.outs);
+      if (sprigs.stonePaths && sprigs.kind === 'pebble') {
+        stonePaths ??= new Map<number, string>();
+        for (const [index, id] of sprigs.stonePaths) stonePaths.set(kind.count + index, id);
+      }
       kind.count += sprigs.count;
       scattered.set(sprigs.kind, kind);
     }
@@ -399,11 +407,42 @@ export function mergeBuilds(parts: readonly { build: Build; at: V3 }[]): Build {
     }
     return all;
   };
-  const sprigs: BuiltSprigs[] = [...scattered].map(([kind, { matrices, colors, outs, count }]) => ({ kind, count, matrices: concat(matrices), colors: concat(colors), outs: concat(outs) }));
+  const sprigs: BuiltSprigs[] = [...scattered].map(([kind, { matrices, colors, outs, count }]) => ({
+    kind, count, matrices: concat(matrices), colors: concat(colors), outs: concat(outs),
+    ...(kind === 'pebble' && stonePaths ? { stonePaths } : {}),
+  }));
   return { meshes, sprigs, lamps, lives };
 }
 
+export type Masonry = { kind: 'lantern' | 'bridge' };
+type Trace = { body: Masonry; from: number; end: number };
+export const structureSpans = new WeakMap<BuiltMesh, Trace[]>();
+export const primitiveEnds = new WeakMap<BuiltMesh, readonly number[]>();
+
 export class Builder {
+  trackPrimitives = false;
+  private stonePaths?: Map<number, string>;
+
+  // Only the pebbles actually emitted by the path builder belong to the
+  // crossing. Nearby garden stones share this batch but stay static.
+  steppingPath(id: string, draw: () => void): void {
+    if (!headlessBuildMode) return draw();
+    const count = () => (this.sprigs.get('pebble')?.colors.length ?? 0) / 3;
+    const from = count();
+    draw();
+    const end = count();
+    if (end === from) return;
+    const paths = this.stonePaths ??= new Map<number, string>();
+    for (let i = from; i < end; i++) paths.set(i, id);
+  }
+  private readonly masonry: { body: Masonry; mark: ReturnType<Builder['traceTriangles']> }[] = [];
+
+  /** Preserve the individual lamp or crossing even when several share a material pile. */
+  structure(kind: Masonry['kind'], draw: () => void) {
+    if (!headlessBuildMode) return draw();
+    this.masonry.push({ body: { kind }, mark: this.traceTriangles(draw) });
+  }
+
   /** The numbers this build scatters by: the same for the same seed. */
   readonly random: () => number;
   /** How thickly leaves, stones and flowers are scattered: 1 in full, less for a device that would labour over them. */
@@ -513,6 +552,7 @@ export class Builder {
       pile.colors.push(paint.r * tone, paint.g * tone, paint.b * tone);
     }
     for (let index = 0; index < indices.length; index++) pile.indices.push(base + indices[index]!);
+    if (headlessBuildMode || this.trackPrimitives) (pile.partEnds ??= []).push(pile.indices.length / 3);
   }
 
   /** A box `size` wide, high and deep, centred on `at`. */
@@ -617,6 +657,7 @@ export class Builder {
         pile.indices.push(a, a + 1, b, a + 1, b + 1, b);
       }
     }
+    if (headlessBuildMode || this.trackPrimitives) (pile.partEnds ??= []).push(pile.indices.length / 3);
     return this;
   }
 
@@ -676,6 +717,7 @@ export class Builder {
         pile.indices.push(a, c, a + 1, a + 1, c, c + 1);
       }
     }
+    if (headlessBuildMode || this.trackPrimitives) (pile.partEnds ??= []).push(pile.indices.length / 3);
     return this;
   }
 
@@ -691,6 +733,7 @@ export class Builder {
     for (let index = 0; index < uvs.length; index++) pile.uvs.push(uvs[index]! / pile.tile);
     for (let index = 0; index < tints.length; index++) pile.colors.push(tints[index]!);
     for (let index = 0; index < indices.length; index++) pile.indices.push(base + indices[index]!);
+    if (headlessBuildMode || this.trackPrimitives) (pile.partEnds ??= []).push(pile.indices.length / 3);
     return this;
   }
 
@@ -781,11 +824,23 @@ export class Builder {
       const count = pile.positions.length / 3;
       geometry.setIndex(new BufferAttribute(count > 65535 ? new Uint32Array(pile.indices) : new Uint16Array(pile.indices), 1));
       meshes.push({ geometry, material: pile.material, cast: pile.cast, look: pile.look });
+      if (pile.partEnds) primitiveEnds.set(meshes[meshes.length - 1]!, pile.partEnds);
     }
     const sprigs: BuiltSprigs[] = [];
     for (const [kind, { matrices, colors: tints, outs }] of this.sprigs) {
-      sprigs.push({ kind, count: tints.length / 3, matrices: new Float32Array(matrices), colors: new Float32Array(tints), outs: new Float32Array(outs) });
+      sprigs.push({ kind, count: tints.length / 3, matrices: new Float32Array(matrices), colors: new Float32Array(tints), outs: new Float32Array(outs),
+        ...(kind === 'pebble' && this.stonePaths ? { stonePaths: this.stonePaths } : {}) });
     }
-    return { meshes, sprigs, lamps: this.lamps, lives: this.lives };
+    const build = { meshes, sprigs, lamps: this.lamps, lives: this.lives };
+    for (const { body, mark } of this.masonry) {
+      const rows = new Map<BuiltMesh, readonly [number, number]>();
+      mark(build, rows);
+      for (const [mesh, [from, end]] of rows) {
+        const spans = structureSpans.get(mesh) ?? [];
+        spans.push({ body, from, end });
+        structureSpans.set(mesh, spans);
+      }
+    }
+    return build;
   }
 }

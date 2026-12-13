@@ -5,7 +5,7 @@ import {
   CanvasTexture as EyeCanvasTexture, DataTexture as EyeDataTexture, type Texture as EyeTexture,
 } from 'thousand/scene';
 
-import { materialFor, shareLampGain, type BuiltMesh } from './build';
+import { materialFor, primitiveEnds, shareLampGain, type BuiltMesh } from './build';
 
 // Three owns the renderer objects. The builder and paint worker own their CPU arrays.
 const textures = new WeakMap<EyeTexture, Texture>();
@@ -89,6 +89,8 @@ function threeMaterial(mesh: BuiltMesh): MeshStandardMaterial {
 /** A fresh geometry per mount, including the original winding, UVs and index width. */
 export function threeBuiltMesh(mesh: BuiltMesh) {
   const geometry = new BufferGeometry();
+  const ends = primitiveEnds.get(mesh);
+  if (ends) geometry.userData['pieceEnds'] = ends;
   for (const [name, attr] of Object.entries(mesh.geometry.attributes)) {
     geometry.setAttribute(name, new BufferAttribute(attr.array, attr.itemSize, attr.normalized));
   }

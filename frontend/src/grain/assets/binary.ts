@@ -50,6 +50,21 @@ let visits=new Uint8Array(128);
 const external = new WeakMap<ArrayBuffer, Map<number,Binding>>();
 export const needsDictionary = (buffer: ArrayBuffer) => buffer.byteLength >= 92 && !!new Int32Array(buffer, 88, 1)[0];
 export function expand(span: number, value: number, max: number) {
+  // Fold the span into quotient and remainder without constructing BigInts
+  // for each foot/picking vertex. For M=2^k-1, hi*2^k+lo=hi*M+hi+lo.
+  if((max===2047||max===1023)&&span===(span>>>0)&&value===(value&max)) {
+    const k=max===2047?11:10;
+    let remainder=span,q=0;
+    while(remainder>max) {
+      const hi=remainder>>>k;
+      q+=hi;
+      remainder=(remainder&max)+hi;
+    }
+    // remainder <= M, so the rounded product fits below 2^(2k).
+    const product=remainder*value+(max>>>1);
+    const hi=product>>>k;
+    return q*value+hi+Number((product&max)+hi>=max);
+  }
   const n = span * value + (max >> 1);
   return quotient(n,max);
 }
@@ -78,6 +93,8 @@ export class GrainAsset {
   private readonly order: number[] = [];
   private readonly initial: Int32Array;
   private readonly pose: Int32Array;
+  private readonly previousPose: Int32Array;
+  private readonly overrideMatrix=new Int32Array(12);
   private readonly local: Int32Array;
   private readonly world: Int32Array;
   private readonly inverse: Int32Array;
@@ -128,6 +145,7 @@ export class GrainAsset {
     this.slotNodes = new Int32Array(buffer,w[15]!,this.slots).slice();
     this.initial = new Int32Array(nodeCount*10);
     this.pose = new Int32Array(nodeCount*10);
+    this.previousPose = new Int32Array(nodeCount*10);
     this.local = new Int32Array(nodeCount*12);
     this.world = new Int32Array(nodeCount*12);
     this.inverse = new Int32Array(nodeCount*12);
@@ -334,14 +352,18 @@ export class GrainAsset {
         else t.curve.write(time,this.pose,t.node*10+t.target);
       }
     }
-    for(const n of this.order){
-      const off=12*n, parent=this.nodes[n]!.parent;
-      if(parent<0)compose(this.pose,10*n,this.world,off);
-      else {
-        compose(this.pose,10*n,this.local,off);
-        product(this.world,parent*12,this.local,off,this.world,off);
-      }
+    // A changed parent still propagates into every world matrix. Only the
+    // local rotor/scale composition can be reused when its seven words match.
+    for(let i=0;i<this.order.length;i++){
+      const n=this.order[i]!,off=12*n,t=10*n,parent=this.nodes[n]!.parent;
+      const out=parent<0?this.world:this.local;
+      let changed=this.currentKey<0;
+      for(let j=3;j<10&&!changed;j++)changed=this.previousPose[t+j]!==this.pose[t+j];
+      if(changed)compose(this.pose,t,out,off);
+      else for(let j=0;j<3;j++)out[off+9+j]=this.pose[t+j]!;
+      if(parent>=0)product(this.world,parent*12,this.local,off,this.world,off);
     }
+    this.previousPose.set(this.pose);
     for(let i=0;i<this.slots;++i){
       const raw=this.slotNodes[i]!, n=raw&0x7fffffff;
       if(raw<0) product(this.world,n*12,this.inverse,n*12,this.palette,i*12);
@@ -366,11 +388,11 @@ export class GrainAsset {
   writeOverride(dst:Int32Array,nodeIndex:number,world:readonly number[]){
     const node=this.nodes[nodeIndex]!;
     const address=node.slot*12;
-    const m=this.local;
+    const m=this.overrideMatrix;
     let j=0;
     for(const k of [0,4,8,1,5,9,2,6,10,12,13,14])m[j++]=captureQ20(world[k]!);
     if(node.joint)product(m,0,this.inverse,nodeIndex*12,dst,address);
-    else dst.set(m.subarray(0,12),address);
+    else dst.set(m,address);
   }
 
   joint(part:number,index:number,lane:number):number {
@@ -420,7 +442,10 @@ export class GrainAsset {
         position[r]=position[r]!+w*u;
       }
     }
-    for(let k=0;k<3;++k)position[k]=Number(BigInt(position[k]!+32)>>6n);
+    for(let k=0;k<3;++k){
+      const n=position[k]!+32;
+      position[k]=(n|0)===n?n>>6:Number(BigInt(n)>>6n);
+    }
     return position;
   }
 

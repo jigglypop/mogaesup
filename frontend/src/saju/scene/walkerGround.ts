@@ -45,11 +45,17 @@ export function walkerSole(figure: Object3D): () => number {
     } else inverse.identity();
     figure.updateMatrixWorld(true);
     let bottom = Infinity;
-    for (const { skin, indices } of feet) {
-      local.multiplyMatrices(inverse, skin.matrixWorld);
-      for (const index of indices) {
-        skin.getVertexPosition(index, vertex).applyMatrix4(local);
-        if (vertex.y < bottom) bottom = vertex.y;
+    for (let f = 0; f < feet.length; f++) {
+      const { skin, indices } = feet[f]!;
+      const m = local.multiplyMatrices(inverse, skin.matrixWorld).elements;
+      for (let i = 0; i < indices.length; i++) {
+        const point = skin.getVertexPosition(indices[i]!, vertex);
+        // Only the vertical component is needed. Keep the adapter's exact
+        // homogeneous divisor and operation order without writing X and Z.
+        const x = point.x, y = point.y, z = point.z;
+        const w = 1 / (m[3]! * x + m[7]! * y + m[11]! * z + m[15]! || 1);
+        const height = (m[1]! * x + m[5]! * y + m[9]! * z + m[13]!) * w;
+        if (height < bottom) bottom = height;
       }
     }
     return Number.isFinite(bottom) ? bottom : 0;

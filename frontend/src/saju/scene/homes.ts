@@ -704,7 +704,7 @@ const water: Plan = {
     // 벚나무 in full flower.
     tree(b, yard.at([4.3, -2.3], [5.4, -2.8]), { height: 4.5, spread: 4.0, bark: '#4a3a36', leaves: blossom, lobes: 6, flat: 0.68, blooms: { colors: ['#ffe9f0', '#f9c4d4', '#ffffff'], share: 0.4 } });
     // The willow by the pond: on a neighbour's smaller island it stands south of it, its strands short of the landings.
-    willow(b, yard.at([-2.1, 4.45], [-5.5, 2.9]), { height: 4.1, spread: yard.kind === 'home' ? 3.0 : 2.6, leaves: ['#8fbf5a', '#a3cc68', '#7cae4c', '#b5d67a'] });
+    willow(b, yard.at([-2.1, 4.45], [-5.5, 2.9]), { height: 4.1, distant: yard.kind === 'neighbour', spread: yard.kind === 'home' ? 3.0 : 2.6, leaves: ['#8fbf5a', '#a3cc68', '#7cae4c', '#b5d67a'] });
     bush(b, yard.at([4.4, 2.2], [5.3, 2.5]), 0.5, GREENS, { colors: HYDRANGEA, count: 13, kind: 'puff', size: 0.17 });
   },
   garden: (b, site) => {

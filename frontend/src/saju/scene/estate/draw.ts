@@ -89,15 +89,15 @@ function leavesOf(species: Species, season: Season): { leaves: Palette; density:
     case 'bamboo':
       return { leaves: ['#8fb35a', '#a3c268', '#7ba04e'], density: 1 };
     case 'maple':
-      return { leaves: season.key === 'autumn' ? ['#c8452c', '#d95a2f', '#e08a2e', '#b3381f'] : season.leaves, density: full };
+      return { leaves: season.key === 'autumn' ? ['#c8452c', '#d95a2f', '#e08a2e', '#b3381f'] : season.key==='winter'?['#b26944','#c47b46','#dba255']:season.leaves, density: full };
     case 'ginkgo':
       return { leaves: season.key === 'autumn' ? ['#f2c94c', '#e8b83a', '#f6d870'] : season.leaves, density: full };
     case 'birch':
-      return { leaves: season.key === 'autumn' ? ['#e0c050', '#d8b040', '#c9a040'] : season.key === 'winter' ? season.leaves : ['#9fc25a', '#b3cf68', '#8ab04d'], density: full };
+      return { leaves: season.key === 'autumn' ? ['#e0c050', '#d8b040', '#c9a040'] : season.key === 'winter' ? ['#80a780','#adc984','#95b876'] : ['#9fc25a', '#b3cf68', '#8ab04d'], density: full };
     case 'willow':
-      return { leaves: season.key === 'winter' ? season.leaves : season.key === 'autumn' ? ['#c9c060', '#b8b050', '#d8cf78'] : ['#8fbf5a', '#a3cc68', '#7cae4c', '#b5d67a'], density: full };
+      return { leaves: season.key === 'winter' ? ['#81a364','#a6bc78','#aac082'] : season.key === 'autumn' ? ['#c9c060', '#b8b050', '#d8cf78'] : ['#8fbf5a', '#a3cc68', '#7cae4c', '#b5d67a'], density: full };
     default:
-      return { leaves: season.leaves, density: full };
+      return { leaves: season.key==='winter'?['#6d9658','#8ab05d','#749e61','#98b964']:season.leaves, density: full };
   }
 }
 
@@ -794,7 +794,7 @@ function drawPlacements(b: Builder, estate: Estate, options: DrawOptions, keep: 
         guestBoard(b, at, placement.facing);
         break;
       case 'footbridge':
-        footbridge(b, placement, estate);
+        b.structure('bridge', () => footbridge(b, placement, estate));
         break;
       case 'jetty': {
         const { jetty: dock } = estate;
@@ -926,7 +926,7 @@ function drawPaths(b: Builder, estate: Estate, site: EstateSite): void {
         const { at } = pointAlong(path.line, index / 60);
         if (site.pond(at[0], at[1]) < -0.4 && site.shore(at[0], at[1]) > 0.6) points.push(at);
       }
-      steppingStones(b, points, 0.56, stones);
+      b.steppingPath(path.id, () => steppingStones(b, points, 0.56, stones));
     } else {
       const length = path.line.length * 0.4;
       const count = Math.round(length / 2.4);

@@ -70,8 +70,9 @@ export function particleRaster(device:GPUDevice,frame:GPUBuffer,lut:GPUBuffer,fo
       for(let j=3;j<count*8&&!(solid&&soft);j+=8) {
         const kind=drawData[j];
         if(kind===Particle.Grain||kind===Particle.Leaf||kind===Particle.Blade||kind===Particle.Ball)solid=true;
-        else soft=true;
+        else if(kind===Particle.Core||kind===Particle.Arc||kind===Particle.Flame||kind===Particle.Smoke)soft=true;
       }
+      if(!solid&&!soft)return;
       axes.set(camera.r); axes[3]=tick;
       axes.set(camera.u,4); axes[7]=wind;
       axes.set(camera.f,8); axes[11]=count;

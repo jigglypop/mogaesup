@@ -4,7 +4,7 @@ import { DeltaRing, F, LocalTimeWorld, Q, S, cellAt, fromQ16, q16, type TimeEnti
 const origin = { x: 0, y: 0, z: 0 };
 function totals(e: TimeEntity) {
   let mass = 0, velocity = 0;
-  for (let i = S.CELLS; i < e.state.length; i += 2) {
+  for (let i = S.CELLS; i < e.liquidOffset; i += 2) {
     mass += e.state[i]!;
     velocity += e.state[i + 1]!;
   }

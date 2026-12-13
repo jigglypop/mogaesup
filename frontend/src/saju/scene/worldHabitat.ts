@@ -3,7 +3,6 @@ import {
   UNIT_Q14,
   buildMortonBlas,
   buildPineTreeTris,
-  buildGrassTuftTris,
   buildBoulderTris,
   cpuTrisToFixedMesh,
   type PackedMortonBlas,
@@ -16,11 +15,13 @@ import { EstateSite } from './estate/site';
 import { WATER_LEVEL } from './waterLevel';
 import { hash, noise2, rng } from './noise';
 import { WATER_ZONE } from './petIslandEnv';
+import { meadowTuft } from './nativeFoliage';
 import { ISLANDS, shoreAt } from './terrain';
 
 export type HabitatForm = 'pine' | 'fir' | 'grass' | 'rock';
 export type HabitatInstance = {
   form: HabitatForm;
+  cut?: 'lawn' | 'edge';
   x: number;
   y: number;
   z: number;
@@ -85,6 +86,27 @@ export function coveredByDecor(x: number, z: number, radius: number, items: read
     if ((x - item.x) ** 2 + (z - item.z) ** 2 <= reach ** 2) return true;
   }
   return false;
+}
+
+// Keep alternative planting sites with the compiled estate. Decorations
+// can move independently of the cached terrain and its bridge approaches.
+export function mapleSites(estate: Estate, tiles: readonly TerrainCell[], blocks: readonly TerrainBlock[]) {
+  const site = new EstateSite(estate);
+  const { at: [hx, hz], footprint: f } = estate.house;
+  const result: [number, number, number][] = [];
+  for (const [x, z] of [[10.5, 3], [11, 4], [-9.5, 5], [-6, 23], [10.5, 26.5], [-8, 3.5], [13, -3], [-12, -3]] as const) {
+    const near = (a: number, b: number, r: number) => (x-a)**2 + (z-b)**2 < r*r;
+    if (x > hx - f.left - 3 && x < hx + f.right + 3 && z > hz - f.back - 3 && z < hz + f.front + 3) continue;
+    const y = site.height(x, z);
+    if (y < -.002 || site.shore(x, z) < 2 || site.pond(x,z) > -2 || site.streamAt(x,z) > -2 ||
+        site.sand(x,z) > .15 || site.path(x,z).share || near(...estate.tree, CHRISTMAS_REACH + 2) ||
+        estate.landings.some(p => near(...p.foot, 4)) || estate.decor.some(p => near(...p.at, p.reach + 1)) ||
+        estate.placements.some(p => near(...p.at, p.reach + (p.tree ? 1.5 : 1))) ||
+        estate.bare.some(p => near(p.x, p.z, Math.max(p.rx, p.rz) + 1)) ||
+        tiles.some(p => near(p.x + .5, p.z + .5, 1.5)) || blocks.some(p => near(p.x + .5, p.z + .5, 2))) continue;
+    result.push([x, y, z]);
+  }
+  return result;
 }
 
 export function worldHabitat(
@@ -181,10 +203,36 @@ export function worldHabitat(
   }
 
   if (terrain !== 'default' && terrain !== 'moss') return habitat;
-  function tuft(x: number, z: number, scale: number, yaw: number): void {
+  function tuft(x: number, z: number, scale: number, yaw: number, field = false): boolean {
+    // Keep the porch and approach open without moving the shore stones.
+    const porch = 1.15 + .7 * scale;
+    if (x >= hx-foot.left-porch && x <= hx+foot.right+porch &&
+        z >= hz-foot.back-porch && z <= hz+foot.front+porch+.65) return false;
+    if (!field && hash(Math.round(x*32), Math.round(z*32), estate.seed + 7) < .27) return false;
     const y = site.height(x, z);
-    if (y < -0.06 || site.sand(x, z) > 0.03 || site.pond(x, z) > -0.38 || !clear(x, z, scale * 0.7)) return;
-    habitat.push({ form: 'grass', x, y, z, scale, yaw });
+    if (y < -0.06 || site.sand(x, z) > 0.03 || site.pond(x, z) > -0.38 || !clear(x, z, scale * 0.7)) return false;
+    const r = scale * .61;
+    const rim = scale * .73 + .43;
+    for (let k = 0; k < 8; k++) {
+      if (site.path(x + rim * gearCos(k * TAU / 8), z + rim * gearSin(k * TAU / 8)).share > 0) return false;
+    }
+    if (site.strand(x-r, z) || site.strand(x+r, z) || site.strand(x, z-r) || site.strand(x, z+r)) return false;
+    if (field || site.shore(x,z) < 1.5 || site.pond(x,z) > -1.8) {
+      // The larger patches sit on dry, level ground. Sample the diagonal
+      // gaps of the path test too, so a bend cannot cut through the roots.
+      for (let k = 0; k < 8; k++) {
+        const px = x + r * gearCos(k * TAU / 8), pz = z + r * gearSin(k * TAU / 8);
+        if (site.height(px,pz) < (field ? -.045 : -.155) || site.sand(px,pz) > .03 ||
+            (k % 2 && site.path(px,pz).share > 0)) return false;
+      }
+    }
+    // Cut the inner lawn lower and feather it into the taller field.
+    // Preserve root extent, coverage and density independently of blade height.
+    const distance = gearHypot(x - estate.house.at[0], z - estate.house.at[1]);
+    const verge = distance + 4 * noise2(x*.19,z*.19,estate.seed) - 2;
+    const cut = verge < 11 ? 'lawn' : verge < 17 || !field ? 'edge' : undefined;
+    habitat.push({ form: 'grass', x, y, z, scale, yaw, cut });
+    return true;
   }
 
   // The bank varies in width. Anchor tussocks just inland of the local crest.
@@ -225,6 +273,21 @@ export function worldHabitat(
       }
     }
   }
+  // Small drifts follow the moisture patches in the moss. Stagger the
+  // centres and leave irregular openings where warm soil shows through.
+  const meadow = rng(estate.seed ^ 0x873cf);
+  const pitch = 1.13, step = pitch * .8660254;
+  for (let row = 0; row * step < 2 * edge; row++) {
+    for (let col = -edge; col < edge; col += pitch) {
+      const x = col + pitch * ((row & 1) * .5 + (meadow() - .5) * .61);
+      const z = row * step - edge + (meadow() - .5) * .58;
+      const scale = 1.02 + .34 * noise2(x * .29, z * .29, estate.seed) + meadow() * .13;
+      const yaw = meadow() * TAU;
+      if (site.shore(x, z) < .76 || noise2(x*.38, z*.38, estate.seed+3) < .25) continue;
+      // Let the meadow taper down into low tufts along fences and paths.
+      if (!tuft(x, z, scale, yaw, true)) tuft(x, z, scale * .63, yaw, true);
+    }
+  }
   return habitat;
 }
 
@@ -245,20 +308,42 @@ function coniferSprays(branches: number, fronds: number): ReturnType<typeof buil
       continue;
     }
     const left = face.vn1Q14[1] === UNIT_Q14;
-    const root = face.v0;
-    const end = left ? face.v2 : face.v1;
+    const [x, y, z] = face.v0;
+    const root: Point = [x, y - 52, z];
+    const tip = left ? face.v2 : face.v1;
+    const side = left ? face.v1 : face.v2;
     const tipUv = left ? face.uv2Q12 : face.uv1Q12;
+    const sideUv = left ? face.uv1Q12 : face.uv2Q12;
+    // Both halves derive age and droop from the same attachment. Older
+    // outer fronds hang lower and overlap the next whorl down the branch.
+    const mature = hash(x, z, y);
+    const fir = branches > 19;
+    const droop = Math.round(mature * (fir ? 215 : 128));
+    const end: Point = [tip[0], tip[1] - droop, tip[2]];
     const ridge: Point = [
       Math.round((root[0] + end[0]) / 2),
-      Math.round((root[1] + end[1]) / 2) + 80,
+      Math.round((root[1] + end[1]) / 2 + 64 + 64 * mature),
       Math.round((root[2] + end[2]) / 2),
     ];
+    const spread = (fir ? .69 : .83) + hash(side[0], side[2], y) * .29;
+    const edge: Point = [
+      Math.round(ridge[0] + (side[0] - ridge[0]) * spread),
+      Math.round(side[1] - droop * .59 - 18),
+      Math.round(ridge[2] + (side[2] - ridge[2]) * spread),
+    ];
     const [nx, ny, nz] = face.vn0Q14;
-    const spine = { p: ridge, n: unit(nx, ny + UNIT_Q14, nz), uv: [0, Math.round((face.uv0Q12[1] + tipUv[1]) / 2)] as const };
-    const base = { p: root, n: face.vn0Q14, uv: face.uv0Q12 };
-    const a = { p: face.v1, n: face.vn1Q14, uv: face.uv1Q12 };
-    const b = { p: face.v2, n: face.vn2Q14, uv: face.uv2Q12 };
-    const add = (p: typeof base, q: typeof base, r: typeof base) => {
+    const tangent = left ? .56 : -.56;
+    const shade = (v: number) => Math.round(v * (1 - mature * .16));
+    const spine = { p: ridge, n: unit(nx, ny + UNIT_Q14, nz),
+      uv: [2048, shade((face.uv0Q12[1] + tipUv[1]) / 2)] as const };
+    const base = { p: root, n: face.vn0Q14, uv: [2048, shade(face.uv0Q12[1])] as const };
+    const rim = { p: edge, n: unit(nx * .5 - nz * tangent, UNIT_Q14, nz * .5 + nx * tangent),
+      uv: [left ? 0 : 4096, shade(sideUv[1])] as const };
+    const bud = { p: end, n: face.vn0Q14, uv: [2048, shade(tipUv[1])] as const };
+    const a = left ? rim : bud;
+    const b = left ? bud : rim;
+    type Vertex = { p: Point; n: Point; uv: readonly [number, number] };
+    const add = (p: Vertex, q: Vertex, r: Vertex) => {
       const [x, y, z] = p.p;
       const ax = q.p[0] - x, ay = q.p[1] - y, az = q.p[2] - z;
       const bx = r.p[0] - x, by = r.p[1] - y, bz = r.p[2] - z;
@@ -272,9 +357,10 @@ function coniferSprays(branches: number, fronds: number): ReturnType<typeof buil
   return output;
 }
 
-type HabitatModel = HabitatForm | 'slab' | 'stack';
+type HabitatModel = HabitatForm | 'slab' | 'stack' | 'lawn' | 'edge';
 
 export function habitatModel(plant: HabitatInstance): HabitatModel {
+  if (plant.form === 'grass' && plant.cut) return plant.cut;
   if (plant.form !== 'rock') return plant.form;
   const wear = hash(Math.round(plant.x * 16), Math.round(plant.z * 16), 53);
   return wear < 0.35 ? 'slab' : wear > 0.73 ? 'stack' : 'rock';
@@ -315,7 +401,9 @@ export function getHabitatBlases(): Record<HabitatModel, PackedMortonBlas> {
     rock: build('rock', buildBoulderTris(16, 10)),
     slab: build('slab', buildBoulderTris(12, 8), 1, 0.51, 0.81),
     stack: build('stack', buildBoulderTris(9, 7), 0.69, 1.08, 0.90),
-    grass: build('grass', buildGrassTuftTris(24, true)),
+    grass: build('grass', meadowTuft(), 1, .84, 1),
+    edge: build('edge', meadowTuft(1), 1, .62, 1),
+    lawn: build('lawn', meadowTuft(2), 1, .39, 1),
   };
   return habitatBlases;
 }

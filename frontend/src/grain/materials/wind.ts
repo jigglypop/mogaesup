@@ -3,6 +3,12 @@ import { Mat, material, Protection } from './table.ts';
 const div=(a:number,b:number)=>Number(BigInt(a)/BigInt(b));
 const clip=(v:number)=>Math.max(-4096,Math.min(4096,v));
 const triangle=(v:number)=>128-Math.abs((v&511)-256);
+// Two slow, crossing fronts. Smooth each half-cycle with a cubic whose
+// value and first derivative meet at the turning point. Identical in WGSL.
+function breeze(t:number) {
+  const x=triangle(t);
+  return (x*(49152-x*x)+16384)>>15;
+}
 const round7=(v:number)=>v<0?-((-v+64)>>7):(v+64)>>7;
 
 // With no footprint or pulse the bend depends on a 257-value triangle.
@@ -38,7 +44,7 @@ export function response(x:number,z:number,tick:number,drive:Int32Array,pulses:I
     if(dx<=-3 || dx>=3 || dz<=-3 || dz>=3)continue;
     load+=Math.max(0,9-dx*dx-dz*dz)*drive[k+2]!;
   }
-  const phase=triangle(13*x+21*z+t*5);
+  const phase=(3*breeze(11*x+17*z+(t<<1))+breeze(23*x-13*z+t)+2)>>2;
   if(!out&&!load&&!(pulses[5]!|pulses[11]!|pulses[17]!|pulses[23]!|pulses[29]!|pulses[35]!|pulses[41]!|pulses[47]!))
     return baseBend(phase,drive[1]!);
   let gust=load+round7(phase*drive[1]!);
@@ -78,8 +84,11 @@ export function response(x:number,z:number,tick:number,drive:Int32Array,pulses:I
 }
 
 /** Stateless W(t) used by CPU-side TLAS placement, before GPU submission. */
-export function windField(xQ10:number,zQ10:number,tick:number,drive:Int32Array,pulses:Int32Array) {
+export function windField(xQ10:number,zQ10:number,tick:number,drive:Int32Array,pulses:Int32Array,cells?:Int16Array) {
   const x=Math.max(0,Math.min(127,(xQ10>>9)+64));
   const z=Math.max(0,Math.min(127,(zQ10>>9)+64));
-  return response(x,z,tick,drive,pulses,0);
+  if(!cells)return response(x,z,tick,drive,pulses,0);
+  const k=(z<<7)+x;
+  if(cells[k]!==-32768)return cells[k]!;
+  return cells[k]=response(x,z,tick,drive,pulses,0);
 }

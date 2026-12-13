@@ -223,6 +223,21 @@ export function emblem(b: Builder, symbol: YardSymbol, at: V3): void {
   b.group(at, () => SYMBOLS[symbol](b));
 }
 
+/** A low layer of hot clinker, capped by tilted charcoal and ash. */
+export function charcoal(b:Builder, y:number, radius:number):void {
+  b.cyl(radius, radius*.044, [0,y,0], '#2c1b18', {sides:24,rough:.96});
+  for (let i=0;i<33;i++) {
+    const turn=i*2.39996, rim=Math.sqrt(i/33), r=radius*.829*rim;
+    const x=r*gearCos(turn), z=r*gearSin(turn), h=radius*(.096+.081*(1-rim)+.023*gearSin(i*4.3));
+    const w=radius*(.149+.042*gearCos(3.5*i));
+    const tilt:V3=[.31*gearSin(i*5.6),turn,.34*gearCos(i*4.3)];
+    if (i%3!==2) b.cyl(w*1.1,h*.58,[x,y+h*.35,z],'#92210b',
+      {sides:5,top:w*.93,glow:'#ee380b',power:.85},tilt);
+    const ash=['#1f1919','#493731','#3b2422','#231f20','#695c57'][i%5]!;
+    b.cyl(w,h,[x,y+h*.76,z],ash,{rough:.96,sides:4+i%4,top:w*(.75+.17*gearSin(i*2.1))},tilt);
+  }
+}
+
 const KEEPSAKES: Record<Element, (b: Builder) => void> = {
   /** 목: bamboo in a glazed pot. */
   wood: (b) => {
@@ -236,7 +251,7 @@ const KEEPSAKES: Record<Element, (b: Builder) => void> = {
     for (const turn of [0, 2.1, 4.2]) b.box([0.04, 0.3, 0.04], [gearCos(turn) * 0.2, 0.14, gearSin(turn) * 0.2], '#34363d', IRON, [gearSin(turn) * 0.25, 0, -gearCos(turn) * 0.25]);
     b.cyl(0.2, 0.2, [0, 0.36, 0], '#3f424a', { ...IRON, top: 0.31, sides: 18 });
     b.ring(0.31, 0.016, [0, 0.46, 0], '#55585f', IRON, [QUARTER, 0, 0]);
-    for (let coal = 0; coal < 7; coal++) b.ball(0.055, [b.between(-0.15, 0.15), 0.45, b.between(-0.15, 0.15)], '#ff8a3d', { glow: '#ff5a1f', power: 3.4, detail: 6 });
+    charcoal(b,.463,.278);
     b.life({ kind: 'fire', at: [0, 0.44, 0], scale: 0.36 });
     b.lamp([0, 0.75, 0], '#ff9050', 1.6, 3.6, true);
   },

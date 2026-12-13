@@ -203,7 +203,7 @@ export class ParticleField {
       const h=integerHash(seed+i);
       const speed=clamp((power*(650+(h&1023)))>>13,130,3600);
       let vx=wave(h)*speed>>12,vz=wave(h+16384)*speed>>12,vy=clamp((power*(900+((h>>>10)&2047)))>>12,500,7600);
-      if(sand)vy=(vy*3)>>2;
+      if(sand){vy=div(vy,4);vx=div(vx,3);vz=div(vz,3);}
       let k=t,py=0,px=0,pz=0;
       for(let hit=0;hit<4;hit++){
         const span=Math.max(1,div(2*vy,gravity));
@@ -221,8 +221,8 @@ export class ParticleField {
       // A radial pile bounded by the dry cell slope. The horizontal run is
       // measured on the two axes, the same stencil used in material transport.
       const run=Math.max(0,22528-Math.max(Math.abs(px),Math.abs(pz)));
-      const settled=sand&&vy===0?div(run*38000,65535):0;
-      this.put(x+px,y+py+settled+1100,z+pz,sand?2:1,t,sand?164:110,sand?2:1,h+t*293,vx,vy,vz);
+      const settled=sand&&vy===0?div(run*740,65535):0;
+      this.put(x+px,y+py+settled+(sand?112:1100),z+pz,sand?2:1,t,sand?164:110,sand?2:1,h+t*293,vx,vy,vz);
     }
   }
   private flare(t:number,x:number,y:number,z:number,seed:number){

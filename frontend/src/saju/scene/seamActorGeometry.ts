@@ -1,9 +1,10 @@
 import type { VisualTime } from '../../grain/rewind/visual';
+import type { DecorFragment } from './decorFracture';
 import { GrainInstance } from '../../grain/assets';
 import { GrainMeshBinding, releaseGrainImage, restoreGrainImage } from '../../grain/model';
 import { grainBindings } from '../../grain/animation';
 import {
-  AdditiveBlending, LinearFilter, LinearMipmapLinearFilter, Matrix3, Matrix4, MirroredRepeatWrapping, NearestFilter, NearestMipmapLinearFilter,
+  AdditiveBlending, Frustum, Sphere, LinearFilter, LinearMipmapLinearFilter, Matrix3, Matrix4, MirroredRepeatWrapping, NearestFilter, NearestMipmapLinearFilter,
   NearestMipmapNearestFilter, RepeatWrapping, SRGBColorSpace, Vector3, type BufferAttribute, type BufferGeometry,
   type Camera, type Color, type InstancedBufferGeometry, type InstancedMesh, type InterleavedBufferAttribute,
   type Line, type LineLoop, type LineSegments, type Material, type Mesh, type Object3D, type Points, type Scene,
@@ -48,6 +49,10 @@ export const grainVertexLayouts: GPUVertexBufferLayout[] = [
   ]},actorVertexLayouts[1]!,
 ];
 export interface ActorDraw {
+  batchSource?: StaticVertices;
+  placement?: Instances;
+  palette?: GPUBindGroup;
+  outside?: boolean;
   integer:boolean;
   object: Object3D;
   material: ActorMaterial;
@@ -72,11 +77,17 @@ export interface ActorDraw {
 
 type Attribute = BufferAttribute | InterleavedBufferAttribute;
 type Drawable = Mesh | Line | Points | Sprite;
+type StaticVertices = { vertices: Float32Array; indices: Uint32Array };
 type Shape = {
+  batch?: StaticVertices;
   source: BufferGeometry; positions: Attribute; vertex: GPUBuffer; index: GPUBuffer; count: number;
-  version: string; tick: number;
+  positionVersion?:number; normalVersion?:number; uvVersion?:number; colorVersion?:number;
+  channel?:number; flagTick?:number; morph?:number[];
+  tick: number;
 };
 type Instances = {
+  rows?: Float32Array;
+  revision?: number;
   buffer: GPUBuffer; tick: number;
   world: Matrix4; encodedId?:number; source?: BufferGeometry; count: number; matrixVersion?: number; colorVersion?: number;
 };
@@ -137,6 +148,11 @@ export class SeamActorGeometry {
   private readonly plain: ImageBinding;
   private readonly matrix = new Matrix4();
   private readonly local = new Matrix4();
+  private readonly clip = new Matrix4();
+  private readonly visible = new Frustum();
+  private readonly light?: Frustum;
+  private readonly sphere = new Sphere();
+  private readonly savedWorld = new Matrix4();
   private readonly normal = new Matrix3();
   private readonly outward = new Vector3();
   private readonly parentNormal = new Matrix3();
@@ -145,9 +161,13 @@ export class SeamActorGeometry {
   private readonly poseQ = new Int32Array(16);
   private viewFrame = -1;
   private readonly draws: ActorDraw[] = [];
+  private readonly pool: ActorDraw[] = [];
+  private readonly columns: Attribute[] = [];
   private tick = 0;
 
-  constructor(private readonly device: GPUDevice) {
+  constructor(private readonly device: GPUDevice, sun?: Camera) {
+    if (sun) this.light=new Frustum().setFromProjectionMatrix(
+      this.clip.multiplyMatrices(sun.projectionMatrix,sun.matrixWorldInverse),sun.coordinateSystem);
     this.mipSampler = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
     const texture = device.createTexture({ size: [1, 1], format: 'rgba8unorm', usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
     device.queue.writeTexture({ texture }, new Uint8Array([255, 255, 255, 255]), {}, [1, 1]);
@@ -258,8 +278,11 @@ export class SeamActorGeometry {
     const tint = g.getAttribute('tint');
     const color = tint ?? g.getAttribute('color');
     const morph = (object as Mesh).morphTargetInfluences;
-    const stamp = [versionOf(p), versionOf(n), versionOf(uv), versionOf(color), channel, morph?.join(','), flag && timeWorld.tick].join('/');
-    if (stamp === shape.version) return;
+    const pv=versionOf(p),nv=versionOf(n),uvv=versionOf(uv),cv=versionOf(color),ft=flag?timeWorld.tick:-1;
+    let changed=(morph?.length??0)!==(shape.morph?.length??0);
+    if(morph)for(let i=0;!changed && i<morph.length;i++)changed=morph[i]!==shape.morph?.[i];
+    if (!changed && shape.positionVersion===pv && shape.normalVersion===nv && shape.uvVersion===uvv &&
+        shape.colorVersion===cv && shape.channel===channel && shape.flagTick===ft) return;
     const data = this.staging(p.count*12);
     for (let i = 0, j = 0; i < p.count; i++, j += 12) {
       data[j] = p.getX(i); data[j + 1] = p.getY(i); data[j + 2] = p.getZ(i);
@@ -293,7 +316,14 @@ export class SeamActorGeometry {
       add(color, g.morphAttributes.color, 8);
     }
     this.device.queue.writeBuffer(shape.vertex,0,data,0,p.count*12);
-    shape.version = stamp;
+    if (shape.batch) shape.batch.vertices=data.slice(0,p.count*12);
+    shape.positionVersion=pv; shape.normalVersion=nv; shape.uvVersion=uvv;
+    shape.colorVersion=cv; shape.channel=channel; shape.flagTick=ft;
+    if(changed) {
+      const weights=shape.morph??=[];
+      weights.length=morph?.length??0;
+      for(let i=0;i<weights.length;i++)weights[i]=morph![i]!;
+    }
   }
 
   private geometry(object: Drawable, mat: ActorMaterial): Shape {
@@ -316,7 +346,12 @@ export class SeamActorGeometry {
       for (let i = 0; i < count; i++) indices[i] = g.index?.getX(i) ?? i;
       if (loop) indices[count - 1] = indices[0]!;
       device.queue.writeBuffer(index,0,indices,0,count);
-      shape = { vertex, index, source: g, positions: p, count, tick: 0, version: '' };
+      shape = { vertex, index, source: g, positions: p, count, tick: 0 };
+      if (!flag && !loop && !mat.transparent && !mat.alphaTest && (object as Mesh).isMesh &&
+          !(object as Mesh).morphTargetInfluences?.length && !g.hasAttribute('aWay') &&
+          !g.hasAttribute('manner') && p.count <= 32768) {
+        shape.batch={vertices:new Float32Array(0),indices:indices.slice(0,count)};
+      }
       this.shapes.set(key, shape);
     }
     if (shape.tick !== this.tick) {
@@ -358,7 +393,7 @@ export class SeamActorGeometry {
     return kind + 1;
   }
 
-  private instances(object: Drawable, camera: Camera, material: ActorMaterial, count: number) {
+  private instances(object: Drawable, camera: Camera, material: ActorMaterial, count: number, offset=0, keep=false) {
     const g = object.geometry;
     let slot = this.transforms.get(object);
     if (!slot || slot.buffer.size < count * instanceFloats * 4) {
@@ -383,7 +418,7 @@ export class SeamActorGeometry {
     const colorVersion = versionOf(colors);
     if (!sprite && !mote && slot.source === g && count === slot.count &&
         slot.matrixVersion === matrixVersion && slot.colorVersion === colorVersion &&
-        slot.encodedId===this.pickId && slot.world.equals(object.matrixWorld)) return buffer;
+        slot.encodedId===this.pickId && (!keep || slot.rows) && slot.world.equals(object.matrixWorld)) return slot;
     const data=this.staging(count*instanceFloats);
     data.fill(0,0,count*instanceFloats);
     slot.encodedId=this.pickId;
@@ -392,14 +427,19 @@ export class SeamActorGeometry {
     slot.count = count;
     slot.matrixVersion = matrixVersion;
     slot.colorVersion = colorVersion;
-    const columns = g.hasAttribute('aM0') ? [0, 1, 2, 3].map(k => g.getAttribute('aM' + k)) : undefined;
+    const columns = g.hasAttribute('aM0') ? this.columns : undefined;
+    if (columns) {
+      columns[0]=g.getAttribute('aM0')!; columns[1]=g.getAttribute('aM1')!;
+      columns[2]=g.getAttribute('aM2')!; columns[3]=g.getAttribute('aM3')!;
+    }
     const out = g.getAttribute('aOut');
     if (out) this.parentNormal.getNormalMatrix(object.matrixWorld);
     for (let i = 0; i < count; i++) {
       const j = instanceFloats * i;
-      data[j + 28] = instanced?.instanceColor?.[3 * i + 0] ?? colors?.getX(i) ?? 1;
-      data[j + 29] = instanced?.instanceColor?.[3 * i + 1] ?? colors?.getY(i) ?? 1;
-      data[j + 30] = instanced?.instanceColor?.[3 * i + 2] ?? colors?.getZ(i) ?? 1;
+      const row = offset + i;
+      data[j + 28] = instanced?.instanceColor?.[3 * row + 0] ?? colors?.getX(row) ?? 1;
+      data[j + 29] = instanced?.instanceColor?.[3 * row + 1] ?? colors?.getY(row) ?? 1;
+      data[j + 30] = instanced?.instanceColor?.[3 * row + 2] ?? colors?.getZ(row) ?? 1;
       data[j + 31] = 1;
       let kind = 0;
       if (sprite) {
@@ -412,7 +452,7 @@ export class SeamActorGeometry {
       } else if (columns) {
         for (let c = 0; c < 4; c++) {
           const col = columns[c]!;
-          for (let k = 0; k < 4; k++) this.local.elements[4 * c + k] = col.getComponent(i, k);
+          for (let k = 0; k < 4; k++) this.local.elements[4 * c + k] = col.getComponent(row, k);
         }
         this.matrix.multiplyMatrices(object.matrixWorld, this.local);
         if (manner) kind = -1;
@@ -438,7 +478,13 @@ export class SeamActorGeometry {
       data[j + 27] = manner?.getX(0) ?? 0;
     }
     this.device.queue.writeBuffer(buffer, 0, data, 0, count * instanceFloats);
-    return buffer;
+    if (keep) {
+      const length=count*instanceFloats;
+      if (slot.rows?.length!==length) slot.rows=new Float32Array(length);
+      for(let i=0;i<length;i++)slot.rows[i]=data[i]!;
+      slot.revision=(slot.revision??0)+1;
+    } else slot.rows=undefined;
+    return slot;
   }
 
   private pickId = 0;
@@ -447,72 +493,110 @@ export class SeamActorGeometry {
     this.draws.length = 0;
     if (!time && scene.matrixWorldAutoUpdate) scene.updateMatrixWorld();
     if (!camera.parent && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld();
-    scene.traverseVisible(node => {
-      const object = node as Drawable;
-      const mesh = (node as Mesh).isMesh;
-      const topology = (node as LineSegments).isLineSegments ? 'line-list'
-        : (node as Line).isLine ? 'line-strip'
-        : (node as Points).isPoints ? 'point-list'
-        : mesh || (node as Sprite).isSprite ? 'triangle-list' : undefined;
-      if (!topology) return;
-      const g = object.geometry;
-      const firstMaterial = Array.isArray(object.material) ? object.material[0] : object.material;
-      if (!firstMaterial || !g.getAttribute('position')?.count) return;
-      // Match the existing layer-29 shadow predicate without modifying a single layer.
-      const castShadow = !!(mesh && firstMaterial.visible && !firstMaterial.transparent && firstMaterial.depthWrite && !node.userData['noShadow']);
-      const shadowOnly = !node.layers.test(camera.layers);
-      if (shadowOnly && !castShadow) return;
-      const instanceCount = (node as InstancedMesh).isInstancedMesh ? (node as InstancedMesh).count
-        : (g as InstancedBufferGeometry).isInstancedBufferGeometry ? (g as InstancedBufferGeometry).instanceCount : 1;
-      if (instanceCount <= 0) return;
-      if (!Number.isSafeInteger(instanceCount)) throw Error('Invalid actor instance count for ' + node.name);
-      const link=time?.link(node);
-      if(link?.body.destroyed) return;
-
-      const binding = grainBindings.get(node);
-      let packed: import('../../grain/assets').GrainDraw | undefined;
-      if (binding instanceof GrainMeshBinding) {
-        let slot = this.packed.get(node);
-        if (!slot) {
-          slot = { tick: this.tick, instance: new GrainInstance(this.device,binding.asset,binding.part) };
-          this.packed.set(node,slot);
-        }
-        slot.tick=this.tick;
-        const pose=time?time.pose(node,binding.pose):binding.pose;
-        packed=slot.instance.encode(encoder,pose?.clip??-1,pose?.tick??0,pose?.loop,binding.overrides(),pose?.blend)[0]!;
-      }
-      const physicsMaterial=packed?.matId ?? link?.body.matId ?? (g.hasAttribute('manner') ? 4 : 6);
-      this.pickId=(link?.token??0)*64+physicsMaterial;
-      const shape = packed ?? this.geometry(object, firstMaterial);
-      const original = link?.adjustment && object.matrixWorld.clone();
-      if (link?.adjustment) object.matrixWorld.premultiply(link.adjustment);
-      const instances = this.instances(object, camera, firstMaterial, instanceCount);
-      if (original) object.matrixWorld.copy(original);
-      const emit = (material: ActorMaterial | undefined, start: number, length: number) => {
-        if (!material?.visible) return;
-        const first = Math.max(g.drawRange.start, start, 0);
-        const end = Math.min(g.drawRange.start + g.drawRange.count, start + length, shape.count);
-        if (first >= end) return;
-        if (!material.map && (material.fragmentNode || material.colorNode) && !this.nodeTextures.has(material)) {
-          this.nodeTextures.set(material, textureNode(material.fragmentNode ?? material.colorNode) ?? null);
-        }
-        const map = this.image(encoder, material.map ?? this.nodeTextures.get(material));
-        const alpha = this.image(encoder, material.alphaMap);
-        const normal = this.image(encoder, material.normalMap);
-        const emissive = this.image(encoder, material.emissiveMap);
-        this.draws.push({
-          object, material, topology, vertex: shape.vertex, integer: !!packed, index: shape.index, first: first + (packed?.first ?? 0), count: end - first,
-          instances, instanceCount, map: map.view, alphaMap: alpha.view, sampler: map.sampler, alphaSampler: alpha.sampler,
-          normalMap: normal.view, normalSampler: normal.sampler, emissiveMap: emissive.view, emissiveSampler: emissive.sampler,
-          castShadow, shadowOnly,
-        });
-      };
-      if (Array.isArray(object.material)) {
-        for (const group of g.groups) emit(object.material[group.materialIndex ?? 0], group.start, group.count);
-      } else emit(object.material, 0, shape.count);
-    });
-    if (this.tick % 60 === 0) this.trim(this.tick - 60);
+    this.visible.setFromProjectionMatrix(this.clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem);
+    scene.traverseVisible(node=>this.collectNode(node,camera,encoder,time));
+    if (this.tick % 60 === 0) {
+      this.pool.length=this.draws.length;
+      this.trim(this.tick - 60);
+    }
     return this.draws;
+  }
+
+  private collectNode(node:Object3D,camera:Camera,encoder:GPUCommandEncoder,time?:VisualTime,fragment?:DecorFragment) {
+    const object = (fragment?.mesh ?? node) as Drawable;
+    const mesh = (node as Mesh).isMesh;
+    const topology = (node as LineSegments).isLineSegments ? 'line-list'
+      : (node as Line).isLine ? 'line-strip'
+      : (node as Points).isPoints ? 'point-list'
+      : mesh || (node as Sprite).isSprite ? 'triangle-list' : undefined;
+    if (!topology) return;
+    const g = object.geometry;
+    const firstMaterial = Array.isArray(object.material) ? object.material[0] : object.material;
+    if (!firstMaterial || !g.getAttribute('position')?.count) return;
+    // Match the existing layer-29 shadow predicate without modifying a single layer.
+    let castShadow = !!(mesh && firstMaterial.visible && !firstMaterial.transparent && firstMaterial.depthWrite && !node.userData['noShadow'] && (!g.hasAttribute('manner') || object.castShadow));
+    const shadowOnly = !node.layers.test(camera.layers);
+    if (shadowOnly && !castShadow) return;
+    const instanceCount = fragment ? 1 : (node as InstancedMesh).isInstancedMesh ? (node as InstancedMesh).count
+      : (g as InstancedBufferGeometry).isInstancedBufferGeometry ? (g as InstancedBufferGeometry).instanceCount : 1;
+    if (instanceCount <= 0) return;
+    if (!Number.isSafeInteger(instanceCount)) throw Error('Invalid actor instance count for ' + node.name);
+    const link=time?.link(node);
+    if(link?.body.destroyed && !fragment) {
+      const parts=link.masonry?.fragments(node);
+      if(parts)for(const part of parts)this.collectNode(node,camera,encoder,time,part);
+      return;
+    }
+
+    const binding = grainBindings.get(node);
+    let packed: import('../../grain/assets').GrainDraw | undefined;
+    if (binding instanceof GrainMeshBinding) {
+      let slot = this.packed.get(node);
+      if (!slot) {
+        slot = { tick: this.tick, instance: new GrainInstance(this.device,binding.asset,binding.part) };
+        this.packed.set(node,slot);
+      }
+      slot.tick=this.tick;
+      const pose=time?time.pose(node,binding.pose):binding.pose;
+      packed=slot.instance.encode(encoder,pose?.clip??-1,pose?.tick??0,pose?.loop,binding.overrides(),pose?.blend)[0]!;
+    }
+    const physicsMaterial=packed?.matId ?? link?.body.matId ?? (g.hasAttribute('manner') ? 4 : 6);
+    this.pickId=(link?.token??0)*64+physicsMaterial;
+    const shape = packed ?? this.geometry(fragment ? node as Drawable : object, firstMaterial);
+    const adjustment = !fragment && link?.adjustment;
+    const original = adjustment && this.savedWorld.copy(object.matrixWorld);
+    if (adjustment) object.matrixWorld.premultiply(adjustment);
+    let outside=false;
+    // Only cull meshes with reliable world bounds. Animated skins, motes
+    // and billboards can extend beyond their original geometry.
+    if (mesh && !packed && object.frustumCulled && !(object as InstancedMesh).isInstancedMesh &&
+        !(object as Mesh).morphTargetInfluences?.length && !g.hasAttribute('aWay')) {
+      if (!g.boundingSphere && !g.hasAttribute('aM0')) g.computeBoundingSphere();
+      if(g.boundingSphere && !g.boundingSphere.isEmpty()) {
+        const sphere=this.sphere.copy(g.boundingSphere).applyMatrix4(object.matrixWorld);
+        sphere.radius+=g.hasAttribute('manner') ? 0.25 : 0.02;
+        outside=!this.visible.intersectsSphere(sphere);
+        if (castShadow && this.light) {
+          const {x,z}=sphere.center;
+          castShadow=x*x+z*z<=(32+sphere.radius)**2 && this.light.intersectsSphere(sphere);
+        }
+      }
+    }
+    const source='batch' in shape && shape.batch && !fragment && instanceCount<=24 &&
+      shape.batch.vertices.length*instanceCount<=32768*12 ? shape.batch : undefined;
+    const placement=this.instances(object, camera, firstMaterial, instanceCount, fragment?.instance, !!source);
+    const instances=placement.buffer;
+    if (original) object.matrixWorld.copy(original);
+    const materials=Array.isArray(object.material)?object.material:undefined;
+    for(let j=0;j<(materials?g.groups.length:1);j++) {
+      const group=materials?g.groups[j]:undefined;
+      const start=group?.start??0, length=group?.count??shape.count;
+      const material:ActorMaterial|undefined=materials?materials[group?.materialIndex??0]:firstMaterial;
+      if (!material?.visible) continue;
+      const first = Math.max(g.drawRange.start, start, fragment?.first ?? 0);
+      const end = Math.min(g.drawRange.start + g.drawRange.count, start + length, shape.count,
+        fragment ? fragment.first+fragment.count : shape.count);
+      if (first >= end) continue;
+      if (!material.map && (material.fragmentNode || material.colorNode) && !this.nodeTextures.has(material)) {
+        this.nodeTextures.set(material, textureNode(material.fragmentNode ?? material.colorNode) ?? null);
+      }
+      const map = this.image(encoder, material.map ?? this.nodeTextures.get(material));
+      const alpha = this.image(encoder, material.alphaMap);
+      const normal = this.image(encoder, material.normalMap);
+      const emissive = this.image(encoder, material.emissiveMap);
+      const draw=this.pool[this.draws.length]??={} as ActorDraw;
+      draw.object=object; draw.material=material; draw.topology=topology;
+      draw.vertex=shape.vertex; draw.integer=!!packed; draw.index=shape.index;
+      draw.first=first+(packed?.first??0); draw.count=end-first;
+      draw.instances=instances; draw.instanceCount=instanceCount;
+      draw.map=map.view; draw.sampler=map.sampler;
+      draw.alphaMap=alpha.view; draw.alphaSampler=alpha.sampler;
+      draw.normalMap=normal.view; draw.normalSampler=normal.sampler;
+      draw.emissiveMap=emissive.view; draw.emissiveSampler=emissive.sampler;
+      draw.castShadow=castShadow; draw.shadowOnly=shadowOnly; draw.outside=outside;
+      draw.batchSource=source; draw.placement=placement;
+      this.draws.push(draw);
+    }
   }
 
   private trim(before: number) {
@@ -536,6 +620,6 @@ export class SeamActorGeometry {
     this.plain.texture.destroy();
     this.mipPasses.clear();
     this.scratch=new Float32Array(0);this.indices=new Uint32Array(this.scratch.buffer);
-    this.draws.length = 0;
+    this.draws.length = this.pool.length = this.columns.length = 0;
   }
 }

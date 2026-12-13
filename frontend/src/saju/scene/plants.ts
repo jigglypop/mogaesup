@@ -92,7 +92,7 @@ export function tree(b: Builder, at: V3, look: TreeLook): void {
     );
     const tall = height - forkAt;
     const reach = spread / 2;
-    const heart = toned(leaves[0]!, 0.58);
+    const heart = toned(leaves[0]!, .73);
     for (let index = 0; index < lobes; index++) {
       const first = index === 0;
       const angle = turn + (index / Math.max(1, lobes - 1)) * TAU + b.between(-0.3, 0.3);
@@ -103,7 +103,19 @@ export function tree(b: Builder, at: V3, look: TreeLook): void {
       const elbow: V3 = [(top[0] + centre[0]) / 2 + b.between(-0.1, 0.1), (top[1] + centre[1]) / 2 + tall * 0.07, (top[2] + centre[2]) / 2 + b.between(-0.1, 0.1)];
       b.limb([top, elbow, centre], [girth * 0.62, girth * 0.4, girth * 0.14], bark, { ...BARK, sides: 8 });
       // What shows between the puffs is the crown's own smooth rounded volume, never sharp facets.
-      if (density >= 0.5) b.ball(radius * 0.8, centre, heart, { scale: [1, flat, 1], rough: 0.95, detail: 14 });
+      // Closed lobes keep the crown legible even where the distant sprig
+      // budget thins the outer leaves. Reuse the same tree seed and branch tips.
+      const colour = leaves[index % leaves.length]!;
+      const inner = density < .5 ? toned(colour,.89) : toned(heart,1.28);
+      b.ball(radius * .86, centre, inner, { scale: [1,flat,1], rough:.95, detail:12 });
+      for (let j=0;j<3;j++) {
+        const a=angle+j*2.094;
+        const side=j===1 ? .47 : .66;
+        const puff: V3=[centre[0]+gearCos(a)*side*radius,
+          centre[1]+(j===1?.49:.09)*flat*radius,centre[2]+gearSin(a)*side*radius];
+        b.ball(radius*(j===1?.53:.44),puff,toned(colour,j===1?1.21:1.02),
+          {scale:[1,.87*flat,1],rough:.95,detail:8});
+      }
       const count = Math.round(radius * radius * 68 * density);
       crown(b, centre, radii, kind, leaves, count, leaf);
       if (look.blooms) crown(b, centre, [radii[0] * 1.04, radii[1] * 1.04, radii[2] * 1.04], 'bloom', look.blooms.colors, Math.round(count * look.blooms.share), look.blooms.size ?? leaf * 0.32, -0.15);
@@ -188,7 +200,7 @@ export function pine(b: Builder, at: V3, look: { height: number; spread: number;
 }
 
 /** 버드나무: limbs arching out and its leaves hanging from them in soft sculpted strands, nearly to the ground. */
-export function willow(b: Builder, at: V3, look: { height: number; spread: number; bark?: string; leaves: Palette }): void {
+export function willow(b: Builder, at: V3, look: { distant?: boolean; height: number; spread: number; bark?: string; leaves: Palette }): void {
   const { height, spread, bark = '#6f5a44', leaves } = look;
   b.group(at, () => {
     const girth = height * 0.05;
@@ -197,7 +209,7 @@ export function willow(b: Builder, at: V3, look: { height: number; spread: numbe
     b.limb([[0, -0.2, 0], [0.04, forkAt * 0.4, 0], top], [girth * 1.9, girth * 1.1, girth * 0.85], bark, BARK);
     b.ball(spread * 0.24, [top[0], height * 0.88, top[2]], toned(leaves[0]!, 0.56), { scale: [1, 0.52, 1], rough: 0.95, detail: 12 });
     crown(b, [top[0], height * 0.9, top[2]], [spread * 0.3, height * 0.15, spread * 0.3], 'leaf', leaves, 36, 0.48, -0.2);
-    const limbs = 6;
+    const limbs = look.distant ? 4 : 6;
     for (let index = 0; index < limbs; index++) {
       const angle = (index / limbs) * TAU + b.between(-0.25, 0.25);
       const cos = gearCos(angle);
@@ -206,11 +218,24 @@ export function willow(b: Builder, at: V3, look: { height: number; spread: numbe
       const crest: V3 = [top[0] + cos * reach * 0.55, height * b.between(0.9, 1), top[2] + sin * reach * 0.55];
       const end: V3 = [top[0] + cos * reach, height * 0.78, top[2] + sin * reach];
       b.limb([top, [top[0] + cos * reach * 0.25, height * 0.8, top[2] + sin * reach * 0.25], crest, end], [girth * 0.5, girth * 0.34, girth * 0.2, girth * 0.08], bark, { ...BARK, sides: 8 });
+      const willowTint=leaves[index%leaves.length]!;
+      if (!look.distant) b.ball(reach*.43,crest,willowTint,{scale:[1,.69,1],rough:.95,detail:12});
       for (let strand = 0; strand < 5; strand++) {
         const along = b.between(0.25, 1);
         const from: V3 = [crest[0] + (end[0] - crest[0]) * along + b.between(-0.25, 0.25), crest[1] + (end[1] - crest[1]) * along, crest[2] + (end[2] - crest[2]) * along + b.between(-0.25, 0.25)];
         const hang = (from[1] - 0.45) * b.between(0.55, 0.98);
+        // Continuous sprays keep the drooping tips physically attached.
         const steps = Math.max(3, Math.round(hang / 0.38));
+        const mid: V3=[from[0]+cos*.14,from[1]-hang*.44,from[2]+sin*.14];
+        const toe: V3=[from[0]+cos*.18,from[1]-hang*.94,from[2]+sin*.18];
+        if (look.distant) b.limb([from, toe], [.04,.009], toned(willowTint,.74), {sides:4});
+        else b.limb([from, mid, toe],[.042,.026,.009],toned(willowTint,.74),{sides:5});
+        const clumps = look.distant ? 0 : b.density < 1 ? 1 : 3;
+        for (let j=0;j<clumps;j++) {
+          const t=(j+.28)/clumps;
+          b.ball(.176*(1-.45*t),[from[0]+cos*.18*t,from[1]-.88*t*hang,from[2]+sin*.18*t],
+            toned(willowTint,1.15-.31*t),{scale:[1,1.6,.86],detail:8,rough:.92});
+        }
         for (let step = 0; step < steps; step++) {
           const down = step / steps;
           b.sprig(
@@ -232,7 +257,7 @@ export function willow(b: Builder, at: V3, look: { height: number; spread: numbe
 /** 자작나무: a slender white trunk marked with black, a light crown. */
 export function birch(b: Builder, at: V3, look: { height: number; leaves: Palette }): void {
   const { height, leaves } = look;
-  tree(b, at, { height, spread: height * 0.44, bark: '#ece8dd', leaves, lobes: 4, girth: height * 0.022, lean: 0.03, fork: 0.56, flat: 0.95, leaf: 0.46, density: 0.85 });
+  tree(b, at, { height, spread: height * 0.53, bark: '#ece8dd', leaves, lobes: 4, girth: height * 0.022, lean: 0.03, fork: 0.56, flat: 1.08, leaf: 0.36, density: 0.85 });
   b.group(at, () => {
     for (let mark = 0; mark < 7; mark++) {
       const angle = b.between(0, TAU);

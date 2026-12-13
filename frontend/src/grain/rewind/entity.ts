@@ -1,6 +1,7 @@
 import { Mat, Protection, material } from '../materials/table';
 import { DeltaRing } from './history';
 import { HourRing, HOT_TICKS } from './archive';
+import { LIQUID_WORDS } from './liquid';
 import { HZ, Q, positive, word } from './fixed';
 import { seamStep } from '../assets/seam';
 
@@ -45,6 +46,8 @@ export interface EntitySpec extends Pose {
   external?: boolean;
   solid?: boolean;
   cols?: number; rows?: number; cellSize?: number;
+  /** Include the coupled liquid packets in this cluster's time history. */
+  liquid?: boolean;
 }
 
 export interface SeamReaction {
@@ -85,6 +88,8 @@ export class TimeEntity {
   readonly cols: number;
   readonly rows: number;
   readonly cellSize: number;
+  readonly liquid: boolean;
+  readonly liquidOffset: number;
   readonly acceleration: Int32Array;
   driven = false;
   lastTick: number;
@@ -105,7 +110,10 @@ export class TimeEntity {
     if (this.cols * this.rows > 65536 || this.cols === 1 || this.rows === 1) {
       throw new RangeError('Fluid dimensions must be >= 2 and fit in 65536 cells');
     }
-    this.state = new Int32Array(S.CELLS + this.cols * this.rows * 2);
+    if (spec.liquid && spec.kind !== 'fluid') throw new RangeError('Liquid packets require a fluid cluster');
+    this.liquid = !!spec.liquid;
+    this.liquidOffset = S.CELLS + this.cols * this.rows * 2;
+    this.state = new Int32Array(this.liquidOffset + (this.liquid ? LIQUID_WORDS : 0));
     this.acceleration = spec.kind === 'fluid' ? new Int32Array(this.cols * this.rows) : EMPTY;
 
     this.state.fill(HZ >> 1, S.PHASE_X, S.PHASE_GRAVITY + 1);
@@ -138,7 +146,7 @@ export class TimeEntity {
 
   writePose(pose: Pose, initialize = false) {
     const cells = pose.cells;
-    if (cells && cells.length !== this.state.length - S.CELLS) throw new RangeError('Fluid size mismatch');
+    if (cells && cells.length !== this.liquidOffset - S.CELLS) throw new RangeError('Fluid size mismatch');
     // Validate before changing anything, including the first component.
     for (const field of fields) if (pose[field] !== undefined) word(pose[field]!);
     for (let i = 0; i < fields.length; i++) {

@@ -6,6 +6,20 @@ export const dotQ = (a: number, b: number) => {
   return (Math.imul(ah, bh) + ((ah * bl + al * bh + ((al * bl) >> 10) + 512) >> 10)) | 0;
 };
 function normalized(n: number, d: number) {
+  if(!n||d===Q)return n;
+  // Around a unit rotor (d near Q), split |n|*Q = |n|*d + |n|*(Q-d).
+  // Accept a shifted quotient only when its remainder proves it exact.
+  const magnitude=Math.abs(n);
+  const residual=magnitude*(Q-d)+(d>>>1);
+  if((residual|0)===residual){
+    let adjust=residual>>20;
+    if(adjust*d>residual)adjust--;
+    else if((adjust+1)*d<=residual)adjust++;
+    if(adjust*d<=residual&&(adjust+1)*d>residual){
+      const value=magnitude+adjust;
+      return value===0?0:n<0?-value:value;
+    }
+  }
   const x = n * Q;
   return divide(x + (x < 0 ? -1 : 1) * (d >>> 1), d);
 }
@@ -13,9 +27,18 @@ function normalized(n: number, d: number) {
 // input keys to the same hemisphere. Newton steps stop at the integer root.
 function root(n: number) {
   if (n <= 0) return 0;
+  // Verify a nearby integer root directly. Both squares are exact in this
+  // range. Other magnitudes still use the general integer Newton steps.
+  const delta=n-Q*Q;
+  if((delta|0)===delta){
+    const guess=Q+(delta>>21);
+    const candidate=guess*guess>n?guess-1:guess;
+    if(candidate*candidate<=n&&(candidate+1)*(candidate+1)>n)return candidate;
+  }
   let a = Q * 2;
   for (;;) {
-    const b = divide(a + divide(n, a), 2);
+    const sum=a+divide(n,a);
+    const b = sum<=0xffffffff?sum>>>1:divide(sum,2);
     if (b >= a) return a;
     a = b;
   }

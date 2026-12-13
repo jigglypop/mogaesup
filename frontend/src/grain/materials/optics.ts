@@ -142,18 +142,4 @@ fn layerOptics(mat:u32,p:vec3i,shade:i32)->vec4i{
   }
   return vec4i(scaleLight(color,alpha),shade+gain(4096-shade,alpha));
 }
-fn pondLight(p:vec3i,shade:vec4i)->vec4i{
-  let dist=(p.xz*64-vec2i(waves[1],waves[2]))>>vec2u(3u);
-  let radius=waves[3]>>3u;
-  if(waves[0]==0 || abs(p.y)>666 || any(abs(dist)>vec2i(radius)) || dot(dist,dist)>=radius*radius) {
-    return vec4i(-1);
-  }
-  let coord=clamp((dist+vec2i(radius))*17/(2*radius),vec2i(0),vec2i(16));
-  let i=4+coord.y*17+coord.x;
-  let h=waves[i];
-  let slope=waves[i+select(0,1,coord.x<16)]-waves[i-select(0,1,coord.x>0)];
-  let strength=clamp((abs(h)*3+abs(slope)*2)>>4u,0,3482);
-  let crest=select(vec3i(49,778,1188),vec3i(2417,3932,3768),h+slope>0);
-  return vec4i(mixLight(shade.xyz,crest,strength),shade.w+gain(4096-shade.w,strength));
-}
 `;

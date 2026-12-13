@@ -1,6 +1,7 @@
 import { HZ, Q, absInt, clamp, div, larger, mulDiv, sat, shr, signInt, smaller, word } from './fixed';
 import { F, S, type Centre, type SeamReaction, type TimeEntity } from './entity';
 import { react } from './solid';
+import { applyLiquidImpact, stepLiquid } from './liquid';
 
 const at = (i: number) => S.CELLS + 2 * i;
 const LIMIT = 64 * Q;
@@ -23,6 +24,7 @@ function perturb(f: TimeEntity, i: number, amount: number) {
 export function disturb(f: TimeEntity, i: number, amount: number) {
   if (!amount || i < 0) return false;
   if ('splash' in f.ring) f.ring.splash(i,amount);
+  if (f.liquid) applyLiquidImpact(f,i,amount);
   const left = i % f.cols > 0, right = i % f.cols + 1 < f.cols;
   const up = i >= f.cols, down = i + f.cols < f.cols * f.rows;
   const degree = Number(left) + Number(right) + Number(up) + Number(down);
@@ -130,6 +132,12 @@ export function finishFluid(f: TimeEntity) {
     f.ring.set(i + 1, v);
     f.ring.set(i, h);
     crest = larger(crest, absInt(h));
+  }
+  if (f.liquid && stepLiquid(f)) {
+    // Returned packet volume changes the reservoir after the stencil.
+    // Keep deformation and flags on the same tick as the ground contact.
+    crest = 0;
+    for(let i=S.CELLS;i<f.liquidOffset;i+=2)crest=larger(crest,absInt(f.state[i]!));
   }
   f.ring.set(S.DEFORM, sat(crest));
   f.ring.set(S.FLAGS, crest ? f.state[S.FLAGS]! | F.DEFORMED : f.state[S.FLAGS]! & ~F.DEFORMED);

@@ -77,7 +77,8 @@ it.each([true,false])('coalesces physical sizes, camera, raycasts and HDR ping-p
     if(frameIndex!==11) observe();
     expect(world.worldGBuf).toBe(previous);
     viewport.frame(world);
-    const width=Math.round(w*r),height=Math.round(h*r);
+    const width=Math.round(w*Math.min(r,1.5)),height=Math.round(h*Math.min(r,1.5));
+    expect(islandViewport(canvas)?.dpr).toBe(Math.min(r,1.5));
     expect([world.nativeW,world.nativeH,canvas.width,canvas.height]).toEqual([width,height,width,height]);
     expect(pointerRect(canvas)).toMatchObject({left,top,width:w,height:h});
     expect(rect).toHaveBeenCalledTimes(priorCalls+1);
@@ -120,7 +121,7 @@ it.each([true,false])('coalesces physical sizes, camera, raycasts and HDR ping-p
   cssWidth=0;cssHeight=0;
   observe();
   viewport.frame(world);
-  expect(canvas.width).toBe(2720);
+  expect(canvas.width).toBe(2040);
   viewport.dispose();
   expect(disconnect).toHaveBeenCalledOnce();
   expect(islandViewport(canvas)).toBeUndefined();
