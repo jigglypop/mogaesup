@@ -219,47 +219,46 @@ export function worldHabitat(
   return habitat;
 }
 
-// Each World pine frond has a pair of faces sharing its root-to-tip axis.
-// Break up the flat diamond into tapering sprays with open gaps between
-// their tips. The wood and the leaf root/tip light-transmission channels
-// remain those of the shared World model.
+// Fold each original diamond along a shared, arched spine. Both halves
+// meet at the same position, normal and transmission value. Gaps belong
+// between boughs, not between slivers cut out of a single frond.
 function coniferSprays(branches: number, fronds: number): ReturnType<typeof buildPineTreeTris> {
   const source = buildPineTreeTris(branches, fronds);
   const output: typeof source = [];
   type Point = (typeof source)[number]['v0'];
-  const random = rng(branches * 517);
+  const unit = (x: number, y: number, z: number): Point => {
+    const k = UNIT_Q14 / (gearHypot(x, y, z) || 1);
+    return [Math.round(x * k), Math.round(y * k), Math.round(z * k)];
+  };
   for (const face of source) {
-    if (face.matId !== 2 || !face.uv1Q12 || !face.uv2Q12) {
+    if (face.matId !== 2 || !face.uv0Q12 || !face.uv1Q12 || !face.uv2Q12 || !face.vn0Q14 || !face.vn1Q14 || !face.vn2Q14) {
       output.push(face);
       continue;
     }
-    // The middle vertex of a frond is shaded from above. Use its normal
-    // to distinguish the two faces even when both UV values hit saturation.
-    const left = face.vn1Q14?.[1] === UNIT_Q14;
+    const left = face.vn1Q14[1] === UNIT_Q14;
     const root = face.v0;
-    const edge = left ? face.v1 : face.v2;
     const end = left ? face.v2 : face.v1;
-    const point = (t: number, side: number, bend = 0): Point => {
-      const coord = (j: 0 | 1 | 2) => Math.round(root[j] + t * (end[j] - root[j]) +
-          side * (edge[j] - (root[j] + end[j]) / 2) + (j === 1 ? bend : 0));
-      return [coord(0), coord(1), coord(2)];
+    const tipUv = left ? face.uv2Q12 : face.uv1Q12;
+    const ridge: Point = [
+      Math.round((root[0] + end[0]) / 2),
+      Math.round((root[1] + end[1]) / 2) + 80,
+      Math.round((root[2] + end[2]) / 2),
+    ];
+    const [nx, ny, nz] = face.vn0Q14;
+    const spine = { p: ridge, n: unit(nx, ny + UNIT_Q14, nz), uv: [0, Math.round((face.uv0Q12[1] + tipUv[1]) / 2)] as const };
+    const base = { p: root, n: face.vn0Q14, uv: face.uv0Q12 };
+    const a = { p: face.v1, n: face.vn1Q14, uv: face.uv1Q12 };
+    const b = { p: face.v2, n: face.vn2Q14, uv: face.uv2Q12 };
+    const add = (p: typeof base, q: typeof base, r: typeof base) => {
+      const [x, y, z] = p.p;
+      const ax = q.p[0] - x, ay = q.p[1] - y, az = q.p[2] - z;
+      const bx = r.p[0] - x, by = r.p[1] - y, bz = r.p[2] - z;
+      const normalQ14 = unit(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+      output.push({ ...face, v0: p.p, v1: q.p, v2: r.p, normalQ14,
+        vn0Q14: p.n, vn1Q14: q.n, vn2Q14: r.n, uv0Q12: p.uv, uv1Q12: q.uv, uv2Q12: r.uv });
     };
-    for (let k = 0; k < 3; k++) {
-      const start = k * 0.245;
-      const length = 0.41 + random() * 0.16;
-      const tip = point(start + length, (1.14 - 0.25 * k) * (0.72 + random() * 0.51), random() * 162 - 97);
-      const v0 = point(start, 0);
-      const base = point(start + length, 0);
-      const v1 = left ? tip : base, v2 = left ? base : tip;
-      const ax = v1[0] - v0[0], ay = v1[1] - v0[1], az = v1[2] - v0[2];
-      const bx = v2[0] - v0[0], by = v2[1] - v0[1], bz = v2[2] - v0[2];
-      const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
-      const scale = UNIT_Q14 / gearHypot(x, y, z);
-      const normalQ14: Point = [Math.round(x * scale), Math.round(y * scale), Math.round(z * scale)];
-      output.push({ ...face, v0, v1, v2, normalQ14,
-        vn1Q14: left ? normalQ14 : face.normalQ14,
-        vn2Q14: left ? face.normalQ14 : normalQ14 });
-    }
+    add(base, left ? a : spine, left ? spine : b);
+    add(spine, a, b);
   }
   return output;
 }

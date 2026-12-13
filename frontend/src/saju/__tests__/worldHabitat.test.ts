@@ -103,6 +103,29 @@ describe('World estate planting', () => {
     }
   });
 
+  it('joins the four faces of each pine and fir frond at a continuous ridge', () => {
+    const { pine, fir } = getHabitatBlases();
+    for (const { triWords } of [pine, fir]) {
+      const vertices = new Map<string, { count: number; normal: number; uv: number }>();
+      for (let i = 0; i < triWords.length; i += TRI_STRIDE_I32) {
+        if (triWords[i + 3] !== 2) continue;
+        for (let k = 0; k < 3; k++) {
+          const j = i + k * 4;
+          const key = triWords.subarray(j, j + 3).join(',');
+          const normal = triWords[j + 7]! & 0x3fffffff;
+          const uv = triWords[i + 16 + k]!;
+          const v = vertices.get(key);
+          if (v && (normal !== v.normal || uv !== v.uv)) throw new Error('Mismatched normal or UV across frond');
+          vertices.set(key, { count: 1 + (v?.count ?? 0), normal, uv });
+        }
+      }
+      // Each folded diamond has four boundary vertices and one shared centre.
+      const counts = [...vertices.values()].map(v => v.count);
+      expect(new Set(counts)).toEqual(new Set([2, 4]));
+      expect(counts.filter(n => n === 4)).toHaveLength(counts.length / 5);
+    }
+  });
+
   it('groups neighbouring rocks outside the eight possible bridge approaches', () => {
     setHeadlessBuildMode(true);
     try {

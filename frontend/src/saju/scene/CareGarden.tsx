@@ -1,3 +1,6 @@
+import { WalkerGroundingContext } from './walkerGround';
+import { WATER_LEVEL } from './waterLevel';
+import { useContext as useSceneContext } from 'react';
 import '../../pets/flypet/flypet.css';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -727,6 +730,8 @@ function IslandBall({
         kickIslandBallState(ball, dx, dz, 3.7, 2.9, 'user', performance.now() / 1000);
         physicsRef.current?.kickBall(dx, dz, 3.7, 2.9);
         flyPetManager.kickIslandBall(islandId, activePetId);
+        // The click already applied this kick. Do not replay its UI signal next frame.
+        ball.lastUiKickSeq = flyPetManager.getBallKickSeq(islandId, activePetId);
       }}
     >
       <group ref={spinGroup}>
@@ -828,27 +833,31 @@ function ShallowWaterCove({
   waterActivityRef: RefObject<{ level: number; x: number; z: number }>;
 }) {
   const still = useStill();
+  const inWorld = useSceneContext(WalkerGroundingContext);
+  const surface = inWorld ? WATER_LEVEL : 0;
   const rippleRefs = useRef<Array<Mesh | null>>([null, null, null]);
 
   const build = useMemo(() => {
     const b = new Builder(3710);
     const r = WATER_ZONE.radius;
-    // Sandy outer basin & shimmering translucent shallow pool
-    b.cyl(r + 0.24, 0.014, [0, 0.007, 0], '#d6c4a4', { top: r + 0.18, sides: 28, rough: 0.95, shadowless: true });
-    b.cyl(r, 0.022, [0, 0.014, 0], '#38bdf8', {
-      top: r * 0.98,
-      sides: 28,
-      rough: 0.14,
-      opacity: 0.62,
-      shadowless: true,
-    });
-    b.cyl(r * 0.62, 0.018, [0.15, 0.017, -0.1], '#7dd3fc', {
-      top: r * 0.58,
-      sides: 22,
-      rough: 0.12,
-      opacity: 0.45,
-      shadowless: true,
-    });
+    if (!inWorld) {
+      // Sandy outer basin & shimmering translucent shallow pool
+      b.cyl(r + 0.24, 0.014, [0, 0.007, 0], '#d6c4a4', { top: r + 0.18, sides: 28, rough: 0.95, shadowless: true });
+      b.cyl(r, 0.022, [0, 0.014, 0], '#38bdf8', {
+        top: r * 0.98,
+        sides: 28,
+        rough: 0.14,
+        opacity: 0.62,
+        shadowless: true,
+      });
+      b.cyl(r * 0.62, 0.018, [0.15, 0.017, -0.1], '#7dd3fc', {
+        top: r * 0.58,
+        sides: 22,
+        rough: 0.12,
+        opacity: 0.45,
+        shadowless: true,
+      });
+    }
     // River pebbles ringing the cove edge
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2 + (i % 3) * 0.09;
@@ -863,7 +872,7 @@ function ShallowWaterCove({
       );
     }
     return b.finish();
-  }, []);
+  }, [inWorld]);
 
   useFrame(({ clock }, elapsed) => {
     if (still) return;
@@ -881,7 +890,7 @@ function ShallowWaterCove({
       if (!mesh) return;
       const phase = (t * speed + idx / 3) % 1;
       const scale = 0.65 + phase * (1.8 + level * 2.8);
-      mesh.position.set(level > 0.05 ? lx : 0, 0.034, level > 0.05 ? lz : 0);
+      mesh.position.set(level > 0.05 ? lx : 0, surface + 0.034, level > 0.05 ? lz : 0);
       mesh.scale.set(scale, scale, 1);
       mesh.visible = level > 0.04 || idx === 0;
     });
@@ -1665,6 +1674,7 @@ function RoamingPet({
     slideDirX: 0,
     slideDirZ: 0,
     lastBallKickSec: -10,
+    touchedBalls: new WeakSet<IslandBallState | YardBodyState>(),
     lastYardTouchSec: -10,
     lastPropTouchSec: -10,
     lastPeerTouchSec: -10,
@@ -1927,7 +1937,9 @@ function RoamingPet({
           nearestYardPlayable = body;
         }
         // Physical contact nudge/push/wobble when dog reaches a placed yard object!
-        if (!prevSnap?.is_sleeping && d < meta.radius + 0.44 && t - state.lastYardTouchSec > 0.95 && t - body.lastTouchSec > 0.75) {
+        if (body.kind === 'ball' && d > meta.radius + 0.54) state.touchedBalls.delete(body);
+        if (!prevSnap?.is_sleeping && !state.touchedBalls.has(body) && d < meta.radius + 0.44 && t - state.lastYardTouchSec > 0.95 && t - body.lastTouchSec > 0.75) {
+          if (body.kind === 'ball') state.touchedBalls.add(body);
           state.lastYardTouchSec = t;
           const aimPeer = nearestPeer && nearestPeer.dist < 7.5 ? nearestPeer.peer : null;
           const pushX = aimPeer ? aimPeer.x - body.x : Math.sin(state.yaw) + (nextRandom() - 0.5) * 0.65;
@@ -1953,13 +1965,15 @@ function RoamingPet({
     const prevDecision = canUseWasm ? flyPetManager.getCortexDecision(islandId, pet.id) : null;
 
     // Physical ball nudge/kick when the dog reaches the ball during play or curiosity contact
-    if (ball && !prevSnap?.is_sleeping && ballDist < 0.58 && t - state.lastBallKickSec > 0.85) {
+    if (ball && ballDist > 0.68) state.touchedBalls.delete(ball);
+    if (ball && !state.touchedBalls.has(ball) && !prevSnap?.is_sleeping && ballDist < 0.58 && t - state.lastBallKickSec > 0.85) {
       const wantsBallContact =
         prevDecision?.action_code === PET_ACTION.BALL_PLAY ||
         (prevDecision?.action_code === PET_ACTION.SOCIAL_BOND && prevDecision.social_sub_mode === 'co_play') ||
         ballSpeed > 0.25 ||
         ballDist < 0.42;
       if (wantsBallContact) {
+        state.touchedBalls.add(ball);
         state.lastBallKickSec = t;
         const aimPeer = nearestPeer && nearestPeer.dist < 8 ? nearestPeer.peer : null;
         const dirX = aimPeer ? aimPeer.x - ball.x : Math.sin(state.yaw) + (nextRandom() - 0.5) * 0.7;

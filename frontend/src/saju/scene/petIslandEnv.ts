@@ -125,11 +125,13 @@ export function stepIslandBallPhysics(
   ball.z += ball.vz * clampedDt;
 
   // Vertical bounce physics
-  ball.vy -= 14.2 * clampedDt;
+  const gravityStep = 14.2 * clampedDt;
+  ball.vy -= gravityStep;
   ball.y += ball.vy * clampedDt;
   if (ball.y <= ISLAND_BALL_RADIUS) {
     ball.y = ISLAND_BALL_RADIUS;
-    if (Math.abs(ball.vy) > 0.42) {
+    // One frame of gravity alone must never restart a resting bounce at low FPS.
+    if (-ball.vy > Math.max(0.42, gravityStep)) {
       ball.vy = -ball.vy * 0.54;
     } else {
       ball.vy = 0;

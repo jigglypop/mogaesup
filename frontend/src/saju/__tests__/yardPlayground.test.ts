@@ -19,6 +19,40 @@ import {
 } from '../scene/yardPlayground';
 
 describe('yardPlayground & unlimited companion roster', () => {
+  it('leaves new, reset, and incomplete layouts free of automatic yard props', () => {
+    const islandId = 'empty-yard';
+    const key = 'mogaesup.island.yard.v1.' + islandId;
+    expect(defaultIslandYardLayout().items).toEqual([]);
+    expect(loadIslandYardLayout(islandId).items).toEqual([]);
+    try {
+      localStorage.setItem(key, JSON.stringify({ bowlPos: [4, 5] }));
+      expect(loadIslandYardLayout(islandId)).toMatchObject({ bowlPos: [4, 5], items: [] });
+      localStorage.setItem(key, '{');
+      expect(loadIslandYardLayout(islandId).items).toEqual([]);
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
+  it('omits only the legacy automatic props without rewriting saved placements', () => {
+    const islandId = 'saved-yard';
+    const key = 'mogaesup.island.yard.v1.' + islandId;
+    const kinds = ['jangdok', 'jangdok', 'apple', 'box', 'toy', 'ball'] as const;
+    const starters = kinds.map((kind, i) => ({
+      id: 'starter-' + kind + (i === 1 ? '-2' : '-1'), kind, x: i, z: 5, variant: i % 2,
+    }));
+    const placed = starters.map((item, i) => ({ ...item, id: 'yard:' + item.kind + ':saved:' + i }));
+    const positions = { bowlPos: [2, 4], padPos: [3, 5] } as const;
+    const saved = { ...positions, items: [...starters, ...placed] };
+    try {
+      saveIslandYardLayout(islandId, saved);
+      expect(loadIslandYardLayout(islandId)).toEqual({ ...positions, items: placed });
+      expect(localStorage.getItem(key)).toBe(JSON.stringify(saved));
+    } finally {
+      localStorage.removeItem(key);
+    }
+  });
+
   it('provides all 7 rich interactive yard object kinds and generous placement cap', () => {
     const kinds = YARD_ITEM_CATALOG.map((c) => c.kind);
     expect(kinds).toEqual(expect.arrayContaining(['jangdok', 'apple', 'grass', 'ball', 'toy', 'box', 'cushion']));

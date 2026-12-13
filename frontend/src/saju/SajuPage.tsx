@@ -14,7 +14,7 @@ import { useStored } from '../minihome/stored';
 import { Brand, PageShell, TopActions } from '../shell/Shell';
 import { Icon } from '../ui/icons';
 import { compatOf } from './compat';
-import { careApi, useHomeCare, type HomeCare } from './care';
+import { useHomeCare } from './care';
 import { treeDay, useChristmasTree } from './christmas';
 import { keyOf, pillarsOf, readingOf as chartOf, type Birth } from './engine';
 import { flagDesignOf, itemId, MOST_ITEMS, useDecor } from './decor';
@@ -23,38 +23,29 @@ import { profileOf, withHouse, type Profile } from './profile';
 import type { Resident } from './residents';
 import { chartPath, editPath, homePath, routeOf, villagePath, waveOf, ziweiPath } from './routes';
 import type { StageFlag } from './scene/Flag';
+import { DecorLayer } from './scene/Decor';
+import { BOARD_SPOT } from './scene/PhotoBoard';
 import { frameOf, NO_INSET, type Inset, type Spot } from './scene/frames';
 import type { GuestNote } from './scene/GuestPlaques';
 import { Stage, type StageBridge, type StageHandle, type StageHome } from './scene/Stage';
-import { HOME_BEACH, useBeachTrip } from './scene/surfBeach';
+import { BeachBoat, useBeachTrip } from './scene/BeachBoat';
+import { HOME_BEACH } from './scene/surfBeach';
 import { ISLANDS } from './scene/terrain';
 import { BeachControls } from './ui/BeachControls';
-import { DecorLayer } from './scene/Decor';
-import { BeachBoat } from './scene/BeachBoat';
+import { loadIslandYardLayout } from './scene/yardPlayground';
 import { Walkers, type WalkerControl } from './scene/Walkers';
 import { SELF, useVillageRoom, type Action } from './live';
 import { TalkBar } from './ui/TalkBar';
 import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
 import { CareCard } from './ui/CareCard';
-import { CareGarden, type PeerGardenPet, type ToiletGuideOrder } from './scene/CareGarden';
-import {
-  MAX_YARD_ITEMS,
-  defaultIslandYardLayout,
-  loadIslandYardLayout,
-  saveIslandYardLayout,
-  yardItemMeta,
-  type IslandYardLayout,
-  type YardPlacementKind,
-} from './scene/yardPlayground';
+import { CareGarden, type PeerGardenPet } from './scene/CareGarden';
 import { CARE_YARD } from './scene/estate/layout';
 import {
   ACTION,
-  PRIMARCH_PRESETS,
-  fetchPrimarchBinary,
   flyPetManager,
   hashUserId,
-  inferPresetFromBreed,
+  PRIMARCH_PRESETS,
   type PrimarchId,
 } from '../pets/flypet/flypetClient';
 import { converseWithIslandPet } from '../pets/flypet/petCortexLexicon';
@@ -69,14 +60,6 @@ import {
   type IslandPetRoster,
   type PetCatalogEntry,
 } from '../pets/flypet/petRoster';
-import {
-  buildSyncedIslandPets,
-  islandWorldToEco,
-  loadEcoAppearances,
-  saveEcoAppearance,
-  useEcoIsland,
-  weatherEmojiOf,
-} from '../pets/flypet/useEcoIsland';
 import { ChristmasTree, TREE_TALL } from './scene/ChristmasTree';
 import { estateHomeOf, landingsOf } from './scene/estateHome';
 import { ChristmasCard, ChristmasComposer, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
@@ -107,8 +90,6 @@ const NO_TILES: readonly TerrainCell[] = [];
 const NO_BLOCKS: readonly TerrainBlock[] = [];
 /** No lines hung on the 기념 방명록 yet (another 섬's are not this one's). */
 const NO_NOTES: readonly GuestNote[] = [];
-/** Default photo board orientation when placed on the island. */
-const BOARD_SPOT_TURN = Math.PI / 4;
 /** On one's own 섬 there is no bridge to show. */
 const NO_BRIDGE: Bridge = { compat: null, canShow: false, shown: false, onShow: () => {} };
 
@@ -157,29 +138,14 @@ function useCover(host: HTMLElement | null, panelOpen: boolean, petPanelOpen: bo
       setCover((current) => (current.top === next.top && current.right === next.right && current.bottom === next.bottom && current.left === next.left ? current : next));
     };
     measure();
-    let rafId = 0;
-    const scheduleMeasure = () => {
-      if (rafId !== 0) return;
-      rafId = requestAnimationFrame(() => {
-        rafId = 0;
-        measure();
-      });
-    };
-    if (typeof ResizeObserver !== 'function') {
-      return () => {
-        if (rafId !== 0) cancelAnimationFrame(rafId);
-      };
-    }
-    const observer = new ResizeObserver(scheduleMeasure);
+    if (typeof ResizeObserver !== 'function') return undefined;
+    const observer = new ResizeObserver(measure);
     observer.observe(host);
     for (const selector of ['.mg-saju-panel', '.mg-saju-pet-panel', '.mg-saju-dock']) {
       const element = host.querySelector(selector);
       if (element) observer.observe(element);
     }
-    return () => {
-      if (rafId !== 0) cancelAnimationFrame(rafId);
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, [host, panelOpen, petPanelOpen]);
   return cover;
 }
@@ -439,18 +405,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     },
     [username],
   );
-  // 24/7 Multi-dog Private Island Ecosystem WebSocket (`primarch-eco-server` over `/api/eco/ws/island/:username`).
-  const eco = useEcoIsland(host && route.kind !== 'village' ? username : null);
-  const [ecoAppearancesState, setEcoAppearancesState] = useState<{ of: string; map: Record<string, string> }>(() => ({
-    of: username,
-    map: loadEcoAppearances(username),
-  }));
-  const ecoAppearances = ecoAppearancesState.of === username ? ecoAppearancesState.map : loadEcoAppearances(username);
-  useEffect(() => {
-    setEcoAppearancesState((cur) => (cur.of === username ? cur : { of: username, map: loadEcoAppearances(username) }));
-  }, [username]);
-
-  // Multi-pet island roster (primary pet + locally mounted additional pets + live appearance swaps + 24/7 eco dogs).
+  // Multi-pet island roster (primary pet + locally mounted additional pets + live appearance swaps).
   const [rosterState, setRosterState] = useState<{ of: string; value: IslandPetRoster }>(() => ({
     of: username,
     value: loadIslandRoster(username),
@@ -461,13 +416,16 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   }, [username]);
 
   const mountedPets = useMemo(
-    () => buildSyncedIslandPets(username, care.value?.pet ?? null, roster, eco.state?.dogs, ecoAppearances),
-    [username, care.value?.pet, roster, eco.state?.dogs, ecoAppearances],
+    () => buildMountedIslandPets(care.value?.pet ?? null, roster),
+    [care.value?.pet, roster],
   );
   const activePet = useMemo(
     () => mountedPets.find((p) => p.id === roster.activePetId) ?? mountedPets[0] ?? null,
     [mountedPets, roster.activePetId],
   );
+
+  // Keep explicit yard placements intact when opening an island saved on a newer client.
+  const yardLayout = useMemo(() => loadIslandYardLayout(username), [username]);
 
   const selectIslandPet = useCallback(
     (petId: string) => {
@@ -481,21 +439,14 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     [username],
   );
   const addIslandCompanion = useCallback(
-    (entry: PetCatalogEntry, petNameInput: string, stage: 0 | 1 = 0) => {
-      const cleanName = petNameInput.trim().slice(0, 16) || entry.name;
-      if (eco.status === 'connected' && eco.state) {
-        saveEcoAppearance(username, cleanName, entry.slug);
-        setEcoAppearancesState({ of: username, map: loadEcoAppearances(username) });
-        eco.actions.spawnDog(cleanName, stage);
-        return;
-      }
+    (entry: PetCatalogEntry, petNameInput: string) => {
       setRosterState((cur) => {
         const base = cur.of === username ? cur.value : loadIslandRoster(username);
-        const { roster: next } = addCompanionToRoster(username, base, { entry, name: cleanName });
+        const { roster: next } = addCompanionToRoster(username, base, { entry, name: petNameInput });
         return { of: username, value: next };
       });
     },
-    [username, eco.status, eco.state, eco.actions],
+    [username],
   );
   const removeIslandCompanion = useCallback(
     (companionId: string) => {
@@ -519,8 +470,6 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   );
   const swapIslandAppearance = useCallback(
     (targetPetId: string, isPrimary: boolean, entry: PetCatalogEntry) => {
-      saveEcoAppearance(username, targetPetId, entry.slug);
-      setEcoAppearancesState({ of: username, map: loadEcoAppearances(username) });
       setRosterState((cur) => {
         const base = cur.of === username ? cur.value : loadIslandRoster(username);
         const next = applyAppearanceInRoster(username, base, targetPetId, isPrimary, entry);
@@ -534,45 +483,41 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   );
 
   const petPosRef = useRef<readonly [number, number] | null>(null);
-  const stagePet = useMemo(
-    () => (activePet ? { id: activePet.id, name: activePet.name, modelUrl: activePet.modelUrl } : null),
-    [activePet?.id, activePet?.name, activePet?.modelUrl],
+  const aimAtPet = useCallback(() => {
+    const pos = petPosRef.current;
+    stage.current?.focusItem({ x: pos ? pos[0] : CARE_YARD[0] + 0.4, z: pos ? pos[1] : CARE_YARD[1] }, 0.9);
+  }, []);
+  const showPet = useCallback(
+    (petId?: string) => {
+      if (petId) selectIslandPet(petId);
+      showPetPanel(true);
+      aimAtPet();
+    },
+    [aimAtPet, selectIslandPet, showPetPanel],
   );
-  // Keep active island pet WASM + cortex pre-warmed across pet-panel open/close so first chat & stress toggles have 0 Long Tasks.
-  const activePetId = activePet?.id ?? null;
-  const activePetBreed = activePet?.breed ?? null;
-  const activePetSpecies = activePet?.species ?? null;
-  const activePetName = activePet?.name ?? null;
-  const viewerId = viewer?.id ?? null;
-  useEffect(() => {
-    if (!activePetId || !username) return undefined;
-    let alive = true;
-    let acquired = false;
-    void Promise.all([flyPetManager.init(), fetchPrimarchBinary()])
-      .then(() => {
-        if (!alive) return;
-        flyPetManager.acquire(username, activePetId, {
-          breed: activePetBreed,
-          preset: activePetSpecies ?? inferPresetFromBreed(activePetBreed),
-          displayName: activePetName,
-        });
-        acquired = true;
-        flyPetManager.warmupPetCortex(username, activePetId);
-        if (!flyPetManager.getSnapshot(username, activePetId)) {
-          flyPetManager.step(username, activePetId, {
-            dt: 0.05,
-            ownerX: 0,
-            ownerY: 0,
-            userIdHash: hashUserId(viewerId),
-          });
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-      if (acquired) flyPetManager.release(username, activePetId);
-    };
-  }, [username, activePetId, activePetBreed, activePetSpecies, activePetName, viewerId]);
+  const peerPets = useMemo<readonly PeerGardenPet[]>(() => {
+    const pet = activePet;
+    if (!peerActive || !pet) return [];
+    const primarchLabel = PRIMARCH_PRESETS[peerPrimarch]?.labelKo.split(' ')[0] ?? '동료';
+    const peerUrl = pet.modelUrl.includes('bichon-frise')
+      ? '/gltf/pets/welsh-corgi.glb'
+      : '/gltf/pets/bichon-frise.glb';
+    return [
+      {
+        id: `peer:${pet.id}:${peerPrimarch}`,
+        name: `${primarchLabel} 친구`,
+        breed: '강아지',
+        species: 'dog',
+        modelUrl: peerUrl,
+        thumbnailUrl: null,
+        emoji: '🐶',
+        fedToday: false,
+        pattedToday: false,
+        careDays: 2,
+        primarchId: peerPrimarch,
+      },
+    ];
+  }, [peerActive, peerPrimarch, activePet]);
   const building = route.kind === 'edit' || (route.kind === 'home' && view.isOwner && !host);
   // 다리 보기: the stage shows the visitor's own home and this one, 이웃, together. It ends with the visit.
   const [bridge, setBridge] = useState({ of: username, shown: false });
@@ -673,7 +618,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         decor.place(items.map((item) => item.id === id ? { ...item, ...at } : item));
       } else {
         if (items.length >= MOST_ITEMS) return setPlacing(null);
-        decor.place([...items, { id, kind: placing.kind, ref: placing.ref, ...at, turn: placing.kind === 'board' ? BOARD_SPOT_TURN : 0 }]);
+        decor.place([...items, { id, kind: placing.kind, ref: placing.ref, ...at, turn: placing.kind === 'board' ? BOARD_SPOT.turn : 0 }]);
       }
       selectOnIsland(id);
     },
@@ -733,191 +678,10 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
   // shown: the reading on its tabs, the picture on the home's (and for the PDF on the reading's).
   const tab = route.kind === 'home' && host && (chartShared || route.tab === 'home' || route.tab === 'pet') ? route.tab : 'home';
 
-  const [yardLayoutState, setYardLayoutState] = useState<{ of: string; value: IslandYardLayout }>(() => ({
-    of: username,
-    value: loadIslandYardLayout(username),
-  }));
-  const yardLayout = yardLayoutState.of === username ? yardLayoutState.value : loadIslandYardLayout(username);
-  useEffect(() => {
-    setYardLayoutState((cur) => (cur.of === username ? cur : { of: username, value: loadIslandYardLayout(username) }));
-  }, [username]);
-
-  const [yardPlacingFor, setYardPlacingFor] = useState<{ of: string; kind: YardPlacementKind | null }>({
-    of: username,
-    kind: null,
-  });
-  const yardPlacing = view.isOwner && !wide && yardPlacingFor.of === username ? yardPlacingFor.kind : null;
-  const setYardPlacing = useCallback(
-    (kind: YardPlacementKind | null) => {
-      setYardPlacingFor({ of: username, kind });
-      if (kind && !fits) setPetPanelOpen(false);
-    },
-    [username, fits],
-  );
-  useEffect(() => {
-    if (!yardPlacing) return undefined;
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') setYardPlacing(null);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [yardPlacing, setYardPlacing]);
-
-  const [walkTogetherFor, setWalkTogetherFor] = useState<{ of: string; on: boolean }>({ of: username, on: false });
-  const walkTogether = walkTogetherFor.of === username && walkTogetherFor.on;
-  const toggleWalkTogether = useCallback(() => {
-    setWalkTogetherFor((cur) => ({ of: username, on: cur.of === username ? !cur.on : true }));
-  }, [username]);
-  const toiletGuideRef = useRef<ToiletGuideOrder | null>(null);
-
-  const [snowOverride, setSnowOverride] = useStored<boolean>('saju:snow-override', false);
-  const toggleSnow = useCallback(() => setSnowOverride((on) => !on), [setSnowOverride]);
-  const isSnowingNow = snowOverride || eco.state?.weather.kind === 'Snow';
-  const rawTempC = eco.state ? eco.state.weather.temp_c_x10 / 10 : null;
-  const effectiveTempC =
-    rawTempC !== null
-      ? snowOverride && rawTempC > 2.0
-        ? Math.min(2.0, Math.round((rawTempC - 3.5) * 10) / 10)
-        : rawTempC
-      : snowOverride
-        ? -0.5
-        : null;
-
-  // Visiting another member's island: optionally bring the viewer's own pet(s) along to play!
-  const [bringMyPet, setBringMyPet] = useStored<boolean>('saju:visit-bring-pet', false);
-  const toggleBringMyPet = useCallback(() => setBringMyPet((on) => !on), [setBringMyPet]);
-  const [visitorCareState, setVisitorCareState] = useState<{ of: string; care: HomeCare | null }>({
-    of: '',
-    care: null,
-  });
-  const shouldLoadVisitorPets = !view.isOwner && !!viewer && bringMyPet;
-  useEffect(() => {
-    if (!shouldLoadVisitorPets || !viewer) return undefined;
-    if (visitorCareState.of === viewer.username) return undefined;
-    const controller = new AbortController();
-    void careApi.read(viewer.username, controller.signal).then(
-      (val) => {
-        if (!controller.signal.aborted) setVisitorCareState({ of: viewer.username, care: val });
-      },
-      () => {
-        if (!controller.signal.aborted) setVisitorCareState({ of: viewer.username, care: null });
-      },
-    );
-    return () => controller.abort();
-  }, [shouldLoadVisitorPets, viewer, visitorCareState.of]);
-
-  const visitorPets = useMemo<readonly PeerGardenPet[]>(() => {
-    if (!shouldLoadVisitorPets || !viewer) return [];
-    const viewerRoster = loadIslandRoster(viewer.username);
-    const primary = visitorCareState.of === viewer.username ? (visitorCareState.care?.pet ?? null) : null;
-    const ownList = buildMountedIslandPets(primary, viewerRoster).slice(0, 3);
-    if (ownList.length > 0) {
-      return ownList.map((p) => ({
-        ...p,
-        id: `visit:${viewer.username}:${p.id}`,
-        isVisitorPet: true,
-        visitorOwnerName: viewer.displayName,
-      }));
-    }
-    // Always let a signed-in visitor bring a cheerful puppy even before adopting one on their own island
-    return [
-      {
-        id: `visit:${viewer.username}:starter`,
-        name: `${viewer.displayName.slice(0, 6)} 멍멍이`,
-        breed: '웰시코기',
-        species: 'dog',
-        modelUrl: '/gltf/pets/welsh-corgi.glb',
-        thumbnailUrl: null,
-        emoji: '🐶',
-        fedToday: true,
-        pattedToday: true,
-        careDays: 3,
-        isVisitorPet: true,
-        visitorOwnerName: viewer.displayName,
-      },
-    ];
-  }, [shouldLoadVisitorPets, viewer, visitorCareState]);
-
-  const placeYardAt = useCallback(
-    (spot: Spot) => {
-      if (!yardPlacing) return;
-      const round = (value: number) => Math.round(value * 100) / 100;
-      const x = round(spot.x);
-      const z = round(spot.z);
-      if (yardPlacing === 'bowl') {
-        setYardLayoutState((cur) => {
-          const base = cur.of === username ? cur.value : loadIslandYardLayout(username);
-          const next: IslandYardLayout = { ...base, bowlPos: [x, z] };
-          saveIslandYardLayout(username, next);
-          return { of: username, value: next };
-        });
-        // Immediately fill the newly placed bowl so dogs joyfully trot right over to eat!
-        for (const p of mountedPets) {
-          flyPetManager.fillFoodBowlPreservingCoords(username, p.id, 1.0, {
-            stimulateAppetite: true,
-          });
-        }
-        if (eco.status === 'connected' && eco.state) {
-          const [ex, ez] = islandWorldToEco(x, z);
-          eco.actions.dropFood(ex, ez, 'meal');
-        }
-        setYardPlacing(null);
-        return;
-      }
-      if (yardPlacing === 'pad') {
-        setYardLayoutState((cur) => {
-          const base = cur.of === username ? cur.value : loadIslandYardLayout(username);
-          const next: IslandYardLayout = { ...base, padPos: [x, z] };
-          saveIslandYardLayout(username, next);
-          return { of: username, value: next };
-        });
-        setYardPlacing(null);
-        return;
-      }
-      setYardLayoutState((cur) => {
-        const base = cur.of === username ? cur.value : loadIslandYardLayout(username);
-        if (base.items.length >= MAX_YARD_ITEMS) return cur;
-        const nextItem = {
-          id: `yard:${yardPlacing}:${Date.now().toString(36)}:${base.items.length}`,
-          kind: yardPlacing,
-          x,
-          z,
-          variant: base.items.filter((it) => it.kind === yardPlacing).length,
-        };
-        const next: IslandYardLayout = { ...base, items: [...base.items, nextItem] };
-        saveIslandYardLayout(username, next);
-        return { of: username, value: next };
-      });
-    },
-    [yardPlacing, username, mountedPets, eco.status, eco.state, eco.actions, setYardPlacing],
-  );
-
-  const removeYardItem = useCallback(
-    (itemIdToRemove: string) => {
-      setYardLayoutState((cur) => {
-        const base = cur.of === username ? cur.value : loadIslandYardLayout(username);
-        const next: IslandYardLayout = {
-          ...base,
-          items: base.items.filter((it) => it.id !== itemIdToRemove),
-        };
-        saveIslandYardLayout(username, next);
-        return { of: username, value: next };
-      });
-    },
-    [username],
-  );
-
-  const resetYardLayout = useCallback(() => {
-    const fresh = defaultIslandYardLayout();
-    saveIslandYardLayout(username, fresh);
-    setYardLayoutState({ of: username, value: fresh });
-    setYardPlacing(null);
-  }, [username, setYardPlacing]);
-
   // The home's room: everyone signed in here walks its island as their own guardian dog, and what they say shows over
   // them. The viewer's dog walks where they press the island's ground.
-  const movingTree = treeDesk.moving && !wide && !placing && !yardPlacing && !brush && !leavingGift;
-  const walking = !!viewer && !wide && !placing && !yardPlacing && !brush && !leavingGift && !movingTree;
+  const movingTree = treeDesk.moving && !wide && !placing && !brush && !leavingGift;
+  const walking = !!viewer && !wide && !placing && !brush && !leavingGift && !movingTree;
   const myDog = myProfile?.guardian.dog ?? '02';
   const start = useMemo<[number, number, number]>(() => {
     const seed = [...(viewer?.id ?? '')].reduce((sum, char) => sum + char.charCodeAt(0), 0);
@@ -958,13 +722,9 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     (line: string): boolean => {
       const sent = room.say(line);
       const pet = activePet;
+      if (!sent || !pet || !flyPetManager.isReady() || !flyPetManager.has(username, pet.id)) return sent;
       const utterance = line.trim().slice(0, 200);
-      if (!sent || !utterance) return sent;
-      if (eco.status === 'connected' && eco.state) {
-        eco.actions.ownerChat(utterance, pet?.ecoDog?.dog_id);
-        return sent;
-      }
-      if (!pet || !flyPetManager.isReady() || !flyPetManager.has(username, pet.id)) return sent;
+      if (!utterance) return sent;
       void converseWithIslandPet({
         islandId: username,
         petId: pet.id,
@@ -980,43 +740,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
       });
       return sent;
     },
-    [room, activePet, eco.status, eco.state, eco.actions, username, viewer?.id, viewer?.displayName, view.isOwner, waveToPet],
+    [room, activePet, username, viewer?.id, viewer?.displayName, view.isOwner, waveToPet],
   );
-  const aimAtPet = useCallback(() => {
-    const p = petPosRef.current ?? [CARE_YARD[0], CARE_YARD[1]];
-    stage.current?.focusItem({ x: p[0], z: p[1] }, 1.2);
-  }, []);
-  const showPet = useCallback(
-    (petId?: string) => {
-      if (petId) selectIslandPet(petId);
-      showPetPanel(true);
-      aimAtPet();
-    },
-    [aimAtPet, selectIslandPet, showPetPanel],
-  );
-  const peerPets = useMemo<readonly PeerGardenPet[]>(() => {
-    const pet = activePet;
-    if (!peerActive || !pet) return [];
-    const primarchLabel = PRIMARCH_PRESETS[peerPrimarch]?.labelKo.split(' ')[0] ?? '동료';
-    const peerUrl = pet.modelUrl.includes('bichon-frise')
-      ? '/gltf/pets/welsh-corgi.glb'
-      : '/gltf/pets/bichon-frise.glb';
-    return [
-      {
-        id: `peer:${pet.id}:${peerPrimarch}`,
-        name: `${primarchLabel} 친구`,
-        breed: '강아지',
-        species: 'dog',
-        modelUrl: peerUrl,
-        thumbnailUrl: null,
-        emoji: '🐶',
-        fedToday: false,
-        pattedToday: false,
-        careDays: 2,
-        primarchId: peerPrimarch,
-      },
-    ];
-  }, [peerActive, peerPrimarch, activePet]);
   const handleCallPet = useCallback(() => {
     playOwnerCallMotion();
     const pet = activePet;
@@ -1025,33 +750,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
         userIdHash: hashUserId(viewer?.id ?? null),
       });
     }
-    if (eco.status === 'connected' && eco.state) {
-      const at = control.current.at;
-      const [ex, ez] = at ? islandWorldToEco(at[0], at[2]) : [0, 0];
-      eco.actions.callDog(ex, ez, pet?.ecoDog?.dog_id);
-    }
-  }, [playOwnerCallMotion, activePet, eco.status, eco.state, eco.actions, username, viewer?.id]);
-  const handleAccompanyToilet = useCallback(() => {
-    const pet = activePet;
-    if (!pet) return;
-    setWalkTogetherFor({ of: username, on: false });
-    const [px, pz] = yardLayout.padPos;
-    // Guide owner avatar beside the PeePad AND guide the pet onto the pad together!
-    if (walking && !trip.ride) {
-      control.current.goal = [px - 0.65, 0, pz + 0.35];
-      control.current.run = false;
-      room.said.set(SELF, {
-        id: SELF,
-        text: `${pet.name}, 화장실 같이 가자!`,
-        until: Date.now() + 2800,
-      });
-    }
-    toiletGuideRef.current = {
-      petId: pet.id,
-      untilMs: performance.now() + 14_000,
-      relieved: false,
-    };
-  }, [activePet, username, yardLayout.padPos, walking, trip.ride, room.said]);
+  }, [playOwnerCallMotion, activePet, username, viewer?.id]);
   // Space jumps, wherever the page leaves the key to it.
   useEffect(() => {
     if (!walking || trip.ride) return undefined;
@@ -1144,56 +843,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               오늘 <b>{view.visits.today}</b> · 전체 <b>{view.visits.total}</b>
             </p>
           </div>
-          {!wide && host && (
-            <div className="mg-saju-weather-group">
-              {(eco.state || isSnowingNow) && (
-                <button
-                  type="button"
-                  className="mg-pill mg-glass mg-saju-eco-pill"
-                  data-eco-topbar
-                  title="섬 날씨와 강아지 보기"
-                  onClick={() => showPetPanel(!petPanelOpen)}
-                >
-                  <span>
-                    {isSnowingNow ? '❄️' : weatherEmojiOf(eco.state?.weather.kind)}{' '}
-                    {isSnowingNow ? '눈' : (eco.state?.weather_label_ko ?? '맑음')}
-                    {effectiveTempC !== null ? ` ${effectiveTempC.toFixed(1)}°C` : ''}
-                  </span>
-                  {eco.state && (
-                    <>
-                      <span className="mg-eco-sep">·</span>
-                      <span>{eco.state.kst_formatted.slice(11)}</span>
-                    </>
-                  )}
-                  <span className="mg-eco-sep">·</span>
-                  <b>{mountedPets.length + visitorPets.length}마리</b>
-                </button>
-              )}
-              <button
-                type="button"
-                className={snowOverride ? 'mg-pill mg-glass mg-saju-snow-btn is-active' : 'mg-pill mg-glass mg-saju-snow-btn'}
-                aria-pressed={snowOverride}
-                data-topbar-snow
-                title={snowOverride ? '눈 그치기' : '섬에 눈 내리기'}
-                onClick={toggleSnow}
-              >
-                ❄️ {snowOverride ? '눈 ON' : '눈'}
-              </button>
-            </div>
-          )}
         </div>
         <TopActions>
-          {viewer && !view.isOwner && !wide && (
-            <button
-              type="button"
-              className={bringMyPet ? 'mg-btn is-small mg-saju-action is-active' : 'mg-btn is-small mg-saju-action'}
-              aria-pressed={bringMyPet}
-              data-topbar-bring-pet
-              onClick={toggleBringMyPet}
-            >
-              <Icon name="paw" /> <span>{bringMyPet ? '내 펫 함께 중' : '내 펫 데리고 놀러가기'}</span>
-            </button>
-          )}
           {viewer && !view.isOwner && (
             <Link className="mg-btn is-small mg-saju-action is-mine" to={homePath(viewer.username)}>
               <Icon name="home" /> <span>{mine ? '내 집' : '내 집 짓기'}</span>
@@ -1221,8 +872,8 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           inset={cover}
           flag={flag}
           focus={wide ? null : username}
-          onVisit={placing || yardPlacing || brush || leavingGift || movingTree ? undefined : visit}
-          onPlace={placing ? placeAt : yardPlacing ? placeYardAt : leavingGift ? leaveAt : movingTree ? placeTree : undefined}
+          onVisit={placing || brush || leavingGift || movingTree ? undefined : visit}
+          onPlace={placing ? placeAt : leavingGift ? leaveAt : movingTree ? placeTree : undefined}
           treeAt={treeWanted}
           onPaint={brush ? paintCells : undefined}
           terrain={islandDecor?.terrain ?? 'default'}
@@ -1231,16 +882,21 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           onSelectItem={canDecorate ? selectOnIsland : undefined}
           onOpenPhoto={photoBoard ? showBoard : undefined}
           notes={notes.of === username ? notes.list : NO_NOTES}
-          onBoard={placing || yardPlacing ? undefined : openGuestbook}
+          onBoard={placing ? undefined : openGuestbook}
           onWalk={walking && !room.elsewhere && !trip.ride ? walkTo : undefined}
           follow={trip.ride ? trip.position : walking && !room.elsewhere ? walker : undefined}
           guardianAway={(walking && view.isOwner && !room.elsewhere) || room.ownerHere}
           christmasTree={!wide ? treeDesk.tree : null}
-          activePet={!wide ? stagePet : null}
+          activePet={!wide && activePet ? { id: activePet.id, name: activePet.name, modelUrl: activePet.modelUrl } : null}
           decorItems={islandDecor?.items}
           decorFlags={islandDecor?.flags}
+          actorModels={{
+            tree: false,
+            care: !!(!wide && care.value && (mountedPets.length || care.value.pet || peerPets.length)),
+            boat: !!host,
+          }}
           overlay={<div className="mg-saju-walkers" ref={talkLayer} />}
-          decor={viewer || islandDecor?.character || photoBoard || !navigator.gpu ? (
+          decor={
             <>
               {islandDecor && <DecorLayer {...islandDecor} selectedId={selectedId} />}
               {!wide && care.value && (
@@ -1254,19 +910,12 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                   mountedPets={mountedPets}
                   activePetId={activePet?.id ?? null}
                   peerPets={peerPets}
-                  visitorPets={visitorPets}
-                  visitorStart={start}
                   yardLayout={yardLayout}
-                  walkTogether={walkTogether}
-                  toiletGuideRef={toiletGuideRef}
-                  ecoWeatherKind={eco.state?.weather.kind}
-                  snowActive={isSnowingNow}
-                  tempC={effectiveTempC}
                   onSelectPet={showPet}
                 />
               )}
               {!wide && treeDesk.tree && treeSpot && <ChristmasTree tree={treeDesk.tree} at={treeSpot} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
-              {host && (trip.ride || !navigator.gpu) && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
+              {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
               {walking && (
                 <Walkers
                   key={username}
@@ -1282,7 +931,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                 />
               )}
             </>
-          ) : undefined}
+          }
           pins={
             wide &&
             homes.map((home) => {
@@ -1326,27 +975,6 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
             {treeDesk.problem || '트리를 세울 곳을 눌러 주세요'}
             <button className="mg-btn is-small" onClick={treeDesk.cancelMove}>
               취소
-            </button>
-          </p>
-        )}
-        {yardPlacing && (
-          <p className="mg-saju-elsewhere mg-glass" role="status" data-dock-yard-placing>
-            섬 바닥을 눌러{' '}
-            {yardPlacing === 'bowl'
-              ? '밥그릇을 놓아 주세요 (자동으로 밥이 채워져요)'
-              : yardPlacing === 'pad'
-                ? '화장실 패드를 놓아 주세요'
-                : `${yardItemMeta(yardPlacing).label}을 놓아 주세요 (${yardLayout.items.length}/${MAX_YARD_ITEMS})`}
-            <button className="mg-btn is-small" onClick={() => setYardPlacing(null)}>
-              완료
-            </button>
-          </p>
-        )}
-        {walkTogether && activePet && !yardPlacing && (
-          <p className="mg-saju-elsewhere mg-glass" role="status" data-dock-walk-status>
-            🦮 {activePet.name}와 산책 중 · 바닥을 눌러 같이 걸어보세요
-            <button className="mg-btn is-small" onClick={toggleWalkTogether}>
-              산책 마침
             </button>
           </p>
         )}
@@ -1448,28 +1076,11 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
               onRenameCompanion={view.isOwner ? renameIslandCompanion : undefined}
               onSwapAppearance={view.isOwner ? swapIslandAppearance : undefined}
               onFocusPet={aimAtPet}
-              onCallPet={handleCallPet}
+              onCallPet={playOwnerCallMotion}
               peerActive={peerActive}
               peerPrimarch={peerPrimarch}
               onTogglePeer={togglePeer}
               onPeerPrimarchChange={changePeerPrimarch}
-              ecoState={eco.state}
-              ecoStatus={eco.status}
-              ecoActions={eco.actions}
-              yardLayout={yardLayout}
-              yardPlacing={yardPlacing}
-              onStartYardPlace={view.isOwner ? setYardPlacing : undefined}
-              onRemoveYardItem={view.isOwner ? removeYardItem : undefined}
-              onResetYard={view.isOwner ? resetYardLayout : undefined}
-              walkTogether={walkTogether}
-              onToggleWalkTogether={view.isOwner ? toggleWalkTogether : undefined}
-              onAccompanyToilet={view.isOwner ? handleAccompanyToilet : undefined}
-              tempC={effectiveTempC}
-              snowActive={snowOverride}
-              onToggleSnow={toggleSnow}
-              canBringVisitorPet={!view.isOwner && !!viewer}
-              bringVisitorPet={bringMyPet}
-              onToggleBringVisitorPet={toggleBringMyPet}
             />
           </div>
         </aside>

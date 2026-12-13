@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { PassengerHull, type BoatRide } from './BeachBoat';
 import { SEAT_HEIGHT } from './surfBeach';
 
@@ -13,6 +13,7 @@ import { SELF, type Action, type VillageRoom } from '../live';
 import { loadDogModel, type DogModel } from './dogModel';
 import { climbed, useGround } from './levels';
 import { makeAhead } from './look';
+import { placeWalkerBody, walkerShadowMap, walkerSole, WalkerGroundingContext, type WalkerShadow } from './walkerGround';
 
 /** A stable name-tag fill for someone who is not the viewer, from the same six colours the live room uses. */
 function tagColor(id: string): string {
@@ -114,6 +115,9 @@ function inPlace(clip: AnimationClip): AnimationClip {
 /** One dog as a walker: its own copy of the model, playing what `action()` says (a move once, each time `moves()` counts one). */
 function Figure({ dog, action, moves, holder, aboard = false }: { dog: string; action: () => Action; moves: () => number; holder: RefObject<Group | null>; aboard?: boolean }) {
   const model = useDogModel(dog);
+  const grounded = useContext(WalkerGroundingContext);
+  const body = useRef<Group>(null);
+  const shadow = useRef<WalkerShadow>(null);
   const made = useMemo(() => {
     if (!model) return null;
     const figure: Object3D = model.clips ? cloneSkinned(model.scene) : model.scene.clone();
@@ -135,8 +139,8 @@ function Figure({ dog, action, moves, holder, aboard = false }: { dog: string; a
       }
       actions.get('idle')?.play();
     }
-    return { figure, mixer, actions };
-  }, [model]);
+    return { figure, mixer, actions, sole: grounded ? walkerSole(figure) : null };
+  }, [model, grounded]);
   // Shown once its shaders are made, in the background: one who comes into the room stalled everyone's picture for a
   // quarter of a second in the frame they were first drawn.
   const ready = useMadeAhead(made?.figure ?? null);
@@ -190,15 +194,25 @@ function Figure({ dog, action, moves, holder, aboard = false }: { dog: string; a
       was.hop += delta * (was.action === 'run' ? 18 : 11);
       lift = Math.abs(Math.sin(was.hop)) * 0.12;
     }
-    made.figure.position.y = lift / HEIGHT;
     made.figure.rotation.x = leanX;
+    if (made.sole) {
+      if (body.current && shadow.current) {
+        placeWalkerBody(body.current, shadow.current, made.sole(), lift, aboard || now === 'sail');
+      }
+    } else made.figure.position.y = lift / HEIGHT;
   });
   useEffect(() => () => void made?.mixer?.stopAllAction(), [made]);
   if (!made || !ready) return null;
   return (
     <group ref={holder}>
       {aboard && <PassengerHull />}
-      <group scale={HEIGHT}>
+      {grounded && (
+        <mesh ref={shadow} position={[0, 0, 0.05]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => undefined}>
+          <planeGeometry args={[1.12, 0.88]} />
+          <meshBasicMaterial map={walkerShadowMap()} color="#172637" transparent opacity={0.34} depthWrite={false} toneMapped={false} />
+        </mesh>
+      )}
+      <group ref={body} scale={HEIGHT}>
         <primitive object={made.figure} />
       </group>
     </group>
@@ -420,6 +434,7 @@ export function Walkers({
 }) {
   const camera = useThree((state) => state.camera);
   const size = useThree((state) => state.size);
+  const grounded = useContext(WalkerGroundingContext);
   // The ground under a walker: the blocks stacked on the island raise it, and a walker steps up onto them. Where a
   // walker says it is stays on the lawn's level (the room counts their steps along the ground); how high they stand
   // there is read from the island by everyone who sees them.
@@ -509,7 +524,7 @@ export function Walkers({
       room.move(me.position, me.facing, me.action, me.moves);
       ask.at = me.position;
       const under = ride ? 0 : ground(me.position[0], me.position[2]);
-      lift.current = lift.current === null ? under : climbed(lift.current, under, delta);
+      lift.current = grounded || lift.current === null ? under : climbed(lift.current, under, delta);
       const holder = holders.current.get(SELF)?.current;
       if (holder) {
         holder.position.set(me.position[0], me.position[1] + lift.current, me.position[2]);
@@ -525,7 +540,8 @@ export function Walkers({
         shown.current.set(id, at);
       }
       at.position.lerp(point.set(...walker.position), ease);
-      at.lift = climbed(at.lift, ground(at.position.x, at.position.z), delta);
+      const under = grounded && walker.action === 'sail' ? 0 : ground(at.position.x, at.position.z);
+      at.lift = grounded ? under : climbed(at.lift, under, delta);
       const turn = Math.atan2(Math.sin(walker.facing - at.facing), Math.cos(walker.facing - at.facing));
       at.facing += turn * ease;
       const holder = holders.current.get(id)?.current;
@@ -578,7 +594,7 @@ export function Walkers({
         cloud.hidden = !showing;
       }
     }
-  });
+  }, grounded ? -1 : 0);
 
   const design = balloonOf(balloon);
   return (

@@ -109,7 +109,7 @@ function useParts(parts: readonly Piece[], turn: number, reading: object, key: s
 }
 
 /** The guardian's model once it has arrived; the canvas waits for it as for a part still to be built (as Stage's own). */
-function useDog(id: string): DogModel | null {
+export function useDog(id: string): DogModel | null {
   const works = useContext(WorksContext);
   const [loaded, setLoaded] = useState<{ id: string; model: DogModel } | null>(null);
   const settle = useRef<() => void>(() => undefined);

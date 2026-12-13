@@ -8,12 +8,13 @@ import { careApi, plantStage, type HomeCare } from '../care';
 import { christmasApi } from '../christmas';
 import { SELF } from '../live';
 import { CareGarden } from '../scene/CareGarden';
+import { DecorLayer } from '../scene/Decor';
 import { Walkers } from '../scene/Walkers';
 import type { DecorItem, HomeView, Ilchon, IlchonStatus, SajuVillage, User } from '../../api/types';
 import { mount, type } from '../../__tests__/mount';
 import type { StageFlag } from '../scene/Flag';
 import { frameOf, type Frame, type Inset } from '../scene/frames';
-import type { MogaesupPetInfo } from '../scene/mogaesupWorldScene';
+import type { ActorModels, MogaesupPetInfo } from '../scene/mogaesupWorldScene';
 import type { StageBridge, StageHandle, StageHome } from '../scene/Stage';
 import { FLAG_SPOT, PLOT_REACH } from '../village';
 import { personOf } from './people';
@@ -30,6 +31,7 @@ type StageProps = {
   pins?: ReactNode;
   decor?: ReactNode;
   activePet?: MogaesupPetInfo | null;
+  actorModels?: ActorModels;
   guardianAway?: boolean;
   onWalk?: (spot: { x: number; z: number }, twice: boolean) => void;
   follow?: () => readonly [number, number, number] | null;
@@ -120,7 +122,7 @@ const settle = () => act(async () => { for (let round = 0; round < 5; round++) a
 /** The frame of the 섬's own home alone, close up: what its home shows. */
 const alone = () => frameOf([stage.props!.homes[0]!]);
 
-function layerProps<T extends typeof CareGarden | typeof Walkers>(component: T) {
+function layerProps<T extends typeof CareGarden | typeof Walkers | typeof DecorLayer>(component: T) {
   const decor = stage.props?.decor;
   if (!isValidElement<{ children: ReactNode }>(decor)) return undefined;
   for (const node of Children.toArray(decor.props.children)) {
@@ -206,6 +208,63 @@ describe('섬 화면', () => {
     }
   });
 
+  it('트리는 한 번만 그리고 원래 보트는 승하선 내내 유지한다', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+    const now = Date.now();
+    vi.mocked(christmasApi.read).mockResolvedValue({
+      season: 2026, phase: 'open', slots: 1, left: 0, gifts: [],
+      opensAt: new Date(now - 1000).toISOString(), hangUntil: new Date(now - 1000).toISOString(),
+      endsAt: new Date(now + 86400_000).toISOString(),
+    });
+    let page: Awaited<ReturnType<typeof mount>> | undefined;
+    try {
+      page = await open('/@sol');
+      expect(stage.props?.actorModels).toEqual({ tree: false, care: false, boat: true });
+      const stageElement = page.container.querySelector<HTMLElement>('.stage')!;
+      await act(async () => {
+        stageElement.classList.add('mg-saju-canvas');
+        stageElement.dataset['drawn'] = 'sol';
+      });
+      await settle();
+      await act(async () => button(page!.container, '배 타기')!.click());
+      expect(stage.props?.actorModels).toEqual({ tree: false, care: false, boat: true });
+      await act(async () => button(page!.container, '해변으로 돌아오기')!.click());
+      expect(stage.props?.actorModels?.boat).toBe(true);
+      await page.unmount();
+      auth = { status: 'anonymous', user: null };
+      page = await open('/@sol');
+      expect(stage.props?.actorModels?.boat).toBe(true);
+      expect(stage.props?.decor).toBeDefined();
+    } finally {
+      await page?.unmount();
+      if (descriptor) Object.defineProperty(navigator, 'gpu', descriptor);
+      else Reflect.deleteProperty(navigator, 'gpu');
+    }
+  });
+
+  it('사진과 캐릭터가 없는 공개 섬의 일반 장식도 손님에게 한 번씩 표시한다', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+    auth = { status: 'anonymous', user: null };
+    const items: DecorItem[] = [
+      { id: 'bench-a', kind: 'prop', ref: 'bench', x: 1, z: 5, turn: 0 },
+      { id: 'bench-b', kind: 'prop', ref: 'bench', x: 4, z: 5, turn: 1 },
+    ];
+    api.decor.mockResolvedValue({ items, flags: [], character: null });
+    let page: Awaited<ReturnType<typeof mount>> | undefined;
+    try {
+      page = await open('/@sol');
+      expect(layerProps(DecorLayer)?.items).toEqual(items);
+      expect(layerProps(Walkers)).toBeUndefined();
+      expect(stage.props?.actorModels).toEqual({ tree: false, care: false, boat: true });
+    } finally {
+      await page?.unmount();
+      if (descriptor) Object.defineProperty(navigator, 'gpu', descriptor);
+      else Reflect.deleteProperty(navigator, 'gpu');
+    }
+  });
+
   it('로그인한 방문자는 자신의 수호견을 조작하고 비로그인 손님에게는 조작을 붙이지 않는다', async () => {
     auth = { status: 'signedIn', user: noeul };
     const visitor = await open('/@sol');
@@ -274,6 +333,7 @@ describe('섬 화면', () => {
     expect(change).toHaveBeenCalledWith(sol.id, { action: 'pat', petId: 'pet-a' });
     expect(button(petPanel, '먹이 주기')?.disabled).toBe(true);
     expect(layerProps(CareGarden)?.care).toEqual(saved);
+    expect(stage.props?.actorModels?.care).toBe(true);
     expect(stage.props?.activePet?.modelUrl).toBe(breed.modelUrl);
     await act(async () => own.container.querySelector<HTMLButtonElement>('.mg-saju-pet-panel-close')!.click());
     expect(petPanel.hidden).toBe(true);

@@ -1,9 +1,9 @@
-import { gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
+import { gearHypot } from 'thousand/gear';
 import { BufferAttribute } from 'thousand/three';
 import type { Build, V3 } from './build';
-import { rng } from './noise';
+import { noise3 } from './noise';
 
-type Lobe = { at: V3; radius: V3; tint: V3; leaves: number };
+type Lobe = { at: V3; radius: V3; tint: V3; start: number; stride: number; rows: number };
 
 // The original plant builder batches the inner volumes of tree crowns and bushes by finish.
 // Accept only complete latitude grids from those batches; leave other geometry untouched.
@@ -33,60 +33,57 @@ export function fillCrownInteriors(build: Build): void {
       lobes.push({
         at: [x, y - ry, z], radius: [radius, ry, radius],
         tint: [rgb.getX(start), rgb.getY(start), rgb.getZ(start)],
-        leaves: (stride - 1) * (rows - 2),
+        start, stride, rows,
       });
       start = end;
     }
     if (start !== pos.count || lobes.length === 0) continue;
-    const count = lobes.reduce((n, lobe) => n + lobe.leaves, 0);
-    if (count * 6 !== geometry.index.count) continue;
-    const positions = new Float32Array(count * 18);
-    const normals = new Float32Array(count * 18);
-    const colors = new Float32Array(count * 18);
-    let i = 0;
-    for (const { at, radius, tint, leaves } of lobes) {
-      const random = rng(Math.round(at[0] * 9381) ^ Math.round(at[2] * 12835) ^ Math.round(at[1] * 51423));
-      const phase = random() * Math.PI * 2;
-      for (let j = 0; j < leaves; j++) {
-        const h = (j + random()) * 2 / leaves - 1;
-        const az = phase + j * 2.399963 + (random() - 0.5) * 0.27;
-        const dx = gearCos(az), dz = gearSin(az);
-        const spread = gearSqrt(1 - h * h);
-        const extent = 0.82 + 0.23 * random() + 0.11 * gearSin(4 * az + h * 3 + phase);
-        const pivot = 0.55 + random() * 0.18;
-        const pitch = random() * 0.37 - 0.16;
-        const width = 0.19 + 0.13 * random();
-        const tip = 0.68 + random() * 0.38;
-        const brightness = (1.25 + random() * 0.96) * (1 + h * 0.19);
-        const point = (r: number, w: number, dy: number, light: number, side: number) => {
-          const reach = r * spread * extent;
-          const nx = dx * (0.6 - pitch) - dz * side;
-          const ny = 0.58 + h * 0.83;
-          const nz = dz * (0.6 - pitch) + dx * side;
-          const len = gearHypot(nx, ny, nz);
-          positions[i] = at[0] + (reach * dx - w * dz) * radius[0];
-          positions[i + 1] = at[1] + (h * r * extent + dy) * radius[1];
-          positions[i + 2] = at[2] + (reach * dz + w * dx) * radius[2];
-          normals[i] = nx / len;
-          normals[i + 1] = ny / len;
-          normals[i + 2] = nz / len;
-          colors[i] = Math.min(1, tint[0] * brightness * light);
-          colors[i + 1] = Math.min(1, tint[1] * brightness * light);
-          colors[i + 2] = Math.min(1, tint[2] * brightness * light);
-          i += 3;
-        };
-        for (const side of [-1, 1]) {
-          const fold = side * 0.23;
-          point(side === 1 ? 0.1 : 1.06, 0, side === 1 ? 0 : pitch, side === 1 ? 0.32 : 1.12, fold);
-          point(pivot, width * side, pitch * 0.5 + 0.08, tip, fold);
-          point(side === 1 ? 1.06 : 0.1, 0, side === 1 ? pitch : 0, side === 1 ? 1.12 : 0.32, fold);
+    const indices = geometry.index.array;
+    const triangles = lobes.reduce((n, lobe) => n + 2 * (lobe.stride - 1) * (lobe.rows - 2), 0);
+    if (triangles * 3 !== indices.length) continue;
+
+    // Preserve each lobe's closed shell. Disconnected, radial leaf cards expose
+    // the unlit inside of a crown through subpixel gaps as the view changes.
+    // The outer sprigs supply the small leaves. Keep colour variation here
+    // on the scale of a branch and sample identical points at poles and seams.
+    const normals = geometry.getAttribute('normal');
+    for (const { at, radius, tint, start, stride, rows } of lobes) {
+      const seed = Math.round(at[0] * 9381) ^ Math.round(at[2] * 12835) ^ Math.round(at[1] * 51423);
+      for (let row = 0; row < rows; row++) {
+        const first = start + row * stride;
+        const pole = row === 0 || row === rows - 1;
+        for (let col = 0; col < stride; col++) {
+          const i = first + col;
+          if (col > 0 && (pole || col === stride - 1)) {
+            for (const a of [pos, normals, rgb]) a.setXYZ(i, a.getX(first), a.getY(first), a.getZ(first));
+            continue;
+          }
+          const x = pole ? 0 : (pos.getX(i) - at[0]) / radius[0];
+          const y = (pos.getY(i) - at[1]) / radius[1];
+          const z = pole ? 0 : (pos.getZ(i) - at[2]) / radius[2];
+          const clump = noise3(x * 1.9, y * 1.9, z * 1.9, seed) - 0.5;
+          const extent = 1.06 + clump * 0.28;
+          pos.setXYZ(i, at[0] + x * radius[0] * extent, at[1] + y * radius[1] * extent, at[2] + z * radius[2] * extent);
+          const ny = y * radius[0] / radius[1];
+          const len = gearHypot(x, ny, z) || 1;
+          normals.setXYZ(i, x / len, ny / len, z / len);
+          const light = 1.36 + 0.22 * y + 0.32 * clump;
+          rgb.setXYZ(i, Math.min(1, tint[0] * light), Math.min(1, tint[1] * light), Math.min(1, tint[2] * light));
         }
       }
     }
+
+    // Expand the original winding once, after all shared vertices agree.
+    for (const name of ['position', 'normal', 'color'] as const) {
+      const src = geometry.getAttribute(name);
+      const dst = new BufferAttribute(new Float32Array(indices.length * 3), 3);
+      for (let i = 0; i < indices.length; i++) {
+        const v = indices[i]!;
+        dst.setXYZ(i, src.getX(v), src.getY(v), src.getZ(v));
+      }
+      geometry.setAttribute(name, dst);
+    }
     geometry.setIndex(null);
     geometry.deleteAttribute('uv');
-    geometry.setAttribute('position', new BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new BufferAttribute(normals, 3));
-    geometry.setAttribute('color', new BufferAttribute(colors, 3));
   }
 }

@@ -81,22 +81,23 @@ export function computeBowlEatSpot(bowlPos: readonly [number, number]): readonly
 
 const YARD_STORAGE_PREFIX = 'mogaesup.island.yard.v1.';
 
-export function defaultStarterYardItems(): readonly YardItemSpec[] {
-  return [
-    { id: 'starter-jangdok-1', kind: 'jangdok', x: CARE_YARD[0] - 2.35, z: CARE_YARD[1] + 0.75, variant: 0 },
-    { id: 'starter-jangdok-2', kind: 'jangdok', x: CARE_YARD[0] - 2.95, z: CARE_YARD[1] + 1.15, variant: 1 },
-    { id: 'starter-apple-1', kind: 'apple', x: CARE_YARD[0] + 1.65, z: CARE_YARD[1] + 2.35, variant: 0 },
-    { id: 'starter-box-1', kind: 'box', x: CARE_YARD[0] - 0.55, z: CARE_YARD[1] + 3.05, variant: 0 },
-    { id: 'starter-toy-1', kind: 'toy', x: CARE_YARD[0] + 0.45, z: CARE_YARD[1] + 2.15, variant: 0 },
-    { id: 'starter-ball-1', kind: 'ball', x: CARE_YARD[0] + 2.85, z: CARE_YARD[1] + 0.95, variant: 1 },
-  ];
-}
+// Earlier layouts included these six auto-placed props even when only the bowl
+// was saved. Filter their reserved IDs before both rendering and physics setup.
+// User placements have independent yard:* IDs, including additional play balls.
+const LEGACY_STARTER_IDS = new Set([
+  'starter-jangdok-1',
+  'starter-jangdok-2',
+  'starter-apple-1',
+  'starter-box-1',
+  'starter-toy-1',
+  'starter-ball-1',
+]);
 
 export function defaultIslandYardLayout(): IslandYardLayout {
   return {
     bowlPos: DEFAULT_BOWL_POS,
     padPos: DEFAULT_PAD_POS,
-    items: defaultStarterYardItems(),
+    items: [],
   };
 }
 
@@ -137,6 +138,7 @@ export function loadIslandYardLayout(islandId: string): IslandYardLayout {
             (item): item is YardItemSpec =>
               Boolean(item) &&
               typeof item.id === 'string' &&
+              !LEGACY_STARTER_IDS.has(item.id) &&
               isValidKind(item.kind) &&
               typeof item.x === 'number' &&
               typeof item.z === 'number' &&
@@ -151,7 +153,7 @@ export function loadIslandYardLayout(islandId: string): IslandYardLayout {
             z: item.z,
             variant: typeof item.variant === 'number' && Number.isFinite(item.variant) ? item.variant : 0,
           }))
-      : [...defaultStarterYardItems()];
+      : [];
     return { bowlPos, padPos, items };
   } catch {
     return defaultIslandYardLayout();
@@ -248,7 +250,8 @@ export function stepYardBodyPhysics(
   body.y += body.vy * clampedDt;
   if (body.y <= meta.restY) {
     body.y = meta.restY;
-    if (Math.abs(body.vy) > 0.45) {
+    // One frame of gravity alone must never restart a resting bounce at low FPS.
+    if (-body.vy > Math.max(0.45, gravity * clampedDt)) {
       body.vy = -body.vy * bounce;
     } else {
       body.vy = 0;

@@ -107,7 +107,9 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-canvas[data-drawn] > div:not(.mg-saju-meter) { opacity: 1; transition: opacity 0.6s ease; }
 .mg-saju-glimpse { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; pointer-events: none; }
 .mg-saju-meter { position: absolute; left: var(--open-x); top: var(--open-y); z-index: 1; transform: translate(-50%, -50%); pointer-events: none; }
-.mg-saju-meter .mg-progress i { width: calc(var(--saju-progress, 0.04) * 100%); }
+.mg-saju-meter .mg-progress:not(.is-indeterminate) i { width: calc(var(--saju-progress, 0.04) * 100%); }
+/* Start the WebGPU loading bar in view. Its transform keeps moving during scene construction. */
+.mg-saju-meter .mg-progress.is-indeterminate i { animation-delay: -0.35s; will-change: transform; }
 /* A canvas that could not be made has nothing to wait for. */
 .mg-saju-canvas:has(> .mg-saju-canvas-failed) > .mg-saju-meter { display: none; }
 /* The labels' layer cuts what leaves it and never scrolls: a label past its edge that took the keyboard's focus would

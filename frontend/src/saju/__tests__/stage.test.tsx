@@ -15,6 +15,8 @@ type ActorProps = { cameraFrame: RefObject<WorldCameraFrame | null>; blocks?: re
 const native = vi.hoisted(() => ({
   actors: vi.fn<(props: ActorProps) => void>(),
   engine: vi.fn<(canvas: HTMLCanvasElement, onFrame: (frame: WorldCameraFrame) => void) => void>(),
+  firstFrame: vi.fn<(onFirstFrame: () => void) => void>(),
+  upload: vi.fn(),
   snapshot: vi.fn<() => WorldCameraFrame>(),
   disposed: vi.fn(),
 }));
@@ -28,18 +30,84 @@ vi.mock('../scene/ActorLayer', () => ({
 vi.mock('thousand/eye', async (load) => ({
   ...(await load<typeof import('thousand/eye')>()),
   CeOpticsWorldEngine: class {
-    constructor(canvas: HTMLCanvasElement, _hud: unknown, _state: unknown, options: { onFrame: (frame: WorldCameraFrame) => void }) {
+    constructor(canvas: HTMLCanvasElement, _hud: unknown, _state: unknown, options: { onFrame: (frame: WorldCameraFrame) => void; onFirstFrame: () => void }) {
       native.engine(canvas, options.onFrame);
+      native.firstFrame(options.onFirstFrame);
     }
     setExternalCamera() {}
+    setCustomScene = native.upload;
     getCameraSnapshot() { return native.snapshot(); }
     dispose() { native.disposed(); }
   },
 }));
 
+const nextPaint = () => act(async () => { vi.advanceTimersToNextFrame(); });
+
+it('WebGPU 섬을 만들기 전에 진행 표시를 그리고, 이동한 섬의 첫 프레임이 제출될 때만 닫는다', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+  Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  native.engine.mockClear();
+  native.upload.mockClear();
+  const drawn = vi.fn();
+  const island = (id: string) => {
+    const homes = [{ id, x: 0, z: 0, profile: null }];
+    return <Stage homes={homes} bridges={[]} frame={frameOf(homes)} focus={id} onDrawn={drawn} />;
+  };
+  let page: Awaited<ReturnType<typeof mount>> | undefined;
+  try {
+    page = await mount(island('sol'));
+    const { container } = page;
+    const meter = () => container.querySelector('[role="progressbar"]');
+    expect(meter()?.querySelector('.mg-progress.is-indeterminate i')).toBeTruthy();
+    expect(meter()?.hasAttribute('aria-valuenow')).toBe(false);
+    expect(meter()?.textContent).toContain('섬을 준비하는 중');
+    await nextPaint();
+    expect(native.engine).not.toHaveBeenCalled();
+    await nextPaint();
+    expect(native.engine).toHaveBeenCalledTimes(1);
+    expect(meter()?.textContent).toContain('첫 화면을 그리는 중');
+    const frame: WorldCameraFrame = {
+      posQ10: [0, 10240, 20480], r: [16384, 0, 0], u: [0, 16384, 0], f: [0, 0, -16384],
+      width: 1280, height: 720, frameIndex: 1,
+    };
+    const onFrame = native.engine.mock.lastCall![1];
+    native.snapshot.mockReturnValue(frame);
+    await act(async () => {
+      onFrame(frame);
+      native.firstFrame.mock.lastCall![0]();
+    });
+    expect(meter()).not.toBeNull();
+    expect(drawn).not.toHaveBeenCalled();
+    native.snapshot.mockReturnValue({ ...frame, frameIndex: 2 });
+    await act(async () => onFrame(frame));
+    expect(meter()).toBeNull();
+    expect(drawn).toHaveBeenCalledExactlyOnceWith('sol');
+
+    await page.rerender(island('noeul'));
+    await nextPaint();
+    await act(async () => onFrame(frame));
+    expect(meter()?.textContent).toContain('섬을 준비하는 중');
+    expect(native.upload).not.toHaveBeenCalled();
+    await nextPaint();
+    expect(native.upload).toHaveBeenCalledTimes(1);
+    expect(meter()?.textContent).toContain('첫 화면을 그리는 중');
+    await act(async () => onFrame(frame));
+    expect(meter()).toBeNull();
+    expect(drawn.mock.calls).toEqual([['sol'], ['noeul']]);
+    expect(native.engine).toHaveBeenCalledTimes(1);
+  } finally {
+    await page?.unmount();
+    vi.useRealTimers();
+    if (descriptor) Object.defineProperty(navigator, 'gpu', descriptor);
+    else Reflect.deleteProperty(navigator, 'gpu');
+  }
+});
+
 it('WebGPU에서 캐릭터 레이어를 켜고 꺼도 마을 캔버스와 엔진을 유지하고 같은 카메라를 사용한다', async () => {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
   Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
   native.engine.mockClear();
   native.actors.mockClear();
   native.disposed.mockClear();
@@ -50,6 +118,8 @@ it('WebGPU에서 캐릭터 레이어를 켜고 꺼도 마을 캔버스와 엔진
     const props = { homes, bridges: [], blocks, frame: frameOf(homes), focus: 'sol' };
     const decor = <span data-walker="self">솔</span>;
     page = await mount(<Stage {...props} decor={decor} />);
+    await nextPaint();
+    await nextPaint();
     const { container } = page;
     const canvas = () => container.querySelector('.mg-saju-canvas[data-engine="thousand-eye-world"] canvas[data-engine="thousand-eye-world"]');
     const world = canvas();
@@ -79,6 +149,7 @@ it('WebGPU에서 캐릭터 레이어를 켜고 꺼도 마을 캔버스와 엔진
     if (descriptor) Object.defineProperty(navigator, 'gpu', descriptor);
     else Reflect.deleteProperty(navigator, 'gpu');
     await page?.unmount();
+    vi.useRealTimers();
   }
   expect(native.disposed).toHaveBeenCalledTimes(1);
 });

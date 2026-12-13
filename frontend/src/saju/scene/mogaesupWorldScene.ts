@@ -3,7 +3,7 @@
  *
  * Converts the authentic `mogaesup` island geometry (`HomeEstate`, `buildHouse`, `buildHome`, `buildLot`,
  * `buildHarbor`, `treeBuild`, `giftsBuild`, `buildFlagIsland`, compatibility `bridges`, `surfCamp`,
- * `BeachBoat`, `CareGarden` bowl/ball/pet, and `Guardian` dog) directly into spatially chunked
+ * `BeachBoat`, `CareGarden` pet, and `Guardian` dog) directly into spatially chunked
  * 30-bit Morton BLAS/TLAS buffers for `CeOpticsWorldEngine` (`0-Float` WGSL, ZERO `three/webgpu`,
  * ZERO `@react-three/fiber`!).
  */
@@ -73,10 +73,9 @@ import { villageShoreField, villageShores } from './ocean/villageShore';
 import { noise3, rng } from './noise';
 import { drawWorldGableCourses } from './roofFeatures';
 import { fillCrownInteriors } from './worldCrowns';
-import { getHabitatBlases, habitatModel, neighbourBank, useWorldTrees, withWadingCove, worldConifer, worldHabitat, type HabitatInstance } from './worldHabitat';
+import { getHabitatBlases, habitatModel, useWorldTrees, withWadingCove, worldConifer, worldHabitat, type HabitatInstance } from './worldHabitat';
 import { cruisePose, HOME_BEACH } from './surfBeach';
 import { ISLANDS } from './terrain';
-import { DEFAULT_BOWL_POS } from './yardPlayground';
 import type { StageBridge, StageHome } from './Stage';
 import type { StageFlag } from './Flag';
 
@@ -106,7 +105,11 @@ export interface MogaesupPetInfo {
   readonly yaw?: number;
 }
 
+/** Animated replacements currently mounted over the native scene. */
+export type ActorModels = { readonly tree: boolean; readonly care: boolean; readonly boat: boolean };
+
 export interface MogaesupSceneInput {
+  readonly actorModels?: ActorModels;
   readonly homes: readonly StageHome[];
   readonly bridges: readonly StageBridge[];
   readonly flag: StageFlag | null;
@@ -123,7 +126,7 @@ export interface MogaesupSceneInput {
 
 /** Geometry only. Focus, UI state, private gift messages and live pet animation stay out of the upload key. */
 export function worldSceneKey(input: MogaesupSceneInput): string {
-  const { homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, guardianAway } = input;
+  const { homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, guardianAway, actorModels } = input;
   return JSON.stringify([
     homes.map(({ id, x, z, place, profile }, index) => [
       id, x, z, place, profile?.house, index === 0 ? profile?.reading : null,
@@ -131,9 +134,10 @@ export function worldSceneKey(input: MogaesupSceneInput): string {
     ]),
     bridges.map(({ from, to, colors }) => [from.id, from.x, from.z, to.id, to.x, to.z, colors]),
     flag && [flag.x, flag.z, flag.element], terrain ?? 'default', tiles ?? [], blocks ?? [], treeAt,
-    christmasTree?.gifts.map(({ slot, wrap, color, opened }) => [slot, wrap, color, !!opened]) ?? [],
+    actorModels?.tree ? null : christmasTree?.gifts.map(({ slot, wrap, color, opened }) => [slot, wrap, color, !!opened]) ?? null,
     decorItems?.map(({ id, kind, ref, x, z, turn, scale, color }) => [id, kind, ref, x, z, turn, scale, color]) ?? [],
-    activePet && [activePet.id, activePet.modelUrl, activePet.pos, activePet.yaw], Boolean(guardianAway),
+    actorModels?.care ? null : activePet && [activePet.id, activePet.modelUrl, activePet.pos, activePet.yaw], Boolean(guardianAway),
+    Boolean(actorModels?.care), Boolean(actorModels?.boat),
   ]);
 }
 
@@ -196,10 +200,12 @@ function buildPuffSprigBlas(
     const pz = vz * radius;
     const lump = 0.86 + noise3(px * 2.4 + seed, py * 2.4, pz * 2.4, seed) * lumpiness;
     const x = px * stretch[0] * lump;
-    let y = py * stretch[1] * lump;
+    let y = py * lump;
     const z = pz * stretch[2] * lump;
-    if (flattenBottom && y < -0.22) y = -0.22 - (y + 0.22) * 0.2;
-    return [x, y, z];
+    // Work in the unit stone's space first. Bed rocks sit 0.2 heights above
+    // the soil. Upright garden pillars need their full lower half.
+    if (flattenBottom && y < -0.22) y = -0.22 + (y + 0.22) * 0.2;
+    return [x, y * stretch[1], z];
   });
   const triCount = faces.length;
   const pos = new Float32Array(triCount * 9);
@@ -213,8 +219,13 @@ function buildPuffSprigBlas(
       const p = pts[k]!;
       const po = f * 9 + k * 3;
       pos[po] = p[0]; pos[po + 1] = p[1]; pos[po + 2] = p[2];
-      const len = gearHypot(p[0], p[1], p[2]) || 1;
-      norm[po] = p[0] / len; norm[po + 1] = p[1] / len; norm[po + 2] = p[2] / len;
+      // Transform a radial normal by the inverse transpose of the stone's scale.
+      const stone = matId === WMAT_MOGAESUP_STONE;
+      const nx = stone ? p[0] / (stretch[0] * stretch[0]) : p[0];
+      const ny = stone ? p[1] / (stretch[1] * stretch[1]) : p[1];
+      const nz = stone ? p[2] / (stretch[2] * stretch[2]) : p[2];
+      const len = gearHypot(nx, ny, nz) || 1;
+      norm[po] = nx / len; norm[po + 1] = ny / len; norm[po + 2] = nz / len;
       const shade = Math.min(255, Math.max(176, Math.round((0.84 + (p[1] / (radius * stretch[1]) + 1) * 0.13) * 256)));
       vcol[f * 3 + k] = shade;
     }
@@ -225,33 +236,41 @@ function buildPuffSprigBlas(
 
 function buildLeafSpray(conifer: boolean): PackedMortonBlas {
   const random = rng(conifer ? 0x733f : 0x138b);
-  const count = conifer ? 23 : 28;
+  // At village scale a whole sprig can be just a few pixels across. A
+  // pair of overlapping whorls reads as foliage at that size, with the
+  // individual folded blades still visible when zooming in.
+  const blades = conifer ? 6 : 7;
+  const count = blades * 2;
   const pos = new Float32Array(count * 4 * 9);
   const norm = new Float32Array(pos.length);
   const shade = new Uint32Array(count * 4 * 3);
   const materials = new Uint8Array(count * 4).fill(WMAT_MOGAESUP_FOLIAGE);
   let index = 0;
   for (let i = 0; i < count; i++) {
-    const azimuth = i * 2.399963 + (random() - 0.5) * 0.55;
-    const height = i / count;
-    const reach = (0.48 + 0.14 * random()) * gearSqrt(1 - height * height * 0.92);
+    const upper = i >= blades;
+    const azimuth = ((i % blades) + (upper ? 0.5 : 0) + (random() - 0.5) * 0.24) * Math.PI * 2 / blades;
     const dx = gearCos(azimuth), dz = gearSin(azimuth);
-    const width = (conifer ? 0.084 : 0.125) * (0.72 + 0.5 * random());
-    const y = (height - 0.5) * (conifer ? 0.36 : 0.66);
-    const rise = (random() - 0.46) * 0.21;
-    const root: V3 = [dx * 0.035, y * 0.54, dz * 0.035];
-    const ridge: V3 = [dx * reach * 0.57, y + rise * 0.58 + width * 0.55, dz * reach * 0.57];
-    const tip: V3 = [dx * reach, y + rise - 0.035, dz * reach];
-    const tint = 0.80 + height * 0.17 + random() * 0.14;
+    const reach = (upper ? 0.36 : 0.52) * (0.9 + random() * 0.19);
+    const width = reach * (conifer ? 0.29 : 0.37);
+    const y = upper ? 0.065 : -0.045;
+    const rise = (upper ? 0.14 : -0.08) + (random() - 0.5) * 0.105;
+    const tilt = conifer ? 0.72 : 1;
+    const root: V3 = [0, y * 0.44, 0];
+    const ridge: V3 = [dx * reach * 0.55, y + rise * 0.49 * tilt + width * 0.31, dz * reach * 0.55];
+    const tip: V3 = [dx * reach, y + rise * tilt, dz * reach];
+    const tint = (upper ? 1 : 0.91) + (random() - 0.5) * 0.09;
     for (const face of [-1, 1]) {
-      const edge: V3 = [ridge[0] - dz * width * face, y + rise * 0.6, ridge[2] + dx * width * face];
-      const nx = -dz * face * 0.43 - dx * rise;
-      const nz = dx * face * 0.43 - dz * rise;
-      const length = gearHypot(nx, 1, nz);
-      for (const point of [root, ridge, edge, edge, ridge, tip]) {
+      const edge: V3 = [ridge[0] - dz * width * face, y + rise * 0.49 * tilt, ridge[2] + dx * width * face];
+      // Opposite sides share identical normals on the ridge and consistent winding.
+      const points = face < 0 ? [root, ridge, edge, edge, ridge, tip] : [root, edge, ridge, edge, tip, ridge];
+      for (const point of points) {
+        const fold = point === edge ? 0.28 * face : 0;
+        const nx = -dz * fold - dx * rise;
+        const nz = dx * fold - dz * rise;
+        const length = gearHypot(nx, 1, nz);
         pos.set(point, index * 3);
         norm.set([nx / length, 1 / length, nz / length], index * 3);
-        shade[index++] = Math.min(255, Math.round(tint * (point === root ? 158 : point === tip ? 255 : 221)));
+        shade[index++] = Math.min(255, Math.round(tint * (point === root ? 194 : point === tip ? 249 : 226)));
       }
     }
   }
@@ -352,7 +371,7 @@ function getSprigBlases(): Record<SprigKind, PackedMortonBlas> {
   cachedSprigBlases = {
     leaf: buildLeafSpray(false),
     needle: buildLeafSpray(true),
-    puff: buildLeafSpray(false),
+    puff: buildPuffSprigBlas(11, 0.5, [1, 0.94, 1], 0.19, WMAT_MOGAESUP_FOLIAGE),
     rock: buildPuffSprigBlas(19, 0.50, [1.05, 0.85, 1.05], 0.34, WMAT_MOGAESUP_STONE, true),
     pebble: buildPuffSprigBlas(23, 0.46, [1.05, 0.72, 1.05], 0.24, WMAT_MOGAESUP_STONE, true),
     bloom: buildBloomSprigBlas(),
@@ -612,6 +631,7 @@ function packBuildToSingleBlas(build: Build, isTerrain: boolean): PackedMortonBl
 
 interface SprigInstanceSeed {
   readonly kind: SprigKind;
+  readonly stoneShape?: PackedMortonBlas;
   readonly tx: number;
   readonly ty: number;
   readonly tz: number;
@@ -636,9 +656,11 @@ function extractSprigSeeds(
 
   for (const sp of sprigsList) {
     const isPuff = sp.kind === 'leaf' || sp.kind === 'needle' || sp.kind === 'puff';
-    const step = isPuff ? puffStride : detailStride;
-    const boost = isPuff ? puffBoost : (detailStride > 1 ? Math.min(1.25, gearSqrt(detailStride)) : 1.0);
-    const matId = (sp.kind === 'rock' || sp.kind === 'pebble') ? WMAT_MOGAESUP_STONE : WMAT_MOGAESUP_FOLIAGE;
+    const stone = sp.kind === 'rock' || sp.kind === 'pebble';
+    // Keep every original stepping stone and bank rock, without adding a second shelf.
+    const step = stone ? 1 : isPuff ? puffStride : detailStride;
+    const boost = isPuff ? puffBoost : (step > 1 ? Math.min(1.25, gearSqrt(step)) : 1.0);
+    const matId = stone ? WMAT_MOGAESUP_STONE : WMAT_MOGAESUP_FOLIAGE;
 
     for (let i = 0; i < sp.count; i += step) {
       const m = i * 16;
@@ -652,10 +674,11 @@ function extractSprigSeeds(
       const sx = gearHypot(m0, m1, m2) || 1e-4;
       const sy = gearHypot(m4, m5, m6) || 1e-4;
       const sz = gearHypot(m8, m9, m10) || 1e-4;
-      const avgScale = ((sx + sy + sz) / 3) * boost;
-      if (avgScale < 0.03) continue;
-
-      const scaleQ10 = Math.max(32, Math.min(16384, Math.round(avgScale * POS_SCALE)));
+      // TLAS instances support only uniform scale. Give each stone the
+      // original builder's three dimensions before its rotation is applied.
+      const scale = stone ? 1 : ((sx + sy + sz) / 3) * boost;
+      if (scale < 0.03) continue;
+      const scaleQ10 = Math.max(32, Math.min(16384, Math.round(scale * POS_SCALE)));
       const invScaleQ14 = Math.max(64, Math.round((UNIT_Q14 * POS_SCALE) / scaleQ10));
 
       const r00 = Math.round((m0 / sx) * UNIT_Q14) | 0;
@@ -684,6 +707,9 @@ function extractSprigSeeds(
 
       out.push({
         kind: sp.kind,
+        ...(stone ? { stoneShape: buildPuffSprigBlas(
+          sp.kind === 'rock' ? 19 : 23, 0.5, [sx, sy, sz], 0.24, WMAT_MOGAESUP_STONE, sy <= Math.max(sx, sz),
+        ) } : {}),
         tx: Math.round(tx * POS_SCALE) | 0,
         ty: Math.round(ty * POS_SCALE) | 0,
         tz: Math.round(tz * POS_SCALE) | 0,
@@ -701,7 +727,7 @@ function extractSprigSeeds(
 }
 
 // ============================================================================
-// Pure-Builder Compatibility Bridge + Care Yard (Bowl / Ball) + Sailboat
+// Pure-Builder Compatibility Bridge + Sailboat
 // ============================================================================
 
 function buildCompatBridgeGeometry(bridge: StageBridge): Build {
@@ -744,15 +770,6 @@ function buildCompatBridgeGeometry(bridge: StageBridge): Build {
     },
     turn,
   );
-  return b.finish();
-}
-
-function buildCareYardExtras(): Build {
-  const b = new Builder(505);
-  // Pet food bowl + kibble + red play ball in front yard
-  b.cyl(0.24, 0.11, [DEFAULT_BOWL_POS[0], 0.055, DEFAULT_BOWL_POS[1]], '#d67842', { top: 0.21, sides: 12, rough: 0.55 });
-  b.cyl(0.18, 0.04, [DEFAULT_BOWL_POS[0], 0.095, DEFAULT_BOWL_POS[1]], '#6f482b', { sides: 10, rough: 0.9 });
-  b.ball(0.15, [CARE_YARD[0] + 1.1, 0.15, CARE_YARD[1] + 0.55], '#e55442', { detail: 10, rough: 0.4 });
   return b.finish();
 }
 
@@ -923,8 +940,7 @@ function getNeighbourTemplate(home: StageHome): CachedChunkedBuild {
     fillCrownInteriors(build);
     const parts: { build: Build; at: V3 }[] = [{ build, at: [0, 0, 0] }];
     if (home.profile && home.place !== 'harbor') addRoofDetail(parts, home.profile, HOUSE);
-    const habitat = home.place === 'harbor' ? [] : neighbourBank(build.sprigs);
-    const compiled = { ...compileBuildToChunks(parts, 32, 32, 32, 6, true), habitat };
+    const compiled = compileBuildToChunks(parts, 32, 32, 32, 6, true);
     putBounded(neighbourCache, key, compiled);
     return compiled;
   } finally {
@@ -940,11 +956,12 @@ function getHomeEstateCompiled(
   blocks: readonly TerrainBlock[],
   treeAt: readonly [number, number] | null,
   items: readonly DecorItem[],
+  hasCarePond: boolean,
 ): CachedChunkedBuild {
   const reading = home.profile?.reading;
   const house = home.profile?.house;
   const hKey = JSON.stringify([home.id, home.place, house, reading, bridges, terrain, tiles, blocks,
-    items.map(({ x, z, scale }) => [x, z, scale]), treeAt]);
+    items.map(({ x, z, scale }) => [x, z, scale]), treeAt, hasCarePond]);
   if (cachedHomeEstate && cachedHomeEstateKey === hKey) {
     return cachedHomeEstate;
   }
@@ -959,14 +976,13 @@ function getHomeEstateCompiled(
       return compiled;
     }
 
-    const estate = withWadingCove(estateHomeOf(
-      reading,
-      bridges.length > 0 ? bridges : undefined,
-      house,
-      treeAt ? [treeAt[0], treeAt[1]] : null,
-    ));
+    // An empty list means no bridge approaches. Omitting it would lay out four.
+    const layout = estateHomeOf(reading, bridges, house, treeAt ? [treeAt[0], treeAt[1]] : null);
+    // The pond belongs to the live CareGarden. Its props use the saved yard positions.
+    const estate = hasCarePond ? withWadingCove(layout) : layout;
     const lawn = lawnOf(estate, house.style, terrain);
-    const habitat = worldHabitat(estate, terrain, tiles, blocks, items);
+    // The original shore's stones already have individual transforms in the estate.
+    const habitat = worldHabitat(estate, terrain, tiles, blocks, items).filter(p => p.form !== 'rock');
     const placements = useWorldTrees(terrain) ? estate.placements.filter((p) => !worldConifer(p)) : estate.placements;
     const parts = estateParts({ ...estate, placements }, {
       lush: false,
@@ -990,8 +1006,6 @@ function getHomeEstateCompiled(
       if (flat.length > 0) builtParts.push({ build: paintedGround(site, flat, TERRAIN_GROUND), at: [0, 0, 0] });
       if (blocks.length > 0) builtParts.push({ build: raisedGround(site, blocks, tiles, TERRAIN_GROUND, lawn), at: [0, 0, 0] });
     }
-
-    builtParts.push({ build: buildCareYardExtras(), at: [0, 0, 0] });
 
     // Pure GPU-instanced sprigs (zero CPU baking!) + unified seamless terrain BLAS + 10m solid spatial chunks
     const base = compileBuildToChunks(builtParts, 12, 10, 1950, 340);
@@ -1101,14 +1115,24 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     blasList.push(sprigLib[kind]);
   }
 
+  const stoneIds = new Map<PackedMortonBlas, number>();
   const pushSprigs = (seeds: readonly SprigInstanceSeed[], offX = 0, offZ = 0) => {
     const oxQ = Math.round(offX * POS_SCALE) | 0;
     const ozQ = Math.round(offZ * POS_SCALE) | 0;
     for (const s of seeds) {
       const scaled = Math.abs(s.scaleQ10 - POS_SCALE) > 16;
+      let blasId = sprigBlasId[s.kind];
+      if (s.stoneShape) {
+        // Neighbours sharing one template also share the same stones.
+        blasId = stoneIds.get(s.stoneShape) ?? blasList.length;
+        if (blasId === blasList.length) {
+          stoneIds.set(s.stoneShape, blasId);
+          blasList.push(s.stoneShape);
+        }
+      }
       instances.push({
         instanceId: nextInstId++,
-        blasId: sprigBlasId[s.kind],
+        blasId,
         matId: s.matId,
         tx: (s.tx + oxQ) | 0,
         ty: s.ty,
@@ -1155,9 +1179,9 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
   const home0 = homes[0];
   let ownerCoast: Coast | undefined;
   let sailboat: PackedMortonBlas | undefined;
-  const landings = home0 ? landingsOf(homes.slice(1)) : [];
+  const landings = landingsOf(input.bridges.map(bridge => bridge.to));
 
-  let treeSpot: readonly [number, number] | null = input.treeAt ?? null;
+  let treeSpot: readonly [number, number] | undefined;
   let guardianPos: [number, number, number] = [GUARDIAN_AT[0], 0, GUARDIAN_AT[2]];
   let guardianFacing = 0.6;
   let guardianDogId: string | null = home0?.profile?.guardian.dog ?? null;
@@ -1172,10 +1196,11 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       input.blocks ?? [],
       input.treeAt ?? null,
       input.decorItems ?? [],
+      !!input.actorModels?.care,
     );
     ownerCoast = compiled.coast;
     sailboat = compiled.sailboat;
-    if (!treeSpot && compiled.treeSpot) treeSpot = compiled.treeSpot;
+    treeSpot = compiled.treeSpot;
     if (compiled.guardianAt) guardianPos = [compiled.guardianAt[0], 0, compiled.guardianAt[1]];
     if (compiled.guardianFacing !== undefined) guardianFacing = compiled.guardianFacing;
 
@@ -1210,7 +1235,8 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
   }
 
   // 2) Christmas Tree & Live Gifts
-  if (home0?.profile && treeSpot) {
+  // A spot is reserved even out of season. Only an actual event puts a tree on it.
+  if (home0?.profile && treeSpot && input.christmasTree && !input.actorModels?.tree) {
     const tx = home0.x + treeSpot[0];
     const tz = home0.z + treeSpot[1];
     const txQ = Math.round(tx * POS_SCALE) | 0;
@@ -1230,7 +1256,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     }
     pushSprigs(treeCompiled.sprigs, tx, tz);
 
-    if (input.christmasTree && input.christmasTree.gifts.length > 0) {
+    if (input.christmasTree.gifts.length > 0) {
       setHeadlessBuildMode(true);
       try {
         const gBuild = giftsBuild(input.christmasTree.gifts);
@@ -1295,7 +1321,6 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       });
     }
     pushSprigs(tmpl.sprigs, nb.x, nb.z);
-    pushHabitat(tmpl.habitat, nx, nz);
   }
 
   // 4) Compatibility Bridges
@@ -1379,7 +1404,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
   const petBasePos: [number, number, number] = input.activePet?.pos
     ? [input.activePet.pos[0], 0, input.activePet.pos[1]]
     : [CARE_YARD[0] + 0.4, 0, CARE_YARD[1]];
-  if (home0 && input.activePet) {
+  if (home0 && input.activePet && !input.actorModels?.care) {
     if (!cachedPetFallbackBlas) {
       setHeadlessBuildMode(true);
       try { cachedPetFallbackBlas = buildProceduralDogBlas('#d9a760', '#a97236'); } finally { setHeadlessBuildMode(false); }
@@ -1402,7 +1427,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
 
   // Local +Z points toward the bow. Keeping the origin on the waterline
   // lets the renderer move every hull, rigging and sail vertex together.
-  if (home0 && sailboat) {
+  if (home0 && sailboat && !input.actorModels?.boat) {
     const pose = cruisePose(ISLANDS.home, HOME_BEACH, 0);
     const boat = {
       instanceId: nextInstId++,

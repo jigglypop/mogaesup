@@ -25,7 +25,8 @@ import { BrandMark } from '../../ui/BrandMark';
 import type { ChristmasTree } from '../christmas';
 import type { Compat } from '../compat';
 import type { Profile } from '../profile';
-import { ActorLayer, type PickActor } from './ActorLayer';
+import { WorldResidents } from './WorldResidents';
+import { ActorLayer, type ModelFrame, type PickActor } from './ActorLayer';
 import { Stage as InteractiveStage } from './InteractiveStage';
 import type { StageFlag } from './Flag';
 import type { GuestNote } from './GuestPlaques';
@@ -50,6 +51,7 @@ import {
   buildMogaesupIslandScene,
   worldSceneKey,
   clearMogaesupSceneCaches,
+  type ActorModels,
   type MogaesupPetInfo,
 } from './mogaesupWorldScene';
 
@@ -114,6 +116,7 @@ type StageProps = {
   onVisit?: (id: string) => void;
   pins?: ReactNode;
   decor?: ReactNode;
+  actorModels?: ActorModels;
   terrain?: Terrain;
   tiles?: readonly TerrainCell[];
   blocks?: readonly TerrainBlock[];
@@ -148,6 +151,15 @@ const KEY_TILT = 0.9;
 const KEY_ZOOM = 1.25;
 const CLOSE_IN = 2.6;
 const TALL_IN_VIEW = 12;
+
+// A frame callback runs before paint. Leave one paint for the loading card and
+// its compositor animation before building the island on the main thread.
+function afterLoadingPaint(run: () => void) {
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(run);
+  });
+  return () => cancelAnimationFrame(frame);
+}
 
 type Move = 'forward' | 'back' | 'left' | 'right' | 'turnLeft' | 'turnRight' | 'up' | 'down';
 const KEYS: Readonly<Record<string, Move>> = {
@@ -210,7 +222,11 @@ function StageImpl({
   flag = null,
   onVisit,
   pins,
+  focus,
+  notes,
+  onBoard,
   decor,
+  actorModels: replacements,
   onSelectItem,
   onOpenPhoto,
   terrain = 'default',
@@ -230,6 +246,7 @@ function StageImpl({
 }: StageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const modelFrame = useRef<ModelFrame | null>(null);
   const pickActor = useRef<PickActor | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const engineRef = useRef<CeOpticsWorldEngine | null>(null);
@@ -263,21 +280,27 @@ function StageImpl({
   const losses = useRef(0);
   const [failed, setFailed] = useState(false);
   const [drawnFor, setDrawnFor] = useState<string | null>(null);
+  const [paintedGeneration, setPaintedGeneration] = useState(-1);
+  const [rendering, setRendering] = useState(false);
+  const loadingStatus = rendering ? '첫 화면을 그리는 중' : '섬을 준비하는 중';
   const engineReadyRef = useRef(false);
   const drawn = drawnFor === village && village.length > 0;
 
   // Content fingerprint so UI toggles (pet panel, chat, snow pill) NEVER rebuild geometry or GPU buffers!
   const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  const actorModels = decor != null ? replacements : undefined;
+  // The legacy graph already contains the actual resident (or its walking owner).
+  // Never put a generated placeholder dog in front of that model.
+  const skipStandIn = guardianAway || decor != null;
   const sceneKey = useMemo(() => hasWebGpu ? worldSceneKey({
-    homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, guardianAway,
-  }) : '', [hasWebGpu, homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, guardianAway]);
+    homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, guardianAway: skipStandIn, actorModels,
+  }) : '', [hasWebGpu, homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, activePet, skipStandIn, actorModels]);
 
-  const sceneInputsRef = useRef({
-    homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, decorFlags, activePet, guardianAway,
-  });
-  sceneInputsRef.current = {
-    homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, decorFlags, activePet, guardianAway,
+  const sceneInputs = {
+    homes, bridges, flag, terrain, tiles, blocks, treeAt, christmasTree, decorItems, decorFlags, activePet, guardianAway: skipStandIn, actorModels,
   };
+  const sceneInputsRef = useRef(sceneInputs);
+  sceneInputsRef.current = sceneInputs;
   const sceneMetaRef = useRef<{ petInstIdx: number; petBasePos: [number, number, number] }>({
     petInstIdx: -1,
     petBasePos: [0, 0, 0],
@@ -299,6 +322,7 @@ function StageImpl({
     eased.current = { turn: 0, tilt: ELEVATION, panX: 0, panZ: 0, zoom: 1 };
     following.current = true;
     setDrawnFor(null);
+    setRendering(false);
   }, [village]);
 
   const islands = useMemo<StageIsland[]>(() => villageShores(homes, flag), [homes, flag]);
@@ -431,16 +455,28 @@ function StageImpl({
   useEffect(() => {
     const engine = engineRef.current;
     if (!sceneKey || !engine || lastUploadedKeyRef.current === sceneKey) return undefined;
-    const built = buildMogaesupIslandScene(sceneInputsRef.current);
-    sceneMetaRef.current = { petInstIdx: built.petInstIdx, petBasePos: built.petBasePos };
-    engine.setCustomScene(built.scene);
-    lastUploadedKeyRef.current = sceneKey;
-    lastPetPoseRef.current = { x: 0, z: 0, y: -1 };
-    scheduleCacheClear();
+    const upload = () => {
+      if (engine !== engineRef.current || requestRef.current.sceneKey !== sceneKey) return;
+      const built = buildMogaesupIslandScene(sceneInputsRef.current);
+      sceneMetaRef.current = { petInstIdx: built.petInstIdx, petBasePos: built.petBasePos };
+      engine.setCustomScene(built.scene);
+      lastUploadedKeyRef.current = sceneKey;
+      lastPetPoseRef.current = { x: 0, z: 0, y: -1 };
+      scheduleCacheClear();
+      if (requestRef.current.pending) setRendering(true);
+    };
+    // A different village shows the meter again. Edits to a visible island stay immediate.
+    if (requestRef.current.pending) return afterLoadingPaint(upload);
+    upload();
     return undefined;
   }, [sceneKey]);
 
-  // Mount native CeOpticsWorldEngine directly onto the canvas (0 Three.js WebGPURenderer, 0 R3F, 0 GPU leaks).
+  useEffect(() => {
+    if (!hasWebGpu || failed) return undefined;
+    return afterLoadingPaint(() => setPaintedGeneration(generation));
+  }, [hasWebGpu, failed, generation]);
+
+  // The native engine owns the only canvas, the GPU device and presentation.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
@@ -452,6 +488,7 @@ function StageImpl({
       return undefined;
     }
 
+    if (paintedGeneration !== generation) return undefined;
     let alive = true;
     const lastPinState = { px: 0, py: 0, pz: 0, fx: 0, fy: 0, fz: 0, w: 0, h: 0, count: -1 };
 
@@ -538,6 +575,11 @@ function StageImpl({
       temporalAaEnabled,
       externalInput: true,
       ...(initialScene ? { initialCustomScene: initialScene } : {}),
+      onWorldSurface: surface => {
+        if (!alive) return;
+        lastCamRef.current = surface.camera;
+        modelFrame.current?.(surface);
+      },
       onFirstFrame: () => {
         if (!alive) return;
         scheduleCacheClear();
@@ -666,12 +708,14 @@ function StageImpl({
         engineReadyRef.current = false;
         requestRef.current.pending = true;
         setDrawnFor(null);
+        setRendering(false);
         if (losses.current++ < 2) setGeneration((c) => c + 1);
         else setFailed(true);
       },
     });
     initialScene = undefined;
     engineRef.current = engine;
+    setRendering(true);
     const sizeKey = () => [canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio].join('/');
     const initialSize = sizeKey();
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -701,7 +745,7 @@ function StageImpl({
       engine.dispose();
       if (engineRef.current === engine) engineRef.current = null;
     };
-  }, [generation, failed, hdrHistoryFrames, temporalAaEnabled]);
+  }, [generation, paintedGeneration, failed, hdrHistoryFrames, temporalAaEnabled]);
 
   // Pointer, wheel, pinch, and keyboard gestures (100% preserved from Stage contract)
   const drag = useRef<{
@@ -888,9 +932,10 @@ function StageImpl({
       if (spot && home && over(home, spot)) onPlace({ x: spot.x - home.x, z: spot.z - home.z });
       return;
     }
-    if (pickActor.current && (onSelectItem || onOpenPhoto)) {
+    if (pickActor.current) {
       const rect = event.currentTarget.getBoundingClientRect();
       const hit = pickActor.current(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height);
+      if (hit?.handled) return;
       if (hit?.id && onSelectItem) return onSelectItem(hit.id);
       if (hit?.board && onOpenPhoto) return onOpenPhoto();
     }
@@ -1002,20 +1047,27 @@ function StageImpl({
         </div>
       )}
       {!failed && decor != null && (
-        <ActorLayer cameraFrame={lastCamRef} blocks={blocks} pick={pickActor} host={box}>{decor}</ActorLayer>
+        <ActorLayer key={generation} cameraFrame={lastCamRef} blocks={blocks} pick={pickActor} canvas={canvasRef} submit={modelFrame}>
+          {homes.some(home => home.profile) ? (
+            <>
+              <WorldResidents homes={homes} bridges={bridges} focus={focus} guardianAway={guardianAway} treeAt={treeAt} notes={notes} onBoard={onBoard} />
+              {decor}
+            </>
+          ) : decor}
+        </ActorLayer>
       )}
       {overlay}
       <div className="mg-saju-pins" ref={layer}>
         {pins}
       </div>
       {!drawn && !failed && (
-        <div className="mg-saju-meter" role="progressbar" aria-label="섬 불러오는 중" aria-valuemin={0} aria-valuemax={100}>
+        <div className="mg-saju-meter" role="progressbar" aria-label="섬 불러오는 중" aria-valuetext={loadingStatus}>
           <div className="mg-loading-card mg-glass">
             <span className="mg-brand-mark" aria-hidden="true">
               <BrandMark />
             </span>
-            <b>불러오는 중</b>
-            <span className="mg-progress">
+            <b>{loadingStatus}</b>
+            <span className="mg-progress is-indeterminate">
               <i />
             </span>
           </div>
@@ -1031,5 +1083,5 @@ const WorldStage = memo(StageImpl);
 // is only needed on browsers without WebGPU.
 export const Stage = memo(function Stage(props: StageProps) {
   if (props.decor != null && (typeof navigator === 'undefined' || !navigator.gpu)) return <InteractiveStage {...props} />;
-  return <WorldStage {...props} activePet={props.decor != null ? null : props.activePet} />;
+  return <WorldStage {...props} />;
 });

@@ -2,7 +2,12 @@ import { INST_FLAG_DYNAMIC, INST_FLAG_ROTATED, POS_SCALE, TRI_STRIDE_I32, UNIT_Q
 import { describe, expect, it } from 'vitest';
 
 import { profileOf } from '../profile';
-import { buildMogaesupIslandScene, worldSceneKey, type MogaesupSceneInput } from '../scene/mogaesupWorldScene';
+import { setHeadlessBuildMode } from '../scene/build';
+import { buildHome } from '../scene/homes';
+import { estateHomeOf } from '../scene/estateHome';
+import { WATER_ZONE } from '../scene/petIslandEnv';
+import { getHabitatBlases } from '../scene/worldHabitat';
+import { buildMogaesupIslandScene, WMAT_MOGAESUP_STONE, worldSceneKey, type MogaesupSceneInput } from '../scene/mogaesupWorldScene';
 import { cruisePose, HOME_BEACH } from '../scene/surfBeach';
 import { ISLANDS } from '../scene/terrain';
 import { FLAG_SPOT, PLOT_REACH } from '../village';
@@ -68,6 +73,104 @@ describe('mogaesupWorldScene native 0-Float BLAS/TLAS compiler', () => {
     expect(built.instances.filter(i => 'floatingHull' in i)).toHaveLength(1);
   });
 
+  it('hands off the tree, gifts, yard and boat independently and restores cached scenery on return', { timeout: 30_000 }, () => {
+    const input: MogaesupSceneInput = {
+      homes: [{ id: 'sol', x: 0, z: 0, profile: profileOf(personOf('sol').birth) }],
+      bridges: [], flag: null, treeAt: [2, 3],
+      christmasTree: {
+        season: 2026, phase: 'open', opensAt: '', hangUntil: '', endsAt: '', slots: 1, left: 0,
+        gifts: [{ id: 'g', slot: 0, wrap: 'box', color: 'gold', mine: true, opened: false, message: '' }],
+      },
+    };
+    const compiled = (tree: boolean, care: boolean, boat: boolean) =>
+      buildMogaesupIslandScene({ ...input, actorModels: { tree, care, boat } });
+    const { reading, house } = input.homes[0]!.profile!;
+    const [x, z] = estateHomeOf(reading, [], house, [2, 3]).tree;
+    const treeParts = (world: ReturnType<typeof compiled>) => world.instances.filter(
+      i => i.tx === Math.round(x * POS_SCALE) && i.tz === Math.round(z * POS_SCALE) && i.ty === 0);
+    function pondFloor(world: ReturnType<typeof compiled>): number {
+      // Turf and the submerged rock bank live in separate chunks.
+      let floor = Infinity;
+      for (const { triWords } of world.blasList) {
+        for (let i = 0; i < triWords.length; i += TRI_STRIDE_I32) {
+          if (triWords[i + 3] !== world.scene.separateTerrainMatId) continue;
+          for (let j = i; j <= i + 8; j += 4) {
+            if (Math.hypot(triWords[j]! / POS_SCALE - WATER_ZONE.x,
+              triWords[j + 2]! / POS_SCALE - WATER_ZONE.z) < 0.5) {
+              floor = Math.min(floor, triWords[j + 1]! / POS_SCALE);
+            }
+          }
+        }
+      }
+      return floor;
+    }
+    const boats = (world: ReturnType<typeof compiled>) => world.instances.filter(i => 'floatingHull' in i);
+    const cold = buildMogaesupIslandScene({ ...input, christmasTree: null });
+    expect(treeParts(cold)).toHaveLength(0);
+    const bareTree = buildMogaesupIslandScene({ ...input, christmasTree: { ...input.christmasTree!, gifts: [] } });
+    expect(treeParts(bareTree)).toHaveLength(1);
+    const original = compiled(false, false, false);
+    expect(treeParts(original)).toHaveLength(2); // tree and present
+    expect(boats(original)).toHaveLength(1);
+    const liveTree = compiled(true, false, false);
+    expect(treeParts(liveTree)).toHaveLength(0);
+    expect(boats(liveTree)).toHaveLength(1);
+    const liveYard = compiled(true, true, false);
+    expect(pondFloor(liveTree)).toBe(0);
+    expect(pondFloor(liveYard)).toBeLessThan(-0.5);
+    expect(boats(liveYard)).toHaveLength(1);
+    const cruise = compiled(true, true, true);
+    expect(boats(cruise)).toHaveLength(0);
+    expect(treeParts(cruise)).toHaveLength(0);
+    const restored = buildMogaesupIslandScene(input);
+    expect(restored.stats.totalTris).toBe(original.stats.totalTris);
+    expect(boats(restored)).toHaveLength(1);
+    expect(treeParts(restored)).toHaveLength(2);
+  });
+
+  it('keeps the original shore and paths when an unbridged neighbour appears', { timeout: 30_000 }, () => {
+    const profile = profileOf(personOf('sol').birth);
+    const home = { id: 'sol', x: 0, z: 0, profile };
+    const adjacent = { ...home, id: 'guest', x: PLOT_REACH, z: PLOT_REACH };
+    const input = { homes: [home], bridges: [], flag: null };
+    const alone = buildMogaesupIslandScene(input);
+    const together = buildMogaesupIslandScene({ ...input, homes: [home, adjacent] });
+    const terrain = (world: typeof together) =>
+      world.blasList[world.instances.find(i => i.matId === world.scene.separateTerrainMatId)!.blasId];
+    expect(terrain(together)).toBe(terrain(alone));
+    const { rock, slab, stack } = getHabitatBlases();
+    expect(together.blasList.some(b => b === rock || b === slab || b === stack)).toBe(false);
+
+    // Compare the unmodified builder's coordinates and vertical scales
+    // against every bank rock, including the low stepping stones.
+    const stones = together.instances.filter(i => i.matId === WMAT_MOGAESUP_STONE && i.tx > adjacent.x * POS_SCALE / 2);
+    setHeadlessBuildMode(true);
+    try {
+      const garden = buildHome(profile.house, false, 'neighbour');
+      garden.meshes.forEach(m => m.geometry.dispose());
+      let index = 0;
+      for (const { kind, matrices, count } of garden.sprigs) {
+        if (kind !== 'rock' && kind !== 'pebble') continue;
+        for (let i = 0; i < count; i++) {
+          const at = i * 16;
+          const stone = stones[index++]!;
+          const sy = Math.hypot(matrices[at + 4]!, matrices[at + 5]!, matrices[at + 6]!);
+          const { minY, maxY } = together.blasList[stone.blasId]!.localAabb;
+          expect(stone.tx).toBe(Math.round(matrices[at + 12]! * POS_SCALE) + Math.round(adjacent.x * POS_SCALE));
+          expect(stone.ty).toBe(Math.round(matrices[at + 13]! * POS_SCALE));
+          expect(stone.tz).toBe(Math.round(matrices[at + 14]! * POS_SCALE) + Math.round(adjacent.z * POS_SCALE));
+          expect(minY).toBeLessThanOrEqual(Math.ceil(-0.2 * sy * POS_SCALE));
+          expect(maxY / POS_SCALE).toBeLessThan(0.5 * sy + 0.002);
+          expect(maxY / POS_SCALE).toBeGreaterThan(0.35 * sy - 0.002);
+        }
+      }
+      expect(index).toBeGreaterThan(0);
+      expect(stones).toHaveLength(index);
+    } finally {
+      setHeadlessBuildMode(false);
+    }
+  });
+
   it('keeps one local hull at the translated berth with no second mast baked into the island', () => {
     const home = { id: 'sol', x: 7.5, z: -3.75, profile: profileOf(personOf('sol').birth) };
     const input = { homes: [home], bridges: [], flag: null };
@@ -121,6 +224,22 @@ describe('World scene upload identity', () => {
     expect(key({ tiles: [{ ...at, terrain: 'soil' }] })).not.toEqual(key({ tiles: [{ ...at, terrain: 'snow' }] }));
     expect(key({ blocks: [{ ...at, h: 1 }] })).not.toEqual(key({ blocks: [{ ...at, h: 2 }] }));
     expect(key({ treeAt: [1.01, 3] })).not.toEqual(key({ treeAt: [1.03, 3] }));
+  });
+
+  it('invalidates each replaced model once and ignores changes hidden by the actor layer', () => {
+    const none = { tree: false, care: false, boat: false };
+    const christmasTree = {
+      season: 2026, phase: 'open' as const, opensAt: '', hangUntil: '', endsAt: '', slots: 1, left: 1, gifts: [],
+    };
+    const baseline = key({ christmasTree });
+    expect(key({ christmasTree: null })).not.toBe(baseline);
+    expect(key({ christmasTree, actorModels: none })).toBe(baseline);
+    const changed = ['tree', 'care', 'boat'].map(model => key({ christmasTree, actorModels: { ...none, [model]: true } }));
+    expect(new Set([baseline, ...changed]).size).toBe(4);
+    const actorModels = { tree: true, care: true, boat: false };
+    const activePet = { id: 'pet', name: 'A', modelUrl: 'a.glb' };
+    expect(key({ actorModels, activePet })).toEqual(key({ actorModels }));
+    expect(key({ actorModels, treeAt: [4, -2] })).not.toEqual(key({ actorModels }));
   });
 
   it('invalidates gift geometry when the light appears without putting messages into the key', () => {

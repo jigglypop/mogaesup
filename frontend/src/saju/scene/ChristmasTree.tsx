@@ -8,6 +8,8 @@ import { Builder, type V3 } from './build';
 import { Built } from './Built';
 import { giftsBuild, hangGift, standingGift, TREE_TALL, treeBuild } from './christmasBuild';
 import { useAnimation } from './parts';
+import { WalkerGroundingContext } from './walkerGround';
+import { useContext } from 'react';
 import { MOVING } from './Static';
 
 export { giftsBuild, TREE_TALL, treeBuild };
@@ -41,6 +43,9 @@ export function ChristmasTree({ tree, at, draft = null, onSlot, onGift, lit = nu
   const [x, z] = at;
   const foot = useMemo<V3>(() => [x, 0, z], [x, z]);
   const canvas = useThree((state) => state.gl.domElement);
+  // The native pass already shaded these exact boughs and gifts. Keep the hit
+  // geometry and moving gift preview here, without rendering a second tree.
+  const inWorld = useContext(WalkerGroundingContext);
   const fir = useMemo(treeBuild, []);
   const gifts = useMemo(() => giftsBuild(tree.gifts), [tree.gifts]);
   const taken = useMemo(() => new Set(tree.gifts.map((gift) => gift.slot)), [tree.gifts]);
@@ -119,8 +124,10 @@ export function ChristmasTree({ tree, at, draft = null, onSlot, onGift, lit = nu
 
   return (
     <group position={foot} userData={{ onPress: live ? press : null }}>
-      <Built build={fir} origin={foot} />
-      <Built build={gifts} origin={foot} />
+      <group visible={!inWorld}>
+        <Built build={fir} origin={foot} />
+        <Built build={gifts} origin={foot} />
+      </group>
       {wrapped && (
         <group position={wrapped.at} userData={MOVING}>
           <group ref={bob}>

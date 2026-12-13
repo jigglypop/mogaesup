@@ -6,7 +6,7 @@
  * `@dimforge/rapier3d-compat` when `?physics=rapier` is requested for live A/B comparison.
  */
 
-import type { Quaternion, Vector3 } from 'three';
+import { Quaternion, type Vector3 } from 'three';
 
 import type { IslandRectObstacle, IslandRoamLimits } from '../../pets/flypet/islandBridge';
 import { bootPhysicsWorld, resolvePhysicsBackend, type IPhysicsWorld, type PhysicsBackendKind } from '../../physics/engine';
@@ -17,6 +17,8 @@ import { FixedStepClock } from 'thousand/switch';
 const SHORE_SEGMENTS = 24;
 const STAT_WINDOW = 300;
 const ISLAND_GRAVITY_Y = -14.2;
+const REST_SPEED_SQ = 0.03 ** 2;
+const ZERO_VELOCITY = { x: 0, y: 0, z: 0 };
 
 export interface SajuPhysicsSnapshot {
   readonly ready: boolean;
@@ -40,6 +42,12 @@ export interface SajuPhysicsSnapshot {
   snapshot: () => SajuPhysicsSnapshot;
 }
 
+class SphereRoll {
+  readonly rotation = new Quaternion();
+  x = Number.NaN;
+  z = Number.NaN;
+}
+
 interface DynamicItemEntry {
   readonly id: string;
   readonly kind: YardItemKind;
@@ -48,6 +56,7 @@ interface DynamicItemEntry {
   readonly radius: number;
   readonly handle: number;
   readonly rawIndex: number;
+  readonly roll: SphereRoll | null;
   prevX: number;
   prevY: number;
   prevZ: number;
@@ -91,6 +100,8 @@ export class SajuIslandPhysics {
 
   private ballHandle = -1;
   private ballRawIndex = -1;
+  private readonly ballRoll = new SphereRoll();
+  private readonly rollDelta = new Quaternion();
   private ballPrevX = ISLAND_BALL_START[0];
   private ballPrevY = ISLAND_BALL_RADIUS;
   private ballPrevZ = ISLAND_BALL_START[1];
@@ -329,6 +340,7 @@ export class SajuIslandPhysics {
           radius: meta.radius,
           handle,
           rawIndex: world.getRawBodyIndex(handle),
+          roll: spec.kind === 'ball' || spec.kind === 'apple' ? new SphereRoll() : null,
           prevX: x,
           prevY: y,
           prevZ: z,
@@ -453,9 +465,9 @@ export class SajuIslandPhysics {
     const f = onGround ? groundFactor : airFactor;
     const nx = v.x * f;
     const nz = v.z * f;
-    if (onGround && nx * nx + nz * nz < 0.0009 && Math.abs(v.y) < 0.04) {
-      world.setLinearVelocity(handle, { x: 0, y: 0, z: 0 });
-      world.setAngularVelocity(handle, { x: 0, y: 0, z: 0 });
+    if (onGround && nx * nx + nz * nz < REST_SPEED_SQ && Math.abs(v.y) < 0.04) {
+      world.setLinearVelocity(handle, ZERO_VELOCITY);
+      world.setAngularVelocity(handle, ZERO_VELOCITY);
     } else {
       world.setLinearVelocity(handle, { x: nx, y: v.y, z: nz });
     }
@@ -463,13 +475,13 @@ export class SajuIslandPhysics {
 
   /** Safety containment keeping dynamic objects strictly inside the curved island shoreline & above ground. */
   private enforceIslandBounds(world: IPhysicsWorld): void {
-    this.clampDynamicHandle(world, this.ballHandle, this.ballRawIndex, ISLAND_BALL_RADIUS);
+    this.clampDynamicHandle(world, this.ballHandle, this.ballRawIndex, ISLAND_BALL_RADIUS, this.ballRoll);
     for (const entry of this.itemEntries.values()) {
-      if (entry.movable) this.clampDynamicHandle(world, entry.handle, entry.rawIndex, entry.restY);
+      if (entry.movable) this.clampDynamicHandle(world, entry.handle, entry.rawIndex, entry.restY, entry.roll);
     }
   }
 
-  private clampDynamicHandle(world: IPhysicsWorld, handle: number, rawIndex: number, restY: number): void {
+  private clampDynamicHandle(world: IPhysicsWorld, handle: number, rawIndex: number, restY: number, roll: SphereRoll | null): void {
     if (handle < 0) return;
     let px: number;
     let py: number;
@@ -495,6 +507,24 @@ export class SajuIslandPhysics {
     if (py < restY - 0.15) {
       ny = restY + 0.05;
       corrected = true;
+    } else if (roll && py <= restY + 0.03) {
+      const v = world.getLinearVelocity(handle);
+      // Stop the small gravity/restitution cycle at turf contact. The sphere remains
+      // dynamic so a moving pet, walker, or another prop can push it on the next step.
+      if (Math.abs(v.y) < 0.5 && v.x * v.x + v.z * v.z < REST_SPEED_SQ) {
+        ny = restY;
+        // Contact resolution may still move a resting sphere by one fixed-point unit.
+        // Undo only sub-threshold creep, preserving larger separation by a collider.
+        if ((px - roll.x) ** 2 + (pz - roll.z) ** 2 < REST_SPEED_SQ / (this.clock.hz ** 2)) {
+          nx = roll.x;
+          nz = roll.z;
+        }
+        corrected = Math.abs(py - restY) > 1e-5 || nx !== px || nz !== pz;
+        if (corrected || v.x !== 0 || v.y !== 0 || v.z !== 0) {
+          world.setLinearVelocity(handle, ZERO_VELOCITY);
+          world.setAngularVelocity(handle, ZERO_VELOCITY);
+        }
+      }
     }
     if (dist > 1e-4) {
       const bearing = Math.atan2(pz, px);
@@ -518,6 +548,11 @@ export class SajuIslandPhysics {
     }
     if (corrected) {
       world.setTranslation(handle, { x: nx, y: ny, z: nz });
+    }
+    if (roll) {
+      if (Number.isFinite(roll.x)) this.rollSphere(roll.rotation, nx - roll.x, nz - roll.z, restY);
+      roll.x = nx;
+      roll.z = nz;
     }
   }
 
@@ -554,14 +589,26 @@ export class SajuIslandPhysics {
     return true;
   }
 
+  // Driving the collider at speed/radius feeds spin back into the next impact.
+  // Instead rotate the markings by distance/radius around the world-space rolling axis.
+  private rollSphere(roll: Quaternion, dx: number, dz: number, radius: number): void {
+    const distance = Math.hypot(dx, dz);
+    if (distance === 0) return;
+    const halfAngle = distance / (2 * radius);
+    const scale = Math.sin(halfAngle) / distance;
+    this.rollDelta.set(dz * scale, 0, -dx * scale, Math.cos(halfAngle));
+    roll.premultiply(this.rollDelta).normalize();
+  }
+
   /** Sync the island ball's Three.js position & 3D quaternion AND keep `ballState` updated for `gear-cortex` AI. */
   syncBallToScene(ballState: IslandBallState, posTarget: Vector3, quatTarget: Quaternion, dt: number): boolean {
     if (!this.isReady() || this.ballHandle < 0) return false;
     if (!this.readPoseRaw(this.ballHandle, this.ballRawIndex, this.ballPoseCache)) return false;
 
-    const [px, py, pz, qx, qy, qz, qw] = this.ballPoseCache;
+    const [px, py, pz] = this.ballPoseCache;
     posTarget.set(px, py, pz);
-    quatTarget.set(qx, qy, qz, qw);
+    quatTarget.copy(this.ballRoll.rotation);
+    this.ballRoll.rotation.toArray(this.ballPoseCache, 3);
 
     const invDt = dt > 1e-4 ? 1 / Math.min(0.05, dt) : 60;
     ballState.vx = (px - this.ballPrevX) * invDt;
@@ -593,7 +640,11 @@ export class SajuIslandPhysics {
 
     const [px, py, pz, qx, qy, qz, qw] = this.tmpItemPose;
     posTarget.set(px, py, pz);
-    quatTarget.set(qx, qy, qz, qw);
+    if (entry.roll) {
+      quatTarget.copy(entry.roll.rotation);
+    } else {
+      quatTarget.set(qx, qy, qz, qw);
+    }
 
     const invDt = dt > 1e-4 ? 1 / Math.min(0.05, dt) : 60;
     bodyState.vx = (px - entry.prevX) * invDt;
@@ -608,7 +659,7 @@ export class SajuIslandPhysics {
     return true;
   }
 
-  /** Apply a real 3D kick + rolling spin impulse to the island ball inside the physics world. */
+  /** Apply a kick to the dynamic sphere. Its visual spin follows the actual travel. */
   kickBall(dirX: number, dirZ: number, speed = 3.4, lift = 2.7): boolean {
     const world = this.world;
     if (!world || !this.ready || this.ballHandle < 0) return false;
@@ -622,12 +673,7 @@ export class SajuIslandPhysics {
       y: Math.max(cur.y, lift),
       z: nz * speed,
     });
-    // Matching rolling spin angular velocity so the stripes visibly roll immediately
-    world.setAngularVelocity(this.ballHandle, {
-      x: (nz * speed) / ISLAND_BALL_RADIUS,
-      y: 0.4,
-      z: -(nx * speed) / ISLAND_BALL_RADIUS,
-    });
+    world.setAngularVelocity(this.ballHandle, ZERO_VELOCITY);
     return true;
   }
 
@@ -647,11 +693,11 @@ export class SajuIslandPhysics {
     if (entry.kind === 'ball') {
       const spd = 3.4 * strength;
       world.setLinearVelocity(entry.handle, { x: nx * spd, y: Math.max(cur.y, 2.5 * strength), z: nz * spd });
-      world.setAngularVelocity(entry.handle, { x: (nz * spd) / 0.16, y: 0.3, z: -(nx * spd) / 0.16 });
+      world.setAngularVelocity(entry.handle, ZERO_VELOCITY);
     } else if (entry.kind === 'apple') {
       const spd = 2.85 * strength;
       world.setLinearVelocity(entry.handle, { x: nx * spd, y: Math.max(cur.y, 1.95 * strength), z: nz * spd });
-      world.setAngularVelocity(entry.handle, { x: (nz * spd) / 0.13, y: 0.5, z: -(nx * spd) / 0.13 });
+      world.setAngularVelocity(entry.handle, ZERO_VELOCITY);
     } else if (entry.kind === 'toy') {
       const spd = 2.5 * strength;
       world.setLinearVelocity(entry.handle, { x: nx * spd, y: Math.max(cur.y, 2.2 * strength), z: nz * spd });
