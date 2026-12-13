@@ -25,6 +25,7 @@ import { BrandMark } from '../../ui/BrandMark';
 import type { ChristmasTree } from '../christmas';
 import type { Compat } from '../compat';
 import type { Profile } from '../profile';
+import { Stage as InteractiveStage } from './InteractiveStage';
 import type { StageFlag } from './Flag';
 import type { GuestNote } from './GuestPlaques';
 import {
@@ -1008,4 +1009,9 @@ function StageImpl({
   );
 }
 
-export const Stage = memo(StageImpl);
+const WorldStage = memo(StageImpl);
+
+// Walkers and interactive objects need the shared ground, camera and frame loop.
+export const Stage = memo(function Stage(props: StageProps) {
+  return props.decor != null ? <InteractiveStage {...props} /> : <WorldStage {...props} />;
+});

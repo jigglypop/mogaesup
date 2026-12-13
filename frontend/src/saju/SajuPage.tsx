@@ -29,13 +29,15 @@ import { Stage, type StageBridge, type StageHandle, type StageHome } from './sce
 import { HOME_BEACH, useBeachTrip } from './scene/surfBeach';
 import { ISLANDS } from './scene/terrain';
 import { BeachControls } from './ui/BeachControls';
-import type { WalkerControl } from './scene/Walkers';
+import { DecorLayer } from './scene/Decor';
+import { BeachBoat } from './scene/BeachBoat';
+import { Walkers, type WalkerControl } from './scene/Walkers';
 import { SELF, useVillageRoom, type Action } from './live';
 import { TalkBar } from './ui/TalkBar';
 import { ChartPanel } from './ui/ChartPanel';
 import { HomePanel, type Bridge } from './ui/HomePanel';
 import { CareCard } from './ui/CareCard';
-import type { PeerGardenPet, ToiletGuideOrder } from './scene/CareGarden';
+import { CareGarden, type PeerGardenPet, type ToiletGuideOrder } from './scene/CareGarden';
 import {
   MAX_YARD_ITEMS,
   defaultIslandYardLayout,
@@ -48,6 +50,7 @@ import {
 import { CARE_YARD } from './scene/estate/layout';
 import {
   ACTION,
+  PRIMARCH_PRESETS,
   fetchPrimarchBinary,
   flyPetManager,
   hashUserId,
@@ -74,7 +77,7 @@ import {
   useEcoIsland,
   weatherEmojiOf,
 } from '../pets/flypet/useEcoIsland';
-import { TREE_TALL } from './scene/christmasBuild';
+import { ChristmasTree, TREE_TALL } from './scene/ChristmasTree';
 import { estateHomeOf, landingsOf } from './scene/estateHome';
 import { ChristmasCard, ChristmasComposer, ChristmasLetter, useTreeDesk } from './ui/ChristmasCard';
 import { Onboarding } from './ui/Onboarding';
@@ -983,6 +986,37 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
     const p = petPosRef.current ?? [CARE_YARD[0], CARE_YARD[1]];
     stage.current?.focusItem({ x: p[0], z: p[1] }, 1.2);
   }, []);
+  const showPet = useCallback(
+    (petId?: string) => {
+      if (petId) selectIslandPet(petId);
+      showPetPanel(true);
+      aimAtPet();
+    },
+    [aimAtPet, selectIslandPet, showPetPanel],
+  );
+  const peerPets = useMemo<readonly PeerGardenPet[]>(() => {
+    const pet = activePet;
+    if (!peerActive || !pet) return [];
+    const primarchLabel = PRIMARCH_PRESETS[peerPrimarch]?.labelKo.split(' ')[0] ?? '동료';
+    const peerUrl = pet.modelUrl.includes('bichon-frise')
+      ? '/gltf/pets/welsh-corgi.glb'
+      : '/gltf/pets/bichon-frise.glb';
+    return [
+      {
+        id: `peer:${pet.id}:${peerPrimarch}`,
+        name: `${primarchLabel} 친구`,
+        breed: '강아지',
+        species: 'dog',
+        modelUrl: peerUrl,
+        thumbnailUrl: null,
+        emoji: '🐶',
+        fedToday: false,
+        pattedToday: false,
+        careDays: 2,
+        primarchId: peerPrimarch,
+      },
+    ];
+  }, [peerActive, peerPrimarch, activePet]);
   const handleCallPet = useCallback(() => {
     playOwnerCallMotion();
     const pet = activePet;
@@ -1206,6 +1240,49 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
           decorItems={islandDecor?.items}
           decorFlags={islandDecor?.flags}
           overlay={<div className="mg-saju-walkers" ref={talkLayer} />}
+          decor={viewer || islandDecor?.character || photoBoard || !navigator.gpu ? (
+            <>
+              {islandDecor && <DecorLayer {...islandDecor} selectedId={selectedId} />}
+              {!wide && care.value && (
+                <CareGarden
+                  care={care.value}
+                  islandId={username}
+                  viewerId={viewer?.id ?? null}
+                  targetRef={control}
+                  petPosRef={petPosRef}
+                  layer={talkLayer}
+                  mountedPets={mountedPets}
+                  activePetId={activePet?.id ?? null}
+                  peerPets={peerPets}
+                  visitorPets={visitorPets}
+                  visitorStart={start}
+                  yardLayout={yardLayout}
+                  walkTogether={walkTogether}
+                  toiletGuideRef={toiletGuideRef}
+                  ecoWeatherKind={eco.state?.weather.kind}
+                  snowActive={isSnowingNow}
+                  tempC={effectiveTempC}
+                  onSelectPet={showPet}
+                />
+              )}
+              {!wide && treeDesk.tree && treeSpot && <ChristmasTree tree={treeDesk.tree} at={treeSpot} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
+              {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
+              {walking && (
+                <Walkers
+                  key={username}
+                  room={room}
+                  own={room.elsewhere ? null : myDog}
+                  name={viewer?.displayName ?? ''}
+                  avatar={viewer?.avatarUrl ?? null}
+                  start={start}
+                  control={control}
+                  ride={trip.ride}
+                  layer={talkLayer}
+                  {...(view.isOwner && view.profile.balloon ? { balloon: view.profile.balloon } : {})}
+                />
+              )}
+            </>
+          ) : undefined}
           pins={
             wide &&
             homes.map((home) => {

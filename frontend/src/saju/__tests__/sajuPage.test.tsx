@@ -1,4 +1,4 @@
-import { act, useImperativeHandle, type ReactNode, type Ref } from 'react';
+import { act, Children, isValidElement, useImperativeHandle, type ComponentProps, type ReactNode, type Ref } from 'react';
 
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../../api/client';
 import { careApi, plantStage, type HomeCare } from '../care';
 import { christmasApi } from '../christmas';
+import { SELF } from '../live';
+import { CareGarden } from '../scene/CareGarden';
+import { Walkers } from '../scene/Walkers';
 import type { DecorItem, HomeView, Ilchon, IlchonStatus, SajuVillage, User } from '../../api/types';
 import { mount, type } from '../../__tests__/mount';
 import type { StageFlag } from '../scene/Flag';
@@ -15,7 +18,22 @@ import type { StageBridge, StageHandle, StageHome } from '../scene/Stage';
 import { FLAG_SPOT, PLOT_REACH } from '../village';
 import { personOf } from './people';
 
-type StageProps = { ref?: Ref<StageHandle>; homes: StageHome[]; bridges: StageBridge[]; frame: Frame; inset?: Inset; flag?: StageFlag | null; focus: string | null; onVisit: (id: string) => void; pins?: ReactNode; decor?: ReactNode; activePet?: MogaesupPetInfo | null };
+type StageProps = {
+  ref?: Ref<StageHandle>;
+  homes: StageHome[];
+  bridges: StageBridge[];
+  frame: Frame;
+  inset?: Inset;
+  flag?: StageFlag | null;
+  focus: string | null;
+  onVisit: (id: string) => void;
+  pins?: ReactNode;
+  decor?: ReactNode;
+  activePet?: MogaesupPetInfo | null;
+  guardianAway?: boolean;
+  onWalk?: (spot: { x: number; z: number }, twice: boolean) => void;
+  follow?: () => readonly [number, number, number] | null;
+};
 const { stage, api } = vi.hoisted(() => ({
   stage: { props: null as StageProps | null, zooms: [] as number[] },
   api: {
@@ -102,6 +120,15 @@ const settle = () => act(async () => { for (let round = 0; round < 5; round++) a
 /** The frame of the 섬's own home alone, close up: what its home shows. */
 const alone = () => frameOf([stage.props!.homes[0]!]);
 
+function layerProps<T extends typeof CareGarden | typeof Walkers>(component: T) {
+  const decor = stage.props?.decor;
+  if (!isValidElement<{ children: ReactNode }>(decor)) return undefined;
+  for (const node of Children.toArray(decor.props.children)) {
+    if (isValidElement<ComponentProps<T>>(node) && node.type === component) return node.props;
+  }
+  return undefined;
+}
+
 describe('섬 화면', () => {
   /** What the server holds: each member's village by username. */
   let villages: Record<string, SajuVillage>;
@@ -159,6 +186,47 @@ describe('섬 화면', () => {
   const pins = (container: HTMLElement) =>
     [...container.querySelectorAll<HTMLAnchorElement>('.mg-saju-pin')].map((pin) => `${pin.dataset['pin']} ${pin.getAttribute('href')} ${pin.textContent}`);
 
+  it.each(['user', 'admin'] as const)('%s가 내 섬을 열면 내 수호견이 걷고, 두 번 누르면 뛰고, 카메라가 따라간다', async (role) => {
+    auth = { status: 'signedIn', user: { ...sol, role } };
+    const page = await open('/@sol');
+    try {
+      const walkers = layerProps(Walkers);
+      expect(walkers?.own).toBeTruthy();
+      expect(walkers?.name).toBe(sol.displayName);
+      expect(stage.props?.guardianAway).toBe(true);
+      expect(layerProps(CareGarden)?.targetRef).toBe(walkers!.control);
+      stage.props!.onWalk!({ x: 2, z: -1 }, false);
+      expect(walkers!.control.current).toMatchObject({ goal: [2, 0, -1], run: false });
+      stage.props!.onWalk!({ x: -3, z: 4 }, true);
+      expect(walkers!.control.current).toMatchObject({ goal: [-3, 0, 4], run: true });
+      walkers!.control.current.at = [-1, 0, 2];
+      expect(stage.props!.follow!()).toEqual([-1, 0, 2]);
+    } finally {
+      await page.unmount();
+    }
+  });
+
+  it('로그인한 방문자는 자신의 수호견을 조작하고 비로그인 손님에게는 조작을 붙이지 않는다', async () => {
+    auth = { status: 'signedIn', user: noeul };
+    const visitor = await open('/@sol');
+    try {
+      expect(layerProps(Walkers)?.name).toBe(noeul.displayName);
+      expect(layerProps(Walkers)?.own).toBeTruthy();
+      expect(stage.props?.onWalk).toBeTypeOf('function');
+    } finally {
+      await visitor.unmount();
+    }
+    auth = { status: 'anonymous', user: null };
+    const guest = await open('/@sol');
+    try {
+      expect(layerProps(Walkers)).toBeUndefined();
+      expect(stage.props?.onWalk).toBeUndefined();
+      expect(stage.props?.follow).toBeUndefined();
+    } finally {
+      await guest.unmount();
+    }
+  });
+
   it('입양과 돌봄 결과가 마당과 패널에 같이 표시되고 손님은 바꿀 수 없다', async () => {
     const nextDayAt = new Date(Date.now() + 3600_000).toISOString();
     let saved: HomeCare = { nextDayAt, pet: null, plant: null, lastHarvest: null };
@@ -205,9 +273,11 @@ describe('섬 화면', () => {
     expect(change).toHaveBeenCalledWith(sol.id, { action: 'feed', petId: 'pet-a' });
     expect(change).toHaveBeenCalledWith(sol.id, { action: 'pat', petId: 'pet-a' });
     expect(button(petPanel, '먹이 주기')?.disabled).toBe(true);
+    expect(layerProps(CareGarden)?.care).toEqual(saved);
     expect(stage.props?.activePet?.modelUrl).toBe(breed.modelUrl);
     await act(async () => own.container.querySelector<HTMLButtonElement>('.mg-saju-pet-panel-close')!.click());
     expect(petPanel.hidden).toBe(true);
+    expect(layerProps(CareGarden)?.care.pet?.modelUrl).toBe(breed.modelUrl);
     expect(stage.props?.activePet?.modelUrl).toBe(breed.modelUrl);
     await own.unmount();
     auth = { status: 'signedIn', user: noeul };
@@ -223,6 +293,7 @@ describe('섬 화면', () => {
     expect(guestPetPanel.querySelector('[data-flypet-clicker="reward"]')).toBeNull();
     expect(guestPetPanel.querySelector('[data-pet-mount-toggle]')).toBeNull();
     expect(saved.plant?.wateredDays).toBe(1);
+    expect(layerProps(CareGarden)?.care.plant?.wateredDays).toBe(1);
     await guest.unmount();
   });
 
@@ -289,10 +360,15 @@ describe('섬 화면', () => {
     // Compact quick-call button appears on the dock once adopted.
     expect(own.container.querySelector('[data-dock-call]')?.textContent).toContain('부르기');
 
-    // Pressing 부르기 triggers call action on the active native stage pet.
+    // The call turns the owner's character toward the pet and shows the wave, ripple and balloon.
     await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-flypet-action="1"]')!.click());
     await settle();
     expect(stage.props?.activePet?.name).toBe('구름');
+    const walkers = layerProps(Walkers)!;
+    expect(walkers.control.current.asked?.action).toBe('wave');
+    expect(walkers.control.current.callPulseAt).toBeGreaterThan(0);
+    expect(walkers.control.current.face).toHaveLength(2);
+    expect(walkers.room.said.get(SELF)?.text).toBe('구름, 이리 와!');
 
     // Open 관리 drawer: rename pet inline and confirm "떠나보내기" is completely absent!
     await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-pet-manage]')!.click());
@@ -322,6 +398,8 @@ describe('섬 화면', () => {
     await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-island-peer-toggle]')!.click());
     await settle();
     expect(petPanel.querySelector('[data-island-peer-toggle]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(layerProps(CareGarden)?.peerPets).toHaveLength(1);
+    expect(layerProps(CareGarden)?.peerPets?.[0]?.species).toBe('dog');
 
     // Mount an additional dog (웰시 코기) via "+ 다른 펫" drawer -> 2 live dogs in roster!
     await act(async () => petPanel.querySelector<HTMLButtonElement>('[data-pet-mount-toggle]')!.click());
@@ -333,6 +411,7 @@ describe('섬 화면', () => {
     await settle();
     expect(petPanel.querySelector('[data-pet-roster]')?.textContent).toContain('망고');
     expect(petPanel.querySelector('[data-pet-roster]')?.textContent).toContain('코기');
+    expect(layerProps(CareGarden)?.mountedPets?.map((pet) => pet.name)).toEqual(['망고', '코기']);
     await own.unmount();
   });
 
