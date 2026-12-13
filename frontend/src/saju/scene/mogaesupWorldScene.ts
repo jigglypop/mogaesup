@@ -200,12 +200,10 @@ function buildPuffSprigBlas(
     const pz = vz * radius;
     const lump = 0.86 + noise3(px * 2.4 + seed, py * 2.4, pz * 2.4, seed) * lumpiness;
     const x = px * stretch[0] * lump;
-    let y = py * lump;
+    let y = py * stretch[1] * lump;
     const z = pz * stretch[2] * lump;
-    // Work in the unit stone's space first. Bed rocks sit 0.2 heights above
-    // the soil. Upright garden pillars need their full lower half.
-    if (flattenBottom && y < -0.22) y = -0.22 + (y + 0.22) * 0.2;
-    return [x, y * stretch[1], z];
+    if (flattenBottom && y < -0.22) y = -0.22 - (y + 0.22) * 0.2;
+    return [x, y, z];
   });
   const triCount = faces.length;
   const pos = new Float32Array(triCount * 9);
@@ -219,13 +217,8 @@ function buildPuffSprigBlas(
       const p = pts[k]!;
       const po = f * 9 + k * 3;
       pos[po] = p[0]; pos[po + 1] = p[1]; pos[po + 2] = p[2];
-      // Transform a radial normal by the inverse transpose of the stone's scale.
-      const stone = matId === WMAT_MOGAESUP_STONE;
-      const nx = stone ? p[0] / (stretch[0] * stretch[0]) : p[0];
-      const ny = stone ? p[1] / (stretch[1] * stretch[1]) : p[1];
-      const nz = stone ? p[2] / (stretch[2] * stretch[2]) : p[2];
-      const len = gearHypot(nx, ny, nz) || 1;
-      norm[po] = nx / len; norm[po + 1] = ny / len; norm[po + 2] = nz / len;
+      const len = gearHypot(p[0], p[1], p[2]) || 1;
+      norm[po] = p[0] / len; norm[po + 1] = p[1] / len; norm[po + 2] = p[2] / len;
       const shade = Math.min(255, Math.max(176, Math.round((0.84 + (p[1] / (radius * stretch[1]) + 1) * 0.13) * 256)));
       vcol[f * 3 + k] = shade;
     }
@@ -631,7 +624,6 @@ function packBuildToSingleBlas(build: Build, isTerrain: boolean): PackedMortonBl
 
 interface SprigInstanceSeed {
   readonly kind: SprigKind;
-  readonly stoneShape?: PackedMortonBlas;
   readonly tx: number;
   readonly ty: number;
   readonly tz: number;
@@ -674,11 +666,10 @@ function extractSprigSeeds(
       const sx = gearHypot(m0, m1, m2) || 1e-4;
       const sy = gearHypot(m4, m5, m6) || 1e-4;
       const sz = gearHypot(m8, m9, m10) || 1e-4;
-      // TLAS instances support only uniform scale. Give each stone the
-      // original builder's three dimensions before its rotation is applied.
-      const scale = stone ? 1 : ((sx + sy + sz) / 3) * boost;
-      if (scale < 0.03) continue;
-      const scaleQ10 = Math.max(32, Math.min(16384, Math.round(scale * POS_SCALE)));
+      const avgScale = ((sx + sy + sz) / 3) * boost;
+      if (avgScale < 0.03) continue;
+
+      const scaleQ10 = Math.max(32, Math.min(16384, Math.round(avgScale * POS_SCALE)));
       const invScaleQ14 = Math.max(64, Math.round((UNIT_Q14 * POS_SCALE) / scaleQ10));
 
       const r00 = Math.round((m0 / sx) * UNIT_Q14) | 0;
@@ -707,9 +698,6 @@ function extractSprigSeeds(
 
       out.push({
         kind: sp.kind,
-        ...(stone ? { stoneShape: buildPuffSprigBlas(
-          sp.kind === 'rock' ? 19 : 23, 0.5, [sx, sy, sz], 0.24, WMAT_MOGAESUP_STONE, sy <= Math.max(sx, sz),
-        ) } : {}),
         tx: Math.round(tx * POS_SCALE) | 0,
         ty: Math.round(ty * POS_SCALE) | 0,
         tz: Math.round(tz * POS_SCALE) | 0,
@@ -1115,24 +1103,14 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     blasList.push(sprigLib[kind]);
   }
 
-  const stoneIds = new Map<PackedMortonBlas, number>();
   const pushSprigs = (seeds: readonly SprigInstanceSeed[], offX = 0, offZ = 0) => {
     const oxQ = Math.round(offX * POS_SCALE) | 0;
     const ozQ = Math.round(offZ * POS_SCALE) | 0;
     for (const s of seeds) {
       const scaled = Math.abs(s.scaleQ10 - POS_SCALE) > 16;
-      let blasId = sprigBlasId[s.kind];
-      if (s.stoneShape) {
-        // Neighbours sharing one template also share the same stones.
-        blasId = stoneIds.get(s.stoneShape) ?? blasList.length;
-        if (blasId === blasList.length) {
-          stoneIds.set(s.stoneShape, blasId);
-          blasList.push(s.stoneShape);
-        }
-      }
       instances.push({
         instanceId: nextInstId++,
-        blasId,
+        blasId: sprigBlasId[s.kind],
         matId: s.matId,
         tx: (s.tx + oxQ) | 0,
         ty: s.ty,
