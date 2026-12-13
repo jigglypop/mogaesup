@@ -25,6 +25,7 @@ import { BrandMark } from '../../ui/BrandMark';
 import type { ChristmasTree } from '../christmas';
 import type { Compat } from '../compat';
 import type { Profile } from '../profile';
+import { ActorLayer, type PickActor } from './ActorLayer';
 import { Stage as InteractiveStage } from './InteractiveStage';
 import type { StageFlag } from './Flag';
 import type { GuestNote } from './GuestPlaques';
@@ -209,6 +210,9 @@ function StageImpl({
   flag = null,
   onVisit,
   pins,
+  decor,
+  onSelectItem,
+  onOpenPhoto,
   terrain = 'default',
   tiles = EMPTY_TILES,
   blocks = EMPTY_BLOCKS,
@@ -226,6 +230,7 @@ function StageImpl({
 }: StageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pickActor = useRef<PickActor | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const engineRef = useRef<CeOpticsWorldEngine | null>(null);
 
@@ -616,6 +621,8 @@ function StageImpl({
         eyeArr[0] = ex; eyeArr[1] = ey; eyeArr[2] = ez;
         tgtArr[0] = tx; tgtArr[1] = ty; tgtArr[2] = tz;
         engine.setExternalCamera(eyeArr, tgtArr, false);
+        // World applies external camera changes after this callback, before submitting its frame.
+        queueMicrotask(() => { if (alive) lastCamRef.current = engine.getCameraSnapshot(); });
 
         // Gently drive live FlyPet dog pose in the front lawn at ~6 Hz (0 heap alloc, single-slot GPU write!)
         const meta = sceneMetaRef.current;
@@ -881,6 +888,12 @@ function StageImpl({
       if (spot && home && over(home, spot)) onPlace({ x: spot.x - home.x, z: spot.z - home.z });
       return;
     }
+    if (pickActor.current && (onSelectItem || onOpenPhoto)) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const hit = pickActor.current(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height);
+      if (hit?.id && onSelectItem) return onSelectItem(hit.id);
+      if (hit?.board && onOpenPhoto) return onOpenPhoto();
+    }
     const now = performance.now();
     const before = tapped.current;
     tapped.current = { at: now, x: event.clientX, y: event.clientY };
@@ -988,6 +1001,9 @@ function StageImpl({
           />
         </div>
       )}
+      {!failed && decor != null && (
+        <ActorLayer cameraFrame={lastCamRef} blocks={blocks} pick={pickActor} host={box}>{decor}</ActorLayer>
+      )}
       {overlay}
       <div className="mg-saju-pins" ref={layer}>
         {pins}
@@ -1011,7 +1027,9 @@ function StageImpl({
 
 const WorldStage = memo(StageImpl);
 
-// Walkers and interactive objects need the shared ground, camera and frame loop.
+// Keep the same Thousand-Eye world when a viewer signs in. The full compatibility scene
+// is only needed on browsers without WebGPU.
 export const Stage = memo(function Stage(props: StageProps) {
-  return props.decor != null ? <InteractiveStage {...props} /> : <WorldStage {...props} />;
+  if (props.decor != null && (typeof navigator === 'undefined' || !navigator.gpu)) return <InteractiveStage {...props} />;
+  return <WorldStage {...props} activePet={props.decor != null ? null : props.activePet} />;
 });

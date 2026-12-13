@@ -1,4 +1,4 @@
-import { act, Children, isValidElement, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { act, type ReactElement, type ReactNode, type RefObject } from 'react';
 
 import { BoxGeometry, Group, Mesh, OrthographicCamera, Raycaster, Scene, Vector2, Vector3 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,16 +25,6 @@ vi.mock('@react-three/fiber', () => ({
 }));
 
 const { Stage } = await import('../scene/InteractiveStage');
-const { Stage: RoutedStage } = await import('../scene/Stage');
-
-function containsLayer(children: ReactNode, layer: ReactElement): boolean {
-  let found = false;
-  Children.forEach(children, (child) => {
-    if (child === layer) found = true;
-    else if (!found && isValidElement<{ children?: ReactNode }>(child)) found = containsLayer(child.props.children, layer);
-  });
-  return found;
-}
 
 type Told = { gaze: RefObject<Gaze> };
 /** What the stage has told its scene. */
@@ -293,33 +283,6 @@ describe('카메라를 옮기는 손짓', () => {
     expect(Math.hypot(gaze().pan.x, gaze().pan.z)).toBeLessThan(0.1);
     expect(gaze().zoom).toBeCloseTo(1, 6);
     expect(gaze().turn).toBe(0);
-  });
-
-  it.each(['mouse', 'touch'])('%s로 내 섬을 누르면 캐릭터가 있는 장면에 걷기와 달리기를 전달한다', async (pointerType) => {
-    const walk = vi.fn();
-    const layer = <group name="walkers" />;
-    const rect = box.getBoundingClientRect;
-    canvas.children = null;
-    canvas.created = null;
-    await page.rerender(<RoutedStage homes={homes} bridges={[]} frame={frame} focus="sol" decor={layer} onWalk={walk} />);
-    box = page.container.querySelector<HTMLElement>('.mg-saju-canvas')!;
-    expect(box.dataset['engine']).toBe('interactive-village');
-    box.getBoundingClientRect = rect;
-    expect(containsLayer(canvas.children, layer)).toBe(true);
-    await act(async () => canvas.created?.({ gl: {}, camera, scene: new Scene() }));
-    const at = new Vector3(2, 0, 3).project(camera);
-    const press = { pointerId: 1, pointerType, button: 0, clientX: (at.x + 1) * 720, clientY: (1 - at.y) * 450 };
-    for (let tap = 0; tap < 2; tap++) {
-      await point('pointerdown', { ...press, buttons: 1 });
-      await point('pointerup', press);
-    }
-    expect(walk).toHaveBeenCalledTimes(2);
-    expect(walk.mock.calls.map(([, twice]) => twice)).toEqual([false, true]);
-    for (const [spot] of walk.mock.calls) {
-      expect(spot.x).toBeCloseTo(2, 6);
-      expect(spot.z).toBeCloseTo(3, 6);
-    }
-    expect(gaze().zoom).toBe(1);
   });
 
   it('전광판 사진을 누르면 카메라를 옮기지 않고 사진을 한 번 연다', async () => {

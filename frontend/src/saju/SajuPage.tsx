@@ -1266,7 +1266,7 @@ function Village({ minihome, viewer, rest, search, waiting, onBuild, onDemolish,
                 />
               )}
               {!wide && treeDesk.tree && treeSpot && <ChristmasTree tree={treeDesk.tree} at={treeSpot} draft={treeDesk.draft} onSlot={treeDesk.pickSlot} onGift={treeDesk.pressGift} lit={treeDesk.lit} />}
-              {host && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
+              {host && (trip.ride || !navigator.gpu) && <BeachBoat shape={ISLANDS.home} bearing={HOME_BEACH} ride={trip.ride} />}
               {walking && (
                 <Walkers
                   key={username}

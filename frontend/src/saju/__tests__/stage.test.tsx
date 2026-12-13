@@ -1,13 +1,87 @@
-import { act, createRef, useCallback } from 'react';
+import { act, createRef, useCallback, type ReactNode, type RefObject } from 'react';
 
+import type { WorldCameraFrame } from 'thousand/eye';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mount } from '../../__tests__/mount';
+import type { TerrainBlock } from '../../api/types';
 import type { Build } from '../scene/build';
 import { frameOf } from '../scene/frames';
 import { Stage, type StageHandle } from '../scene/Stage';
 import { newWorks, useBuild, WorksContext, type Works } from '../scene/works';
 import { PLOT_REACH } from '../village';
+
+type ActorProps = { cameraFrame: RefObject<WorldCameraFrame | null>; blocks?: readonly TerrainBlock[]; children: ReactNode };
+const native = vi.hoisted(() => ({
+  actors: vi.fn<(props: ActorProps) => void>(),
+  engine: vi.fn<(canvas: HTMLCanvasElement, onFrame: (frame: WorldCameraFrame) => void) => void>(),
+  snapshot: vi.fn<() => WorldCameraFrame>(),
+  disposed: vi.fn(),
+}));
+
+vi.mock('../scene/ActorLayer', () => ({
+  ActorLayer(props: ActorProps) {
+    native.actors(props);
+    return <div className="mg-saju-actors">{props.children}</div>;
+  },
+}));
+vi.mock('thousand/eye', async (load) => ({
+  ...(await load<typeof import('thousand/eye')>()),
+  CeOpticsWorldEngine: class {
+    constructor(canvas: HTMLCanvasElement, _hud: unknown, _state: unknown, options: { onFrame: (frame: WorldCameraFrame) => void }) {
+      native.engine(canvas, options.onFrame);
+    }
+    setExternalCamera() {}
+    getCameraSnapshot() { return native.snapshot(); }
+    dispose() { native.disposed(); }
+  },
+}));
+
+it('WebGPU에서 캐릭터 레이어를 켜고 꺼도 마을 캔버스와 엔진을 유지하고 같은 카메라를 사용한다', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+  Object.defineProperty(navigator, 'gpu', { value: {}, configurable: true });
+  native.engine.mockClear();
+  native.actors.mockClear();
+  native.disposed.mockClear();
+  let page: Awaited<ReturnType<typeof mount>> | undefined;
+  try {
+    const homes = [{ id: 'sol', x: 0, z: 0, profile: null }];
+    const blocks = [{ x: 1, z: 2, h: 1 }];
+    const props = { homes, bridges: [], blocks, frame: frameOf(homes), focus: 'sol' };
+    const decor = <span data-walker="self">솔</span>;
+    page = await mount(<Stage {...props} decor={decor} />);
+    const { container } = page;
+    const canvas = () => container.querySelector('.mg-saju-canvas[data-engine="thousand-eye-world"] canvas[data-engine="thousand-eye-world"]');
+    const world = canvas();
+    expect(world).not.toBeNull();
+    expect(container.querySelector('.mg-saju-actors [data-walker="self"]')?.textContent).toBe('솔');
+    expect(native.engine).toHaveBeenCalledExactlyOnceWith(world, expect.any(Function));
+    const actors = native.actors.mock.lastCall![0];
+    expect(actors.children).toBe(decor);
+    expect(actors.blocks).toBe(blocks);
+    const frame: WorldCameraFrame = {
+      posQ10: [0, 10240, 20480], r: [16384, 0, 0], u: [0, 16384, 0], f: [0, 0, -16384],
+      width: 1280, height: 720, frameIndex: 1,
+    };
+    const submitted: WorldCameraFrame = { ...frame, posQ10: [1024, 10240, 20480], frameIndex: 2 };
+    native.snapshot.mockReturnValue(submitted);
+    await act(async () => native.engine.mock.lastCall![1](frame));
+    expect(actors.cameraFrame.current).toBe(submitted);
+    await page.rerender(<Stage {...props} />);
+    expect(container.querySelector('[data-walker="self"]')).toBeNull();
+    expect(canvas()).toBe(world);
+    await page.rerender(<Stage {...props} decor={decor} />);
+    expect(container.querySelector('.mg-saju-actors [data-walker="self"]')).not.toBeNull();
+    expect(canvas()).toBe(world);
+    expect(native.engine).toHaveBeenCalledTimes(1);
+    expect(native.disposed).not.toHaveBeenCalled();
+  } finally {
+    if (descriptor) Object.defineProperty(navigator, 'gpu', descriptor);
+    else Reflect.deleteProperty(navigator, 'gpu');
+    await page?.unmount();
+  }
+  expect(native.disposed).toHaveBeenCalledTimes(1);
+});
 
 describe('네이티브 0-Float Thousand-Eye Stage', () => {
   let page: Awaited<ReturnType<typeof mount>>;
