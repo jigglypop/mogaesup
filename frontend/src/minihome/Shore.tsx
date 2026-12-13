@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 
-import { CuboidCollider, RigidBody } from '@react-three/rapier';
+import { CuboidCollider, RigidBody } from '../grain/bodies';
 
-import { useBuildingStore } from 'gaesup-world/building';
+import { useBuildingStore } from '../grain/building';
 
 import { SEABED, shoreWalls } from './coast';
 

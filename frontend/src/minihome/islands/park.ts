@@ -1,4 +1,4 @@
-import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig } from 'gaesup-world/building';
+import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig } from '../../grain/building';
 
 import { area, arrive, at, decor, DIRT, EARTH_MESH, groupTiles, model, noise, scatter, svg, TALL_GRASS, tilesFromMap, tree, withBaseMeshes, WOODED_GROUPS, woods } from './kit';
 import { DAY } from './sky';

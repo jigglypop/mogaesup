@@ -2,10 +2,10 @@ import './pets.css';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { useFrame } from '@react-three/fiber';
-import { Vector3, type Mesh } from 'three';
+import { useFrame } from '../grain/host';
+import { Vector3, type Mesh } from '../grain/scene';
 
-import type { GaesupRuntime, NPCAction, NPCInstanceData, NPCTemplate } from 'gaesup-world';
+import type { GaesupRuntime, NPCAction, NPCInstanceData, NPCTemplate } from '../grain/runtime';
 
 import type { PetSignal } from '../games/useGameSession';
 import { useGameRoom } from '../games/room';

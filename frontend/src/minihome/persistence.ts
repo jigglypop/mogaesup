@@ -1,4 +1,4 @@
-import type { SaveAdapter, SaveBlob } from 'gaesup-world';
+import type { SaveAdapter, SaveBlob } from '../grain/runtime';
 
 import { ApiRequestError, ApiTimeoutError, SESSION_REFUSED } from '../api/client';
 import { homeApi } from '../api/endpoints';

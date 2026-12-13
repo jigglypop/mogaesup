@@ -19,7 +19,7 @@ import {
   type AnimationClip,
   type Object3D,
   type SkinnedMesh,
-} from 'three';
+} from '../../grain/scene';
 
 import type { PetPhenotype } from './flypetClient';
 import { hasGlbSkeleton, installGeneticShadersOnGlb, syncGeneticShaderUniforms } from './geneticShader';
@@ -470,7 +470,7 @@ export function adaptGlbRig(model: Object3D, options: GlbRigOptions): PetRig {
   root.name = 'Root';
   root.add(model);
 
-  const clips = options.animations ?? model.animations ?? [];
+  const clips = options.animations ?? model.animations as AnimationClip[];
   const named = new Map(clips.map((clip) => [clip.name.toLowerCase(), clip]));
   const clipOf = (role: PetClipRole): AnimationClip | undefined => {
     const asked = options.clips?.[role];

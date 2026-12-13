@@ -1,6 +1,6 @@
 import { act } from 'react';
-import type { RapierRigidBody } from '@react-three/rapier';
-import type { Group } from 'three';
+import type { RapierRigidBody } from '../../grain/bodies';
+import type { Group } from '../../grain/scene';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { multiplayer, avatars, ticket, moves, HOME, body } = vi.hoisted(() => {
@@ -17,8 +17,8 @@ const { multiplayer, avatars, ticket, moves, HOME, body } = vi.hoisted(() => {
     body,
   };
 });
-vi.mock('gaesup-world', async (original) => ({
-  ...await original<typeof import('gaesup-world')>(),
+vi.mock('../../grain/runtime', async (original) => ({
+  ...await original<typeof import('../../grain/runtime')>(),
   useMultiplayer: multiplayer,
   RemotePlayers: avatars,
 }));

@@ -1,4 +1,4 @@
-import type { SaveSystem } from 'gaesup-world';
+import type { SaveSystem } from '../../grain/runtime';
 
 import { ApiRequestError, ApiTimeoutError, SESSION_REFUSED } from '../../api/client';
 import { IslandTooLargeError, MAX_ISLAND_BYTES } from '../persistence';

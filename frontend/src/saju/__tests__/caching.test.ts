@@ -73,14 +73,14 @@ describe('타일 칠하기', () => {
   });
 
   it('호수의 물결과 거품도 받은 그대로 들어간다', () => {
-    expect(foamTexture().image.data).toEqual(foamData());
-    expect(detailTexture(0.4).image.data).toEqual(detailData(0.4));
+    expect(foamTexture().image!.data).toEqual(foamData());
+    expect(detailTexture(0.4).image!.data).toEqual(detailData(0.4));
     expect(foamData()).toHaveLength(SEA_TILE * SEA_TILE * 4);
   });
 
   it('물결이 모으는 빛의 판도 받은 그대로 들어가고, 고른 빛의 네 배까지 밝다', () => {
     const data = causticsData();
-    expect(causticsTexture().image.data).toEqual(data);
+    expect(causticsTexture().image!.data).toEqual(data);
     expect(data).toHaveLength(SEA_TILE * SEA_TILE * 4);
     let sum = 0;
     let most = 0;

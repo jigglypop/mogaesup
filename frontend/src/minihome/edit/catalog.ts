@@ -4,7 +4,7 @@ import {
   DEFAULT_BUILDING_OBJECT_CATALOG,
   type BuildingObjectCatalogItem,
   type BuildingTreeKind,
-} from 'gaesup-world/building';
+} from '../../grain/building';
 
 import type { EditPart } from './session';
 

@@ -1,7 +1,7 @@
 import { Children, isValidElement, type ReactNode } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
-import type { Group } from 'three';
+import type { RapierRigidBody } from '../../grain/bodies';
+import type { Group } from '../../grain/scene';
 import { describe, expect, it, vi } from 'vitest';
 
 import { mount } from '../../__tests__/mount';
@@ -10,7 +10,8 @@ import { Scene } from '../Scene';
 // No GPU here: the canvas records the `dpr` it is given and runs only the scene's report of the ratio, which reads the
 // ratio the engine's quality controller set (`engine.dpr`).
 const engine = vi.hoisted(() => ({ dpr: 1.25, given: [] as unknown[] }));
-vi.mock('@react-three/fiber', () => ({
+vi.mock('../../grain/host', async original => ({
+  ...await original<typeof import('../../grain/host')>(),
   Canvas: ({ children, dpr }: { children: ReactNode; dpr?: unknown }) => {
     engine.given.push(dpr);
     return Children.toArray(children).filter(

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
-import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, MeshStandardMaterial, SphereGeometry, TorusGeometry } from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { BoxGeometry, BufferGeometry, ConeGeometry, CylinderGeometry, DoubleSide, MeshStandardMaterial, SphereGeometry, TorusGeometry } from '../../grain/scene';
+import { RoundedBoxGeometry } from '../../grain/geometry';
 
 // The building blocks of what is mounted shape by shape because it moves: the guardian, a bridge's rails. A few shared
 // shapes scaled into place, and one material a colour, glazed like a figure of fired clay. The homes themselves are

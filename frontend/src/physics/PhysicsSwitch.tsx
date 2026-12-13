@@ -12,15 +12,15 @@ import {
   type ReactNode,
 } from 'react';
 
-import { useFrame } from '@react-three/fiber';
+import { useFrame } from '../grain/host';
 import { FixedStepClock } from 'thousand/switch';
 import {
   CuboidCollider as RapierCuboidCollider,
   Physics as RapierPhysics,
   RigidBody as RapierRigidBodyComp,
   type RapierRigidBody,
-} from '@react-three/rapier';
-import { WorldPhysics as GaesupWorldPhysics } from 'gaesup-world';
+} from '../grain/bodies';
+import { WorldPhysics as GaesupWorldPhysics } from '../grain/runtime';
 
 import {
   bootPhysicsWorld,
@@ -125,7 +125,7 @@ export function PhysicsSwitchProvider({
   );
 }
 
-/** `Scene.tsx` 에서 `gaesup-world` 의 `<WorldPhysics>` 를 `IPhysicsWorld` 스위치로 감싸는 드롭인 래퍼. */
+/** `Scene.tsx` 에서 `the island runtime` 의 `<WorldPhysics>` 를 `IPhysicsWorld` 스위치로 감싸는 드롭인 래퍼. */
 export function SwitchedWorldPhysics(props: ComponentProps<typeof GaesupWorldPhysics>) {
   return (
     <PhysicsSwitchProvider paused={props.paused}>

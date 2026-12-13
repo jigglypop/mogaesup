@@ -17,7 +17,7 @@
 // forked, it talks to its parent instead)
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { dirname, resolve } from 'node:path';
+import { prepareVendor } from '../prepare-grain.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { Logger, NodeIO, VertexLayout } from '@gltf-transform/core';
@@ -26,7 +26,7 @@ import { dequantize, prune, textureCompress, unpartition } from '@gltf-transform
 import { MeshoptDecoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const FIGURE = resolve(dirname(fileURLToPath(import.meta.resolve('gaesup-world'))), '..', 'public/gltf/trainer_red.glb');
+const FIGURE = fileURLToPath(new URL('../../../.data/gaesup-assets/gltf/trainer_red.glb', import.meta.url));
 /** What the package's figures use and the character server's exports do not. */
 const PACKAGE_ONLY = ['EXT_meshopt_compression', 'KHR_mesh_quantization', 'EXT_texture_webp'];
 const ISSUER = 'mogaesup';
@@ -41,6 +41,7 @@ const hex = (seed) => sha256(`e2e:${seed}`).slice(0, 24);
  * colour map, which stands in for a baked face map (material 0).
  */
 async function models() {
+  prepareVendor();
   await MeshoptDecoder.ready;
   // Each vertex attribute in a buffer view of its own, as Blender's exporter writes the studio's parts: the wardrobe
   // resizes and moves only parts laid out that way.

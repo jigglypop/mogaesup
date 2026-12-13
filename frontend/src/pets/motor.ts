@@ -1,4 +1,4 @@
-import type { NPCAction } from 'gaesup-world';
+import type { NPCAction } from '../grain/runtime';
 
 import { BALL_PICKUP_REWARD, GREET_REWARD, RESTED_ENERGY } from './brain/constants';
 import { Random, deriveSeed } from './brain/random';

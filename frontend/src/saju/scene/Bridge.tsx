@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 
-import { useFrame } from '@react-three/fiber';
-import { AdditiveBlending, CanvasTexture, Color, MeshStandardMaterial, SpriteMaterial, type Group, type Mesh, type Sprite } from 'three';
+import { useFrame } from '../../grain/host';
+import { AdditiveBlending, CanvasTexture, Color, MeshStandardMaterial, SpriteMaterial, type Group, type Mesh, type Sprite } from '../../grain/scene';
 
 import type { CompatTone } from '../compat';
 import { bridgeSpan } from '../village';

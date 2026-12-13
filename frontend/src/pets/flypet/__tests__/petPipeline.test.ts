@@ -19,7 +19,7 @@ import {
   Uint16BufferAttribute,
   Vector3,
   VectorKeyframeTrack,
-} from 'three';
+} from '../../../grain/scene';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { PetMotion, STALK_LC10A, drivePetRig, type PetMotionSignals } from '../petMotion';

@@ -1,4 +1,4 @@
-import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig, WallConfig } from 'gaesup-world/building';
+import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig, WallConfig } from '../../grain/building';
 
 import { area, arrive, at, cellOf, decor, fire, groupTiles, model, noise, scatter, SIDE, standIns, svg, tilesFromMap, tree, wall, withBaseMeshes } from './kit';
 import { ROOM_LAMP, ROOM_LIGHT, SNOW } from './sky';

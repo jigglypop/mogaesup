@@ -1,5 +1,5 @@
 import { gearCos, gearHypot, gearPowRatio, gearSin, gearSqrt } from 'thousand/gear';
-import { Color } from 'thousand/three';
+import { Color } from 'thousand/scene';
 
 import type { Builder, SprigKind, V3 } from './build';
 import { noise3 } from './noise';

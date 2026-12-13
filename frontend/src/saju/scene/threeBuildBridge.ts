@@ -1,9 +1,9 @@
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, MeshStandardMaterial, type Texture,
-} from 'three';
+} from '../../grain/scene';
 import {
   CanvasTexture as EyeCanvasTexture, DataTexture as EyeDataTexture, type Texture as EyeTexture,
-} from 'thousand/three';
+} from 'thousand/scene';
 
 import { materialFor, shareLampGain, type BuiltMesh } from './build';
 
@@ -76,6 +76,7 @@ function threeMaterial(mesh: BuiltMesh): MeshStandardMaterial {
     normalMap: source.normalMap && adapterTexture(source.normalMap),
     emissiveMap: source.emissiveMap && adapterTexture(source.emissiveMap),
   });
+  result.vertexColors = true;
   // Both material APIs already store linear values.
   result.color.setRGB(source.color.r, source.color.g, source.color.b);
   result.emissive.setRGB(source.emissive.r, source.emissive.g, source.emissive.b);

@@ -1,4 +1,4 @@
-import { Color, DepthTexture, FramebufferTexture, LinearFilter, Matrix4, NearestFilter, Vector2, Vector3, Vector4, type Texture } from 'three';
+import { Color, DepthTexture, FramebufferTexture, LinearFilter, Matrix4, NearestFilter, Vector2, Vector3, Vector4, type Texture } from '../../../grain/scene';
 import {
   abs,
   cameraFar,
@@ -41,8 +41,8 @@ import {
   vec3,
   vec4,
   viewportTexture,
-} from 'three/tsl';
-import { MeshBasicNodeMaterial, ViewportDepthTextureNode, type Node, type UniformArrayNode } from 'three/webgpu';
+} from '../../../grain/shading';
+import { MeshBasicNodeMaterial, ViewportDepthTextureNode, type Node, type UniformArrayNode } from '../../../grain/surface';
 
 import { WATER_LEVEL } from '../mood';
 import { bedHeight, shores } from './bed';

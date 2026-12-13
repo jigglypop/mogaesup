@@ -26,8 +26,8 @@ describe('마을의 시각', () => {
 
   it('하늘은 한 장의 그림으로, 물은 잔디 아래에 있다', () => {
     const sky = skyTexture(SUMMER);
-    expect(sky.image.width).toBe(256);
-    expect(sky.image.height).toBe(128);
+    expect(sky.image!.width).toBe(256);
+    expect(sky.image!.height).toBe(128);
     expect(WATER_LEVEL).toBeLessThan(0);
   });
 });

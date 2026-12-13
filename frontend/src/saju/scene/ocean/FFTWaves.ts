@@ -1,6 +1,6 @@
-import { HalfFloatType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, Vector3 } from 'three';
-import { cos, float, Fn, instancedArray, instanceIndex, max, select, sin, sqrt, textureStore, uniform, uvec2, vec2, vec4 } from 'three/tsl';
-import { StorageTexture, type ComputeNode, type StorageBufferNode, type WebGPURenderer } from 'three/webgpu';
+import { HalfFloatType, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, Vector3 } from '../../../grain/scene';
+import { cos, float, Fn, instancedArray, instanceIndex, max, select, sin, sqrt, textureStore, uniform, uvec2, vec2, vec4 } from '../../../grain/shading';
+import { StorageTexture, type ComputeNode, type StorageBufferNode, type WebGPURenderer } from '../../../grain/surface';
 
 import { directionalSpectrum, gaussian, GRAVITY, mulberry32, type SpectrumParams } from './spectrum';
 import { SWELL_CUTOFF } from './waves';

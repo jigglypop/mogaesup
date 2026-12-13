@@ -1,13 +1,15 @@
 import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
-import { createRoot, events, extend, useFrame, useThree } from '@react-three/fiber';
-import { GaesupWorld, GaesupWorldContent, GaesupController, useGaesupStoreApi } from 'gaesup-world';
-import { CuboidCollider, Physics, RigidBody, type RapierRigidBody } from '@react-three/rapier';
-import { WebGPURenderer } from 'three/webgpu';
-import * as THREE from 'three';
+import { createRoot, events, extend, useFrame, useThree } from '../grain/host';
+import { ViewWorld, ViewController, useViewStore } from '../grain/view';
+import { grainUrl, needsDictionary } from '../grain/assets/binary';
+import { isUploadedModel } from '../grain/import/source';
+import { CuboidCollider, Physics, RigidBody, type HandBody } from '../grain/bodies';
+import { WebGPURenderer } from '../grain/surface';
+import * as THREE from '../grain/scene';
 
 extend(THREE as unknown as Parameters<typeof extend>[0]);
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GrainModelLoader, type GLTF } from '../grain/model';
+import { OrbitControls } from '../grain/scene';
 import { captureRestPose } from './model-pose';
 import { NativeWardrobe, type Tuck, type Wearable } from './native-wardrobe';
 import type { PartEdit } from './part-edit';
@@ -20,16 +22,7 @@ import { loadFailure } from './assets/load-failure';
 type Model = { gltf: GLTF; url: string; rigged: boolean; restorePose(): void };
 export type CardView = 'front' | 'side' | 'back' | 'opposite';
 type ViewProps = { model: Model; animation: number; studio?: boolean; card?: boolean; cardView: CardView; onReady(): void; onError(error: Error): void; onWorld(position: { x: number; y: number; z: number }, meshes: number): void };
-const worldMode = { type: 'character', controller: 'keyboard', control: 'thirdPerson' } as const;
-/**
- * gaesup-world's controller runs only with a character URL and loads that file itself. The viewer draws the model it
- * already downloaded and checked, so the engine gets an empty glTF: no second download of the model, no copy of it in
- * the engine's cache. The engine fetches that address, so it is a blob: one, which the site's connect-src allows (data:
- * is refused): one for the page, made on first use and kept, so every viewer and load uses the same engine cache entry.
- */
-let emptyCharacter: { characterUrl: string } | undefined;
-const engineUrls = () => emptyCharacter ??= { characterUrl: URL.createObjectURL(new Blob([JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [] }], nodes: [] })], { type: 'model/gltf+json' })) };
-
+const dictionaries = new Map<string, ArrayBuffer>();
 const release = (gltf: GLTF) => disposeObjectResources(gltf.scenes);
 /** Where the walking preview drops the character; one vector, so re-renders do not respawn it. */
 const START = new THREE.Vector3(0, .12, 0);
@@ -49,8 +42,8 @@ class PreviewBoundary extends Component<{ children: ReactNode; onError(error: Er
 
 function CharacterScene({ model, animation, onReady, onWorld }: ViewProps) {
   const gl = useThree(state => state.gl);
-  const storeApi = useGaesupStoreApi();
-  const body = useRef<RapierRigidBody>(null!);
+  const storeApi = useViewStore();
+  const body = useRef<HandBody>(null!);
   const outer = useRef<THREE.Group>(null!);
   const inner = useRef<THREE.Group>(null!);
   const mixer = useMemo(() => new THREE.AnimationMixer(model.gltf.scene), [model]);
@@ -67,8 +60,8 @@ function CharacterScene({ model, animation, onReady, onWorld }: ViewProps) {
   useEffect(() => {
     const canvas = gl.domElement;
     canvas.tabIndex = 0; canvas.setAttribute('aria-label', '개숲월드 캐릭터 이동 영역');
-    const activate = () => { canvas.focus(); storeApi.getState().setInteractionActive(true); };
-    const deactivate = () => storeApi.getState().setInteractionActive(false);
+    const activate = () => { canvas.focus(); storeApi.setInteractionActive(true); };
+    const deactivate = () => storeApi.setInteractionActive(false);
     canvas.addEventListener('pointerdown', activate); canvas.addEventListener('blur', deactivate);
     deactivate();
     return () => { canvas.removeEventListener('pointerdown', activate); canvas.removeEventListener('blur', deactivate); deactivate(); };
@@ -102,21 +95,21 @@ function CharacterScene({ model, animation, onReady, onWorld }: ViewProps) {
       if (!ready.current && count > 0) { ready.current = true; onReady(); }
     }
   });
-  return <GaesupController key={model.url} clickToMove={false} position={START}
+  return <ViewController key={model.url} position={START}
     rigidBodyRef={body} outerGroupRef={outer} innerGroupRef={inner}
     colliderSize={{ height: Math.max(size.y, .3), radius: Math.max(.15, Math.min(size.x, size.z) * .3) }}>
     <group rotation={[0, Math.PI, 0]}><group position={origin}><primitive object={model.gltf.scene} dispose={null} /></group></group>
-  </GaesupController>;
+  </ViewController>;
 }
 
 function EditingScene({ model, animation, studio, onReady }: ViewProps) {
   const { camera, gl, invalidate, size: viewport } = useThree();
-  const storeApi = useGaesupStoreApi();
+  const storeApi = useViewStore();
   const controls = useRef<OrbitControls | null>(null);
   const group = useRef<THREE.Group>(null!);
   const mixer = useMemo(() => new THREE.AnimationMixer(model.gltf.scene), [model]);
   useEffect(() => {
-    storeApi.getState().setInteractionActive(false);
+    storeApi.setInteractionActive(false);
     model.restorePose();
     model.gltf.scene.updateMatrixWorld(true);
     let box = new THREE.Box3().setFromObject(model.gltf.scene);
@@ -130,8 +123,8 @@ function EditingScene({ model, animation, studio, onReady }: ViewProps) {
     const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * Math.max(viewport.width / Math.max(viewport.height, 1), .1));
     const distance = dimensions.z / 2 + Math.max(height / (2 * Math.tan(verticalFov / 2)), dimensions.x / (2 * Math.tan(horizontalFov / 2))) * 1.14;
     camera.position.copy(center).add(new THREE.Vector3(0, height * .06, distance)); camera.lookAt(center);
-    const orbit = new OrbitControls(camera, gl.domElement); orbit.target.copy(center); orbit.enableDamping = true;
-    orbit.mouseButtons = { LEFT: studio ? THREE.MOUSE.ROTATE : -1 as THREE.MOUSE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }; orbit.update(); controls.current = orbit;
+    const orbit = new OrbitControls(camera, gl.domElement); orbit.target.copy(center); orbit.syncFromCamera(); orbit.enableDamping = true;
+    orbit.mouseButtons = { LEFT: studio ? THREE.MOUSE.ROTATE : -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE }; orbit.update(); controls.current = orbit;
     const changed = () => invalidate();
     orbit.addEventListener('change', changed);
     onReady();
@@ -275,34 +268,34 @@ function CharacterViewport(props: ViewProps) {
       minZoom: .75, maxZoom: 1.6, zoomSpeed: .001, enableCollision: false,
       smoothing: { position: .14, rotation: .14, fov: .12 }, bounds: { minX: -54, maxX: 54, minY: .35, maxY: 24, minZ: -54, maxZ: 54 } };
   }, [props.model]);
-  if (props.card) return <GaesupWorld urls={engineUrls()}>
+  if (props.card) return <ViewWorld model={props.model.gltf.scene}>
     <PreviewBoundary onError={props.onError}>
       <SoftLights />
       <CardScene {...props} />
     </PreviewBoundary>
-  </GaesupWorld>;
-  if (props.studio) return <GaesupWorld urls={engineUrls()}>
+  </ViewWorld>;
+  if (props.studio) return <ViewWorld model={props.model.gltf.scene}>
     <PreviewBoundary onError={props.onError}>
       <SoftLights />
       <gridHelper args={[20, 40, ...studioGrid()]} position={[0, -.02, 0]} />
       <EditingScene {...props} />
     </PreviewBoundary>
-  </GaesupWorld>;
-  return <GaesupWorld urls={engineUrls()} mode={worldMode} cameraOption={cameraOption}>
+  </ViewWorld>;
+  return <ViewWorld model={props.model.gltf.scene} cameraOption={cameraOption}>
     <PreviewBoundary onError={props.onError}>
         <Suspense fallback={null}>
           <Physics gravity={[0, -9.81, 0]}>
-            {!props.model.rigged ? <><Garden /><EditingScene {...props} /></> : <GaesupWorldContent showGrid={false} showAxes={false}>
+            {!props.model.rigged ? <><Garden /><EditingScene {...props} /></> : <>
               <Garden />
               <CharacterScene {...props} />
-            </GaesupWorldContent>}
+            </>}
           </Physics>
         </Suspense>
     </PreviewBoundary>
-  </GaesupWorld>;
+  </ViewWorld>;
 }
 
-/** DOM workspace bridge; React/R3F own the canvas, render loop, camera and model scene. */
+/** DOM workspace bridge; React and the scene host own the canvas, render loop, camera and model scene. */
 export class ModelViewer {
   private expressions?: TextureExpressions;
   private expressionError = '';
@@ -355,7 +348,7 @@ export class ModelViewer {
     if (this.root && !this.disposed) void this.root.configure(this.settings()).then(() => this.render());
   };
   private size() { return { width: this.container.clientWidth, height: this.container.clientHeight, top: 0, left: 0 }; }
-  /** Every configure passes all of these: R3F resets one a call leaves out (the loop to 'always', the ratio to [1, 2]). */
+  /** Every configure passes all of these: the scene host resets one a call leaves out (the loop to 'always', the ratio to [1, 2]). */
   private settings() { return { size: this.size(), dpr: Math.min(devicePixelRatio, 1.5), frameloop: this.frameLoop() } as const; }
   private initialize() {
     if (this.initializing) return this.initializing;
@@ -372,12 +365,12 @@ export class ModelViewer {
         renderer.setClearColor(0x000000, 0);
         const backend = renderer.backend as { isWebGPUBackend?: boolean };
         this.onBackend(backend.isWebGPUBackend ? 'webgpu' : 'webgl-fallback');
-        // Initialize before creating an R3F root so a removed panel cannot finish an async Canvas mount.
+        // Initialize before creating an the scene host root so a removed panel cannot finish an async Canvas mount.
         this.root = createRoot(this.canvas);
         await this.root.configure({ gl: renderer, ...this.settings(),
           camera: { fov: 42, position: [0, 3, 7] }, events,
           onCreated: state => state.events.connect?.(this.canvas) });
-        // The first configure sets R3F's own tone mapping (ACES Filmic) on the renderer it is given.
+        // The first configure sets the scene host's own tone mapping (ACES Filmic) on the renderer it is given.
         renderer.toneMapping = THREE.NeutralToneMapping;
         if (this.disposed) this.root.unmount();
       } catch (error) {
@@ -431,13 +424,13 @@ export class ModelViewer {
   private onBackend = (value: string) => {
     if (this.disposed) return;
     this.container.dataset.renderer = value;
-    this.badge.textContent = value === 'webgpu' ? 'WebGPU · gaesup-world' : 'WebGL 호환 모드 · gaesup-world';
+    this.badge.textContent = value === 'webgpu' ? 'WebGPU · thousand' : 'WebGL 호환 모드 · thousand';
   };
   private onWorld = (position: { x: number; y: number; z: number }, meshes: number) => {
     // Several times a second while the preview runs; writing an attribute counts as a DOM change even when it is the
     // same, so only a new value is written.
     const dataset = this.container.dataset, at = JSON.stringify(position), count = String(meshes);
-    if (dataset.world !== 'gaesup-world') dataset.world = 'gaesup-world';
+    if (dataset.world !== 'thousand') dataset.world = 'thousand';
     if (dataset.characterPosition !== at) dataset.characterPosition = at;
     if (dataset.characterMeshes !== count) dataset.characterMeshes = count;
   };
@@ -457,17 +450,21 @@ export class ModelViewer {
     store.getState().invalidate();
   }
   /**
-   * A still picture of the loaded model as the view frames it: R3F advances its own scene and camera one frame and
+   * A still picture of the loaded model as the view frames it: the scene host advances its own scene and camera one frame and
    * the canvas is read in that same task, before the browser presents (and may clear) it. A first frame warms the
    * pipelines and textures; the picture is the frame after it. `renderer` says which backend drew it.
    */
   async snapshot(type = 'image/webp') {
     const store = this.store;
     if (!store || this.disposed) throw new Error('3D 미리보기가 준비되지 않았어요.');
-    store.getState().advance(store.getState().clock.elapsedTime);
+    const advance = () => {
+      const state = store.getState();
+      state.advance(state.frameloop === 'never' ? state.clock.elapsedTime : performance.now());
+    };
+    advance();
     await new Promise(requestAnimationFrame);
     if (this.disposed || store !== this.store) throw new Error('3D 미리보기가 닫혔어요.');
-    store.getState().advance(store.getState().clock.elapsedTime);
+    advance();
     return { src: this.canvas.toDataURL(type, .92), renderer: this.container.dataset.renderer || '' };
   }
   async load(url: string, options: { sha256?: string; wardrobe?: boolean } = {}) {
@@ -484,11 +481,22 @@ export class ModelViewer {
     this.request?.abort(); this.finish?.();
     this.request = new AbortController();
     let content: ArrayBuffer;
-    try { content = await downloadBytes(url, { signal: this.request.signal, refused: '모델 파일을 불러올 수 없어요.' }); }
+    const uploaded = isUploadedModel(url);
+    const source = uploaded ? url : grainUrl(url), signal = this.request.signal;
+    try { content = await downloadBytes(source, { signal, refused: '모델 파일을 불러올 수 없어요.' }); }
     catch (error) { throw loadFailure(error, '모델 파일'); }
     const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', content))).map(value => value.toString(16).padStart(2, '0')).join('');
     if (options.sha256 && options.sha256 !== digest) throw new Error('모델이 고정한 몸 버전과 달라요.');
-    const gltf = await new GLTFLoader().parseAsync(content, '');
+    let dictionary: ArrayBuffer | undefined;
+    if (!uploaded && needsDictionary(content)) {
+      const address = source.replace(/[^/]+$/, '_motion.gseam');
+      dictionary = dictionaries.get(address);
+      if (!dictionary) {
+        dictionary = await downloadBytes(address, { signal, refused: '모션 파일을 불러올 수 없어요.' });
+        dictionaries.set(address, dictionary);
+      }
+    }
+    const gltf = await new GrainModelLoader().parseAsync(content, source, dictionary, signal);
     if (this.disposed || token !== this.generation) { release(gltf); return []; }
     matteCharacter(gltf.scene);
     let wardrobe: NativeWardrobe | undefined;
@@ -496,7 +504,7 @@ export class ModelViewer {
       // "mesh:primitive" of each body mesh, matching the server's coverage keys.
       const keys = new Map<THREE.Object3D, string>();
       gltf.scene.traverse(object => {
-        // GLTFLoader stores {meshes, primitives} per primitive mesh; the typings omit primitives.
+        // GrainModelLoader stores {meshes, primitives} per primitive mesh; the typings omit primitives.
         const mapping = gltf.parser.associations.get(object as THREE.Mesh) as { meshes?: number; primitives?: number } | undefined;
         if (mapping?.meshes !== undefined && mapping.primitives !== undefined) keys.set(object, `${mapping.meshes}:${mapping.primitives}`);
       });
@@ -563,7 +571,7 @@ export class ModelViewer {
     this.disposed = true; this.generation++; this.request?.abort(); this.finish?.(); this.store = undefined;
     this.observer.disconnect(); this.visibilityObserver.disconnect();
     document.removeEventListener('visibilitychange', this.updateVisibility); this.root?.unmount();
-    // R3F completes its canvas cleanup on a deferred callback; release the WebGPU device afterwards.
+    // the scene host completes its canvas cleanup on a deferred callback; release the WebGPU device afterwards.
     // Disposing gives the device up on purpose, which is no loss to recover from.
     const renderers = this.renderers;
     renderers.forEach(renderer => { renderer.onDeviceLost = () => {}; });

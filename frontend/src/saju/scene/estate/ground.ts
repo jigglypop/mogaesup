@@ -1,5 +1,5 @@
 import { gearAtan2, gearHypot } from 'thousand/gear';
-import { Color } from 'thousand/three';
+import { Color } from 'thousand/scene';
 
 import type { Builder, Finish } from '../build';
 import { WATER_LEVEL } from '../waterLevel';

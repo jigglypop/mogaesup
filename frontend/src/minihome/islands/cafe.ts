@@ -1,4 +1,4 @@
-import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig, WallConfig } from 'gaesup-world/building';
+import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig, WallConfig } from '../../grain/building';
 
 import {
   area,

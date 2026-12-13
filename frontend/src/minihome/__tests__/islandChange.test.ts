@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { SaveBlob } from 'gaesup-world';
-import type { BuildingSerializedState } from 'gaesup-world/building';
+import type { SaveBlob } from '../../grain/runtime';
+import type { BuildingSerializedState } from '../../grain/building';
 
 import { expireSession, setSessionOwner } from '../../auth/sessionWork';
 import { BEFORE_WORLD_ID, changeIsland, createIslandBackup, IslandChangeError, restoreIsland, type IslandChangeContext, type KeptIsland } from '../edit/islandChange';

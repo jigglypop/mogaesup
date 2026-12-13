@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { NoColorSpace, TextureLoader, type Texture } from 'three';
+import { NoColorSpace, TextureLoader, type Texture } from '../../grain/scene';
 import { ApiRequestError, problemText } from '../../api/client';
 import { lookApi } from '../../api/endpoints';
 import type { Look, LookRequest } from '../../api/types';

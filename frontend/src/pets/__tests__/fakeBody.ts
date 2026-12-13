@@ -1,4 +1,4 @@
-import type { NPCAction } from 'gaesup-world';
+import type { NPCAction } from '../../grain/runtime';
 
 import type { BreedMotion, PetBody, Surroundings, Vec3 } from '../motor';
 

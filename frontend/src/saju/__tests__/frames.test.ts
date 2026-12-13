@@ -1,4 +1,4 @@
-import { OrthographicCamera, Plane, Raycaster, Vector2, Vector3 } from 'three';
+import { OrthographicCamera, Plane, Raycaster, Vector2, Vector3 } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { AZIMUTH, cameraRange, clampTilt, dragShift, ELEVATION, frameOf, NO_INSET, onScreen, openArea, stand, TILT_RANGE, turnedExtent, waterDepth, wheelZoom, ZOOM_RANGE, zoomOf, zoomShift, type Inset } from '../scene/frames';

@@ -1,14 +1,9 @@
-import { Group } from 'three';
+import { Group } from '../../grain/scene';
 import { expect, it, vi } from 'vitest';
 
 const { loads } = vi.hoisted(() => ({ loads: [] as string[] }));
-vi.mock('three/addons/libs/meshopt_decoder.module.js', () => ({ MeshoptDecoder: {} }));
-vi.mock('three/addons/loaders/GLTFLoader.js', () => ({
-  GLTFLoader: class {
-    setMeshoptDecoder() {
-      return this;
-    }
-
+vi.mock('../../grain/model', () => ({
+  GrainModelLoader: class {
     loadAsync(url: string) {
       loads.push(url);
       return Promise.resolve({ scene: new Group() });

@@ -1,8 +1,8 @@
-import type { Object3D } from 'three';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import type { Object3D, AnimationClip } from '../../grain/scene';
+import { GrainModelLoader } from '../../grain/model';
 
-const models = new Map<string, Promise<Object3D>>();
+type Animated = Object3D & { animations: AnimationClip[] };
+const models = new Map<string, Promise<Animated>>();
 /** The village's own decorations: a few models every 섬 shares, kept for as long as the page is open. */
 const SHARED = '/gltf/decor/';
 /**
@@ -12,7 +12,7 @@ const SHARED = '/gltf/decor/';
 const KEEP_OTHERS = 4;
 
 /** Shared source. Each placed item clones it before changing its transform or materials. */
-export function loadDecorModel(url: string): Promise<Object3D> {
+export function loadDecorModel(url: string): Promise<Animated> {
   const known = models.get(url);
   if (known) {
     // Used again: kept the longest.
@@ -20,9 +20,9 @@ export function loadDecorModel(url: string): Promise<Object3D> {
     models.set(url, known);
     return known;
   }
-  const model = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url).then((gltf) => {
+  const model = new GrainModelLoader().loadAsync(url).then((gltf) => {
     gltf.scene.animations = gltf.animations;
-    return gltf.scene;
+    return gltf.scene as Animated;
   });
   models.set(url, model);
   model.catch(() => {

@@ -1,8 +1,8 @@
 import { Component, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 
-import { Canvas, useFrame, useThree, type Renderer } from '@react-three/fiber';
-import { CylinderGeometry, Matrix4, PCFShadowMap, Plane, Raycaster, Vector2, Vector3, type BufferGeometry, type Camera, type InstancedBufferGeometry, type Mesh, type Object3D, type Scene as World } from 'three';
-import { WebGPURenderer } from 'three/webgpu';
+import { Canvas, useFrame, useThree, type Renderer } from '../../grain/host';
+import { CylinderGeometry, Matrix4, PCFShadowMap, Plane, Raycaster, Vector2, Vector3, type BufferGeometry, type Camera, type InstancedBufferGeometry, type Mesh, type Object3D, type Scene as World } from '../../grain/scene';
+import { WebGPURenderer } from '../../grain/surface';
 
 import type { Terrain, TerrainBlock, TerrainCell } from '../../api/types';
 import type { Compat } from '../compat';

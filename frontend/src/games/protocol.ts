@@ -1,6 +1,6 @@
 /**
  * The game socket's messages (`GET /api/games/{username}?ticket=&peer=`), as `server/src/games/mod.rs` speaks them.
- * The live room's socket is gaesup-world's and carries none of this.
+ * The live room's socket is the island runtime's and carries none of this.
  */
 
 /** A point on the island: x, y (height), z, in meters. */

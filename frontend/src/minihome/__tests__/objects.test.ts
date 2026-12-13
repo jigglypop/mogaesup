@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { PlacedObject, TileGroupConfig } from 'gaesup-world/building';
+import type { PlacedObject, TileGroupConfig } from '../../grain/building';
 
 import {
   degreesOf,

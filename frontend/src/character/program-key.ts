@@ -1,4 +1,4 @@
-import type { Material } from 'three';
+import type { Material } from '../grain/scene';
 
 /** Each material's own cache key, as it was before a control changed it. */
 const originalKeys = new WeakMap<Material, () => string>();

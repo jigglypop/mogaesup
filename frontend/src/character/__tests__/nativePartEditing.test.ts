@@ -1,11 +1,14 @@
-import { Bone, BufferGeometry, Float32BufferAttribute, Group, Int16BufferAttribute, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, MeshStandardMaterial, Skeleton, SkinnedMesh, Texture, Vector3 } from 'three';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { createHash, webcrypto } from 'node:crypto';
+import { Bone, BufferGeometry, Float32BufferAttribute, Group, Int16BufferAttribute, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, MeshStandardMaterial, Skeleton, SkinnedMesh, Texture, Vector3 } from '../../grain/scene';
+import { GrainModelLoader, type GLTF } from '../../grain/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NativeWardrobe } from '../native-wardrobe';
 import type { PartEdit } from '../part-edit';
 
 vi.mock('../assets/download', () => ({ downloadBytes: async () => new ArrayBuffer(0) }));
-beforeEach(() => vi.stubGlobal('crypto', { subtle: { digest: async () => new Uint8Array(32).buffer } }));
+// Native materials use Web Crypto for their IDs. Keep its full API and verify the actual download fixture.
+const fixtureHash = createHash('sha256').update(new Uint8Array(0)).digest('hex');
+beforeEach(() => vi.stubGlobal('crypto', webcrypto));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function fixture(kind: 'plain' | 'morph' | 'shared' | 'quantized' | 'interleaved' = 'plain', slot = 'hat') {
@@ -33,9 +36,9 @@ function fixture(kind: 'plain' | 'morph' | 'shared' | 'quantized' | 'interleaved
     instance.bind(mesh.skeleton, new Matrix4()); instance.position.x = 1; source.add(instance);
     associations.set(instance, { meshes: 0, primitives: 0 });
   }
-  vi.spyOn(GLTFLoader.prototype, 'parseAsync').mockResolvedValue({ scene: source, scenes: [source], parser: { associations } } as unknown as GLTF);
+  vi.spyOn(GrainModelLoader.prototype, 'parseAsync').mockResolvedValue({ scene: source, scenes: [source], parser: { associations } } as unknown as GLTF);
   const wardrobe = new NativeWardrobe(body, new Map([[skin, '0:0']]));
-  const equip = () => wardrobe.equip([{ id: `${slot}-v1`, slot, url: `/${slot}.glb`, sha256: '0'.repeat(64) }]);
+  const equip = () => wardrobe.equip([{ id: `${slot}-v1`, slot, url: `/${slot}.glb`, sha256: fixtureHash }]);
   const dispose = () => { wardrobe.dispose(); skin.geometry.dispose(); skin.material.dispose(); skin.skeleton.dispose(); };
   return { wardrobe, mesh, geometry, originalDispose, originalMatrix, originalBind, originalInverse, bone, skin, equip, dispose, associations };
 }

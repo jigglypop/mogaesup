@@ -9,8 +9,8 @@
  */
 
 import { gearAtan, gearAtan2, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
-import { Color } from 'thousand/three';
-import type { BufferGeometry } from 'thousand/three';
+import { Color } from 'thousand/scene';
+import type { BufferGeometry } from 'thousand/scene';
 
 import type { DecorFlag, DecorItem, Terrain, TerrainBlock, TerrainCell } from '../../api/types';
 import {
@@ -18,7 +18,7 @@ import {
   INST_FLAG_INST_COLOR,
   INST_FLAG_ROTATED,
   INST_FLAG_SCALED,
-  buildMortonBlas,
+  createEmptyTextureAtlas,
   buildMortonBlasFromVertexColored,
   compactStaticBlas,
   packCustomBlasBuffers,
@@ -29,14 +29,7 @@ import {
   type TlasInstanceDesc,
 } from 'thousand/eye';
 import type { CeOpticsWorldEngine, CustomWorldSceneInput } from 'thousand/eye';
-import {
-  ATLAS_HEADER_U32,
-  GLTF_POS_Q10,
-  createEmptyTextureAtlas,
-  loadGltfUrl,
-  type ParsedGltfAsset,
-  type PackedTextureAtlas,
-} from 'thousand/eye';
+import { buildings, collectBuilding, HOUSE_ROW, takeHouseRows, type BuildingGroup } from '../../grain/rewind/buildingLayout';
 import { POS_SCALE, UNIT_Q14, type BlasEntry } from 'thousand/eye';
 import type { ChristmasTree } from '../christmas';
 import { bridgeSpan } from '../village';
@@ -163,13 +156,13 @@ export function syncDecorGrass(engine: Pick<CeOpticsWorldEngine, 'setDynamicInst
 export interface BuiltMogaesupScene {
   readonly scene: CustomWorldSceneInput;
   readonly grass: readonly DecorGrass[];
+  readonly crowns?: readonly (Omit<DecorGrass, 'plant'> & {readonly sprig?: boolean})[];
   readonly petInstIdx: number;
   readonly petBasePos: [number, number, number];
   readonly guardianInstIdx: number;
   readonly guardianDogId: string | null;
   readonly guardianPos: [number, number, number];
   readonly guardianFacing: number;
-  readonly activePetUrl: string | null;
   readonly blasList: PackedMortonBlas[];
   readonly instances: TlasInstanceDesc[];
   readonly stats: {
@@ -479,6 +472,7 @@ interface TriAccumulator {
   norm: Float32Array;
   vcol: Uint32Array;
   mat: Uint8Array;
+  hasBuilding?: boolean;
   count: number;
   cap: number;
 }
@@ -518,6 +512,7 @@ function appendBuiltMeshTriangles(
   terrainCells: Map<string, TriAccumulator>,
   solidCells: Map<string, TriAccumulator>,
   forceSingleCell: boolean,
+  building?: true | readonly [number, number],
 ): void {
   const geom: BufferGeometry = mesh.geometry;
   const posAttr = geom.getAttribute('position');
@@ -608,6 +603,10 @@ function appendBuiltMeshTriangles(
       const p = packLinearRgbToSrgb8(0.8, 0.8, 0.8, extra8) >>> 0;
       acc.vcol[vo] = p; acc.vcol[vo + 1] = p; acc.vcol[vo + 2] = p;
     }
+    if (building && (building === true || t >= building[0] && t < building[1])) {
+      finalMat |= HOUSE_ROW;
+      acc.hasBuilding = true;
+    }
     acc.mat[ti] = finalMat;
     acc.count = ti + 1;
   }
@@ -615,7 +614,7 @@ function appendBuiltMeshTriangles(
 
 function buildBlasFromAcc(acc: TriAccumulator): PackedMortonBlas {
   const n = acc.count;
-  return buildMortonBlasFromVertexColored(
+  const mesh = buildMortonBlasFromVertexColored(
     acc.pos.subarray(0, n * 9),
     acc.norm.subarray(0, n * 9),
     acc.vcol.subarray(0, n * 3),
@@ -623,6 +622,8 @@ function buildBlasFromAcc(acc: TriAccumulator): PackedMortonBlas {
     n,
     true,
   );
+  if (acc.hasBuilding) takeHouseRows(mesh);
+  return mesh;
 }
 
 function packBuildToSingleBlas(build: Build, isTerrain: boolean): PackedMortonBlas {
@@ -858,8 +859,10 @@ function putBounded<T>(map: Map<string, T>, key: string, val: T): void {
   map.set(key, val);
 }
 
+type ChunkPart = { build: Build; at: V3; building?: true | Map<BuiltMesh, readonly [number, number]> };
+
 function compileBuildToChunks(
-  builds: readonly { build: Build; at: V3 }[],
+  builds: readonly ChunkPart[],
   terrainCellM: number,
   solidCellM: number,
   maxFoliagePuffs: number,
@@ -894,7 +897,7 @@ function compileBuildToChunks(
   const puffBoost = puffStride > 1 ? Math.min(1.42, gearSqrt(puffStride) * 1.02) : 1.0;
   const detailStride = totalDetails > maxDetailSprigs ? Math.ceil(totalDetails / maxDetailSprigs) : 1;
 
-  for (const { build, at } of builds) {
+  for (const { build, at, building } of builds) {
     for (const mesh of build.meshes) {
       const isTerr = classifyMeshLook(mesh.look).matId === WMAT_MOGAESUP_TERRAIN;
       appendBuiltMeshTriangles(
@@ -904,6 +907,7 @@ function compileBuildToChunks(
         terrainCells,
         solidCells,
         forceSingleCell || isTerr,
+        building === true ? true : building?.get(mesh),
       );
     }
     if (build.sprigs.length > 0) {
@@ -926,11 +930,11 @@ function compileBuildToChunks(
   return { terrainBlases, solidBlases, sprigs };
 }
 
-function addRoofDetail(parts: { build: Build; at: V3 }[], profile: NonNullable<StageHome['profile']>, at: V3): void {
+function addRoofDetail(parts: ChunkPart[], profile: NonNullable<StageHome['profile']>, at: V3): void {
   const detail = new Builder(0x4814);
   drawWorldGableCourses(detail, profile.house);
   const build = detail.finish();
-  if (build.meshes.length) parts.push({ build, at });
+  if (build.meshes.length) parts.push({ build, at, building: true });
 }
 
 function getNeighbourTemplate(home: StageHome): CachedChunkedBuild {
@@ -940,13 +944,14 @@ function getNeighbourTemplate(home: StageHome): CachedChunkedBuild {
 
   setHeadlessBuildMode(true);
   try {
+    const houseRows = new Map<BuiltMesh, readonly [number, number]>();
     const build = home.place === 'harbor'
       ? buildHarbor(false)
       : home.profile
-        ? buildHome(home.profile.house, false, 'neighbour')
+        ? buildHome(home.profile.house, false, 'neighbour', houseRows)
         : buildLot(false, 'neighbour');
     fillCrownInteriors(build);
-    const parts: { build: Build; at: V3 }[] = [{ build, at: [0, 0, 0] }];
+    const parts: ChunkPart[] = [{ build, at: [0, 0, 0], building: houseRows }];
     if (home.profile && home.place !== 'harbor') addRoofDetail(parts, home.profile, HOUSE);
     const compiled = compileBuildToChunks(parts, 32, 32, 32, 6, true);
     putBounded(neighbourCache, key, compiled);
@@ -997,10 +1002,10 @@ function getHomeEstateCompiled(
       paint: lawn,
       house: () => buildHouse(house, true),
     });
-    const builtParts: { build: Build; at: V3 }[] = parts.map((p) => {
+    const builtParts: ChunkPart[] = parts.map((p) => {
       const build = p.make();
       if (useWorldTrees(terrain) && ['paths', 'day', 'month', 'hour', 'year'].includes(p.key)) fillCrownInteriors(build);
-      return { build, at: p.at };
+      return { build, at: p.at, ...(p.key === 'house' ? { building: true as const } : {}) };
     });
 
     addRoofDetail(builtParts, home.profile, [estate.house.at[0], 0, estate.house.at[1]]);
@@ -1066,7 +1071,7 @@ function computeWorldSphere(blas: BlasEntry, inst: TlasInstanceDesc): [number, n
   return [wcx | 0, wcy | 0, wcz | 0, rad | 0];
 }
 
-function buildMeshletsForInstances(
+export function buildMeshletsForInstances(
   blases: readonly BlasEntry[],
   instances: readonly TlasInstanceDesc[],
 ): { readonly meshletWords: Int32Array; readonly meshletCount: number } {
@@ -1112,6 +1117,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
   const t0 = performance.now();
   const blasList: PackedMortonBlas[] = [];
   const instances: TlasInstanceDesc[] = [];
+  const houses: BuildingGroup[] = [];
   let nextInstId = 1;
 
   // 0..7: 8 shared GPU-instanced procedural sprig BLASes (ZERO CPU baking!)
@@ -1141,11 +1147,17 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
         colorPack: s.colorPack,
         outNormPack: s.outNormPack,
       });
+      // Deciduous crowns already own individual leaf sprays. Track the original
+      // TLAS slot so a detached spray can return to its own branch on seek.
+      if (s.ty >= 1536 && (s.kind === 'leaf' || s.kind === 'needle' || s.kind === 'puff')) {
+        crowns.push({index:instances.length-1,pose:instances[instances.length-1]!,hidden:false,sprig:true});
+      }
     }
   };
 
   const habitatIds = new Map<ReturnType<typeof habitatModel>, number>();
   const grass: DecorGrass[] = [];
+  const crowns: (Omit<DecorGrass, 'plant'> & {readonly sprig?: boolean})[] = [];
   const items = input.decorItems ?? [];
   const pushHabitat = (plants: readonly HabitatInstance[] | undefined, originX: number, originZ: number) => {
     if (!plants?.length) return;
@@ -1175,6 +1187,8 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       if (plant.form === 'grass') {
         hidden = coveredByDecor(plant.x, plant.z, plant.scale * 0.7, items);
         grass.push({ index: instances.length, plant, pose, hidden });
+      } else if (plant.form === 'fir' || plant.form === 'pine') {
+        crowns.push({index:instances.length,pose,hidden:false});
       }
       instances.push(hidden ? { ...pose, ty: HIDDEN_GRASS_Y } : pose);
     }
@@ -1234,6 +1248,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
         flags: 0,
       });
     }
+    collectBuilding(houses, home0.id, true, 0, instances, blasList);
     pushSprigs(compiled.sprigs, home0.x, home0.z);
     pushHabitat(compiled.habitat, hx, hz);
   }
@@ -1304,6 +1319,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     }
     const nx = Math.round(nb.x * POS_SCALE) | 0;
     const nz = Math.round(nb.z * POS_SCALE) | 0;
+    const firstSlot = instances.length;
     for (const bid of ids.tIds) {
       instances.push({
         instanceId: nextInstId++,
@@ -1324,6 +1340,7 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
         flags: 0,
       });
     }
+    collectBuilding(houses, nb.id, false, firstSlot, instances, blasList);
     pushSprigs(tmpl.sprigs, nb.x, nb.z);
   }
 
@@ -1488,16 +1505,16 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
     label: `mogaesup:${home0?.id ?? 'village'}`,
   };
 
+  buildings.set(scene, houses);
   return {
     scene,
-    grass,
+    grass, crowns,
     petInstIdx,
     petBasePos,
     guardianInstIdx,
     guardianDogId,
     guardianPos,
     guardianFacing,
-    activePetUrl: input.activePet?.modelUrl ?? null,
     blasList,
     instances,
     stats: {
@@ -1505,124 +1522,5 @@ export function buildMogaesupIslandScene(input: MogaesupSceneInput): BuiltMogaes
       totalInstances: instances.length,
       buildMs,
     },
-  };
-}
-
-// ============================================================================
-// Async 0-Float GLB Upgrade for Real Guardian (`02.glb`) & Pet (`golden-retriever.glb`)
-// ============================================================================
-
-const glbCache = new Map<string, Promise<ParsedGltfAsset | null>>();
-
-function loadGlbCached(url: string, normalizeRadiusM: number): Promise<ParsedGltfAsset | null> {
-  const key = `${url}|${normalizeRadiusM}`;
-  let p = glbCache.get(key);
-  if (!p) {
-    p = loadGltfUrl(url, { fixedScale: GLTF_POS_Q10, normalizeRadiusM }).catch(() => null);
-    glbCache.set(key, p);
-  }
-  return p;
-}
-
-function mergeTwoAtlases(a: PackedTextureAtlas | null, b: PackedTextureAtlas | null): {
-  atlas: PackedTextureAtlas;
-  tileA: number;
-  tileB: number;
-} {
-  const tiles: { srcWords: Uint32Array; srcOff: number; w: number; h: number; flags: number }[] = [];
-  let tileA = -1;
-  let tileB = -1;
-  if (a && a.texCount > 0 && a.tiles[0]) {
-    const t = a.tiles[0];
-    tileA = tiles.length;
-    tiles.push({ srcWords: a.words, srcOff: t.offsetU32, w: t.width, h: t.height, flags: t.flags });
-  }
-  if (b && b.texCount > 0 && b.tiles[0]) {
-    const t = b.tiles[0];
-    tileB = tiles.length;
-    tiles.push({ srcWords: b.words, srcOff: t.offsetU32, w: t.width, h: t.height, flags: t.flags });
-  }
-  if (tiles.length === 0) return { atlas: createEmptyTextureAtlas(), tileA: -1, tileB: -1 };
-
-  let totalTexels = 0;
-  for (const t of tiles) totalTexels += t.w * t.h;
-  const words = new Uint32Array(ATLAS_HEADER_U32 + Math.max(4, totalTexels));
-  const meta: { texId: number; offsetU32: number; width: number; height: number; flags: number; name: string }[] = [];
-  let cursor = ATLAS_HEADER_U32;
-  for (let i = 0; i < tiles.length; i += 1) {
-    const t = tiles[i]!;
-    const count = t.w * t.h;
-    words[i * 4] = cursor;
-    words[i * 4 + 1] = t.w;
-    words[i * 4 + 2] = t.h;
-    words[i * 4 + 3] = t.flags;
-    words.set(t.srcWords.subarray(t.srcOff, t.srcOff + count), cursor);
-    meta.push({ texId: i, offsetU32: cursor, width: t.w, height: t.h, flags: t.flags, name: `dog_${i}` });
-    cursor += count;
-  }
-  return {
-    atlas: { words, tiles: meta, texCount: tiles.length, byteLength: words.byteLength, decodeTimeMs: 0 },
-    tileA,
-    tileB,
-  };
-}
-
-/**
- * Asynchronously loads the real `.glb` dog models via `ce-optics`'s native 0-Float glTF parser
- * and swaps them into the compiled island scene with embedded textures in `TEX_ATLAS`.
- */
-export async function upgradeMogaesupSceneWithDogs(built: BuiltMogaesupScene): Promise<CustomWorldSceneInput | null> {
-  const gUrl = built.guardianInstIdx >= 0 && built.guardianDogId ? `/gltf/guardians/${built.guardianDogId}.glb` : null;
-  const pUrl = built.petInstIdx >= 0 && built.activePetUrl ? built.activePetUrl : null;
-  if (!gUrl && !pUrl) return null;
-
-  const [gAsset, pAsset] = await Promise.all([
-    gUrl ? loadGlbCached(gUrl, 0.56) : Promise.resolve(null),
-    pUrl ? loadGlbCached(pUrl, 0.52) : Promise.resolve(null),
-  ]);
-  const gMesh = gAsset?.meshes[0] ?? null;
-  const pMesh = pAsset?.meshes[0] ?? null;
-  if (!gMesh && !pMesh) return null;
-
-  const { atlas, tileA, tileB } = mergeTwoAtlases(gAsset?.atlas ?? null, pAsset?.atlas ?? null);
-  const nextBlasList = [...built.blasList];
-  const nextInstances = [...built.instances];
-
-  if (gMesh && built.guardianInstIdx >= 0) {
-    const matId = tileA >= 0 ? 16 + tileA : WMAT_MOGAESUP_MATTE;
-    const gBlas = buildMortonBlas(gMesh, () => matId);
-    const oldInst = nextInstances[built.guardianInstIdx]!;
-    const liftY = Math.max(0, -gBlas.localAabb.minY);
-    nextBlasList[oldInst.blasId] = gBlas;
-    nextInstances[built.guardianInstIdx] = {
-      ...oldInst,
-      matId,
-      ty: (oldInst.ty + liftY) | 0,
-      scaleQ10: POS_SCALE,
-    };
-  }
-  if (pMesh && built.petInstIdx >= 0) {
-    const matId = tileB >= 0 ? 16 + tileB : WMAT_MOGAESUP_MATTE;
-    const pBlas = buildMortonBlas(pMesh, () => matId);
-    const oldInst = nextInstances[built.petInstIdx]!;
-    const liftY = Math.max(0, -pBlas.localAabb.minY);
-    nextBlasList[oldInst.blasId] = pBlas;
-    nextInstances[built.petInstIdx] = {
-      ...oldInst,
-      matId,
-      ty: (oldInst.ty + liftY) | 0,
-      scaleQ10: POS_SCALE,
-    };
-  }
-
-  const blasBuffers = packCustomBlasBuffers(nextBlasList.map(compactStaticBlas));
-  const { meshletWords, meshletCount } = buildMeshletsForInstances(blasBuffers.blases, nextInstances);
-  return {
-    ...built.scene,
-    blasBuffers,
-    instances: nextInstances,
-    meshletWords,
-    meshletCount,
-    atlas,
   };
 }

@@ -5,10 +5,12 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import react from '@vitejs/plugin-react';
+import MagicString from 'magic-string';
 import { defineConfig } from 'vite';
 
 import { gaesupAssets } from './vite/gaesupAssets.ts';
 import { studioScope } from './vite/studio.ts';
+import { islandResize } from './vite/resize.ts';
 import { unloadedWasm } from './vite/unloadedWasm.ts';
 
 /** The Rust server (`server/`), which also upgrades `/api/rooms/*` to WebSocket. */
@@ -33,7 +35,22 @@ function sajuCode(): string {
 }
 
 export default defineConfig(({ mode }) => ({
-  plugins: [react(), gaesupAssets(), unloadedWasm()],
+  optimizeDeps:{exclude:['thousand']},
+  plugins: [react(), gaesupAssets(), unloadedWasm(), islandResize(), {
+    name:'thousand-fixed-water-clock',
+    enforce:'pre',
+    transform(source,id) {
+      if(!id.replaceAll('\\','/').endsWith('/thousand/dist/shared-world.js'))return;
+      // SDK 0.1.0 fills WorldUniform lane 3 with elapsed milliseconds. Only this
+      // island overrides the optical clock. Keep the vendor package immutable.
+      const line='N[2] = this.frameIndex, N[3] = i;';
+      if(source.split(line).length!==2) this.error('Review Thousand WorldUniform layout');
+      const edit = new MagicString(source);
+        const offset = source.indexOf(line);
+        edit.overwrite(offset, offset + line.length, 'N[2] = this.frameIndex, N[3] = this.islandWaterClock?.() ?? i;');
+        return { code: edit.toString(), map: edit.generateMap({ hires: true, source: id, includeContent: true }) };
+    },
+  }],
   css: { postcss: { plugins: [studioScope()] } },
   define: {
     'process.env.NODE_ENV': JSON.stringify(mode === 'production' ? 'production' : 'development'),

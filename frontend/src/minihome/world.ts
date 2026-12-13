@@ -1,4 +1,4 @@
-import { createBuildingPlugin, createGaesupRuntime, type GaesupRuntime, type SaveAdapter } from 'gaesup-world';
+import { createBuildingPlugin, createGaesupRuntime, type GaesupRuntime, type SaveAdapter } from '../grain/runtime';
 
 import { templateOf } from './islands';
 import { islandBinding, type IslandStore } from './islands/domain';

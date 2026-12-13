@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { useFrame, useThree } from '@react-three/fiber';
-import { BoxGeometry, Color, CylinderGeometry, Matrix4, MeshStandardMaterial, Quaternion, Vector3, type InstancedMesh } from 'three';
+import { useFrame, useThree } from '../../grain/host';
+import { BoxGeometry, Color, CylinderGeometry, Matrix4, MeshStandardMaterial, Quaternion, Vector3, type InstancedMesh } from '../../grain/scene';
 
 import { CORD, PLAQUE, PLAQUES, plaqueSpot } from './guestboard';
 import { wind } from './sprigs';

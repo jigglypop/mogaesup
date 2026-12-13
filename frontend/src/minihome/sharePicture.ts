@@ -1,4 +1,4 @@
-import { addAfterEffect, invalidate } from '@react-three/fiber';
+import { addAfterEffect, invalidate } from '../grain/host';
 
 import { decodePhoto, photoCropPixels, type PhotoCrop } from '../character/photo-preparation';
 

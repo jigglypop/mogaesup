@@ -1,13 +1,13 @@
 import { act, useState } from 'react';
-import type { RapierRigidBody } from '@react-three/rapier';
-import type { Group } from 'three';
+import type { RapierRigidBody } from '../../grain/bodies';
+import type { Group } from '../../grain/scene';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { multiplayer, avatars, ticket } = vi.hoisted(() => ({
   multiplayer: vi.fn(), avatars: vi.fn((_props: object) => null), ticket: vi.fn(),
 }));
-vi.mock('gaesup-world', async (original) => ({
-  ...await original<typeof import('gaesup-world')>(),
+vi.mock('../../grain/runtime', async (original) => ({
+  ...await original<typeof import('../../grain/runtime')>(),
   useMultiplayer: multiplayer,
   RemotePlayers: avatars,
 }));
@@ -18,7 +18,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { RealtimeTicket, User } from '../../api/types';
 import { mount, type } from '../../__tests__/mount';
 import { onSessionDoubt } from '../../auth/sessionWork';
-import { useUIConfigStore } from 'gaesup-world';
+import { useUIConfigStore } from '../../grain/runtime';
 
 import { balloonTtl, PERSON_COLORS } from '../balloons/designs';
 import { ChatBar, LiveAvatars, LiveRoom } from '../live';

@@ -5,7 +5,7 @@ import '../../pets/flypet/flypet.css';
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
-import { useFrame } from '@react-three/fiber';
+import { useFrame } from '../../grain/host';
 import {
   BoxGeometry,
   CanvasTexture,
@@ -22,8 +22,8 @@ import {
   Sprite,
   SpriteMaterial,
   Vector3,
-} from 'three';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+} from '../../grain/scene';
+import { clone as cloneSkinned } from '../../grain/animation';
 
 import {
   ACTION,
@@ -542,7 +542,7 @@ function Plant({ species, wateredDays, wateredToday }: { species: PlantSpecies; 
   });
 
   return (
-    <group position={PLANT_SPOT} userData={MOVING}>
+    <group position={PLANT_SPOT} userData={{...MOVING,seamId:'plant'}}>
       <group ref={root}>
         <Built build={build} origin={PLANT_SPOT} />
       </group>
@@ -608,7 +608,7 @@ function FoodBowl({
   return (
     <group
       position={spot}
-      userData={MOVING}
+      userData={{...MOVING,seamId:'bowl'}}
       onClick={
         onToggle
           ? (event) => {
@@ -745,7 +745,7 @@ function IslandBall({
   return (
     <group
       ref={posGroup}
-      userData={BALL_CONTROL}
+      userData={{...BALL_CONTROL, seamId:'island-ball'}}
       onClick={(event) => {
         event.stopPropagation();
         const ball = ballRef.current;
@@ -923,7 +923,7 @@ function ShallowWaterCove({
   });
 
   return (
-    <group position={[WATER_ZONE.x, 0, WATER_ZONE.z]} userData={MOVING}>
+    <group position={[WATER_ZONE.x, 0, WATER_ZONE.z]} userData={{...MOVING,seamId:'fluid:'+WATER_ZONE.id}}>
       <Built build={build} origin={[WATER_ZONE.x, 0, WATER_ZONE.z]} />
       {[0, 1, 2].map((idx) => (
         <mesh
@@ -1296,7 +1296,7 @@ const YardPlaygroundItems = memo(function YardPlaygroundItems({
                 outerRefs.current.delete(spec.id);
               }
             }}
-            userData={spec.kind === 'ball' ? BALL_CONTROL : MOVING}
+            userData={{...(spec.kind === 'ball' ? BALL_CONTROL : MOVING),seamId:spec.id}}
             onClick={(event) => {
               event.stopPropagation();
               const body = bodiesRef.current.get(spec.id);
@@ -2799,7 +2799,7 @@ function RoamingPet({
 
   return (
     <>
-      <group ref={holder} userData={MOVING}>
+      <group ref={holder} userData={{...MOVING,seamId:pet.id}}>
         <group ref={body}>
           {isBird ? (
             <BirdModel

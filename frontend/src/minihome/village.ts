@@ -1,4 +1,4 @@
-import type { BuildingSerializedState } from 'gaesup-world/building';
+import type { BuildingSerializedState } from '../grain/building';
 
 import { forest } from './islands/forest';
 import { SPAWN } from './islands/kit';

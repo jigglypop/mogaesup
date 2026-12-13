@@ -1,11 +1,10 @@
 // A bird drawn from its model file and moved through the bird rig (`birdRig.ts`): each frame the pose the species'
 // solver wrote (`poseRef`) is put on the model's own joints. It is placed, turned and lifted by the group round it.
-import { useFrame } from '@react-three/fiber';
+import { useFrame } from '../../grain/host';
 import { useEffect, useState, type RefObject } from 'react';
-import type { Object3D } from 'three';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import type { Object3D } from '../../grain/scene';
+import { GrainModelLoader } from '../../grain/model';
+import { clone as cloneSkinned } from '../../grain/animation';
 
 import { adaptBirdRig, applyPhenotypeToBirdRig, type BirdRig } from './birdRig';
 import type { PetPhenotype } from './flypetClient';
@@ -13,8 +12,7 @@ import type { SpeciesDefinition } from './speciesRegistry';
 import type { SpeciesPose } from './speciesRig';
 
 const loadModel = (url: string): Promise<Object3D> =>
-  new GLTFLoader()
-    .setMeshoptDecoder(MeshoptDecoder)
+  new GrainModelLoader()
     .loadAsync(url)
     .then((gltf) => gltf.scene);
 

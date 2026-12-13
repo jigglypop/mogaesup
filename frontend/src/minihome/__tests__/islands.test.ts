@@ -7,7 +7,7 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { BUILDING_TILE_PRESETS, type BuildingSerializedState, type PlacedObject, type TileConfig, type WallConfig } from 'gaesup-world/building';
+import { BUILDING_TILE_PRESETS, type BuildingSerializedState, type PlacedObject, type TileConfig, type WallConfig } from '../../grain/building';
 
 import { shoreWalls } from '../coast';
 import { islandFloors } from '../edit/catalog';
@@ -20,7 +20,7 @@ import type { IslandTemplate } from '../islands/types';
 import type { Resident } from '../residents';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const engine = resolve(dirname(fileURLToPath(import.meta.resolve('gaesup-world'))), '../public');
+const engine = resolve(frontend, '../.data/gaesup-assets');
 /** Where a model URL is served from: the app's public folder, or the engine's (Vite serves both). */
 const fileOf = (url: string) => {
   const path = url.replace(/^\//, '');

@@ -2,11 +2,11 @@ import './balloons.css';
 
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 
-import { context as canvasContext, useFrame, useThree } from '@react-three/fiber';
-import type { RapierRigidBody } from '@react-three/rapier';
-import { Vector3 } from 'three';
+import { context as canvasContext, useFrame, useThree } from '../../grain/host';
+import type { RapierRigidBody } from '../../grain/bodies';
+import { Vector3 } from '../../grain/scene';
 
-import type { PlayerState } from 'gaesup-world';
+import type { PlayerState } from '../../grain/runtime';
 
 import { createBalloonBoard, designOfSpeaker, type BalloonBoard, type Point } from './board';
 import { createBalloonDom } from './dom';

@@ -1,11 +1,9 @@
-// `F:\mogaesup` 물리 엔진 런타임 스위치(`?physics=cce` 기본, `?physics=rapier` 대조) 및
-// Zero-Copy `SharedRenderBuffer` → Three.js / WebGPU `InstancedMesh` 직접 동기화 브릿지.
-
-import type { InstancedMesh } from 'three';
+// The island always uses the packaged Thousand-Hand solver.
+import type { InstancedMesh } from 'thousand/scene';
 
 import { init as initCceWasm, simd128Enabled, type Vec3 } from 'thousand/hand';
 import {
-  CcePhysicsAdapter,
+  ThousandHandAdapter,
   createPhysicsWorld,
   selectPhysicsBackend,
   type CharacterMoveResult,
@@ -19,39 +17,28 @@ export interface BootedPhysicsWorld {
   readonly backend: PhysicsBackendKind;
   readonly simd128: boolean;
   readonly world: IPhysicsWorld;
-  readonly cceAdapter: CcePhysicsAdapter | null;
+  readonly cceAdapter: ThousandHandAdapter | null;
 }
 
-/** URL 쿼리(`?physics=cce` | `?physics=rapier`) 및 빌드 플래그(`VITE_PHYSICS_CCE_ONLY`)로 물리 백엔드를 결정한다. 기본값은 `cce`. */
-export function resolvePhysicsBackend(search?: string): PhysicsBackendKind {
-  if (import.meta.env.VITE_PHYSICS_CCE_ONLY === '1') return 'cce';
-  return selectPhysicsBackend(search);
-}
+export const resolvePhysicsBackend = selectPhysicsBackend;
 
-/** 선택된 백엔드만 초기화해 `IPhysicsWorld` 인스턴스를 생성한다. */
 export async function bootPhysicsWorld(
   backend: PhysicsBackendKind = resolvePhysicsBackend(),
   gravity: Vec3 = { x: 0, y: -9.81, z: 0 },
 ): Promise<BootedPhysicsWorld> {
-  if (backend === 'rapier' && import.meta.env.VITE_PHYSICS_CCE_ONLY !== '1') {
-    const rapier = await import('@dimforge/rapier3d-compat');
-    await rapier.init();
-    const world = createPhysicsWorld('rapier', gravity, rapier);
-    return { backend: 'rapier', simd128: false, world, cceAdapter: null };
-  }
   await initCceWasm();
-  const world = createPhysicsWorld('cce', gravity);
+  const world = createPhysicsWorld(backend, gravity);
   return {
-    backend: 'cce',
+    backend: world.backend,
     simd128: simd128Enabled(),
     world,
-    cceAdapter: world instanceof CcePhysicsAdapter ? world : null,
+    cceAdapter: world instanceof ThousandHandAdapter ? world : null,
   };
 }
 
 /**
  * Zero-Copy `SharedRenderBuffer`(`Float32Array`, stride 8: `[px,py,pz,qx,qy,qz,qw,flags]`)를
- * Three.js / WebGPU `InstancedMesh.instanceMatrix.array` 에 직접 4×4 행렬로 기록한다.
+ * Thousand-Eye `InstancedMesh.instanceMatrix` 에 직접 4×4 행렬로 기록한다.
  * 프레임당 JS 임시 객체(`Vector3`, `Quaternion`, `Matrix4`) 할당이 0건이다.
  */
 export function syncInstancedMeshZeroCopy(
@@ -60,7 +47,7 @@ export function syncInstancedMeshZeroCopy(
   scales: Float32Array,
   mesh: InstancedMesh,
 ): number {
-  const out = mesh.instanceMatrix.array as Float32Array;
+  const out = mesh.instanceMatrix;
   const count = rawBodyIds.length;
   const viewLen = view.length;
   for (let i = 0; i < count; i += 1) {
@@ -110,12 +97,12 @@ export function syncInstancedMeshZeroCopy(
     out[m + 14] = pz;
     out[m + 15] = 1;
   }
-  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceMatrixNeedsUpdate = true;
   return count;
 }
 
 /**
- * 대조군(`?physics=rapier`) `InstancedMesh` 동기화: `IPhysicsWorld.getBodyPose` 를 읽어 동일한 행렬 배열에 기록한다.
+ * `InstancedMesh` 동기화: `IPhysicsWorld.getBodyPose` 를 읽어 동일한 행렬 배열에 기록한다.
  */
 export function syncInstancedMeshFromWorld(
   world: IPhysicsWorld,
@@ -123,7 +110,7 @@ export function syncInstancedMeshFromWorld(
   scales: Float32Array,
   mesh: InstancedMesh,
 ): number {
-  const out = mesh.instanceMatrix.array as Float32Array;
+  const out = mesh.instanceMatrix;
   const count = handles.length;
   for (let i = 0; i < count; i += 1) {
     const pose = world.getBodyPose(handles[i]!);
@@ -170,6 +157,6 @@ export function syncInstancedMeshFromWorld(
     out[m + 14] = pz;
     out[m + 15] = 1;
   }
-  mesh.instanceMatrix.needsUpdate = true;
+  mesh.instanceMatrixNeedsUpdate = true;
   return count;
 }

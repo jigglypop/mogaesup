@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, Vector3, type Camera } from 'three';
+import { BufferAttribute, BufferGeometry, Vector3, type Camera } from '../../../grain/scene';
 
 import { WATER_LEVEL } from '../mood';
 

@@ -1,4 +1,4 @@
-import { useCurrentInteraction, useInteractablesStoreApi, useInteractionKey } from 'gaesup-world';
+import { useCurrentInteraction, useInteractablesStoreApi, useInteractionKey } from '../grain/runtime';
 
 /** What the player can use nearby, by its key or a tap; both run the same activation. Mount it inside the world. */
 export function InteractButton() {

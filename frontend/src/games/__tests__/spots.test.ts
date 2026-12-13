@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { BuildingSerializedState, PlacedObject } from 'gaesup-world/building';
+import type { BuildingSerializedState, PlacedObject } from '../../grain/building';
 
 import { footprintsOverlap, objectFootprint, type XZ } from '../../minihome/edit/layout';
 import { at, createVillage } from '../../minihome/village';

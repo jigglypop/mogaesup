@@ -180,6 +180,8 @@ describe('섬 화면', () => {
       </MemoryRouter>,
     );
     await settle();
+    // ZiweiPanel is lazy. Timer turns alone don't guarantee its module has resolved.
+    if (path.includes('view=ziwei')) await act(async () => { await vi.dynamicImportSettled(); });
     return mounted;
   };
   const where = (container: HTMLElement) => container.querySelector('output')!.textContent;

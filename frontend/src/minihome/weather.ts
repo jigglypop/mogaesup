@@ -1,5 +1,5 @@
-import type { WeatherKind } from 'gaesup-world';
-import type { BuildingClimate, BuildingWeatherEffect } from 'gaesup-world/building';
+import type { WeatherKind } from '../grain/runtime';
+import type { BuildingClimate, BuildingWeatherEffect } from '../grain/building';
 
 import type { IconName } from '../ui/icons';
 

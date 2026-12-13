@@ -5,14 +5,15 @@ import {
   ConeGeometry,
   CylinderGeometry,
   MeshStandardMaterial,
+  Matrix4,
   Quaternion,
   SphereGeometry,
   TorusGeometry,
   Vector3,
   type Mesh,
-} from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+} from '../../grain/scene';
+import { RoundedBoxGeometry } from '../../grain/geometry';
+import { mergeGeometries } from '../../grain/geometry';
 
 /** A kart's booster flame and water bubble, shown while the server's times (or the page's own boost) say so. */
 export type KartRefs = { flame: RefObject<Mesh | null>; bubble: RefObject<Mesh | null> };
@@ -46,8 +47,9 @@ function rod(from: Point, to: Point, radius: number): BufferGeometry {
   const end = new Vector3(...to);
   const direction = end.clone().sub(start);
   const geometry = new CylinderGeometry(radius, radius, direction.length(), 8, 1);
-  geometry.applyQuaternion(new Quaternion().setFromUnitVectors(UP, direction.normalize()));
-  return geometry.translate(...start.add(end).multiplyScalar(0.5).toArray());
+  geometry.applyMatrix4(new Matrix4().makeRotationFromQuaternion(new Quaternion().setFromUnitVectors(UP, direction.normalize())));
+  const center = start.add(end).multiplyScalar(.5);
+  return geometry.translate(center.x, center.y, center.z);
 }
 
 /** One static mesh per material. All racers share these buffers; the wheels are not a draw call each. */

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount } from '../../__tests__/mount';
 import { WorldKeyboard } from '../WorldKeyboard';
 
-vi.mock('gaesup-world', () => ({ useWorldLoadProgress: () => ({ stage: 'ready' }) }));
+vi.mock('../../grain/runtime', () => ({ useWorldLoadProgress: () => ({ stage: 'ready' }) }));
 
 describe('아무것도 고르지 않았을 때 누른 이동 키', () => {
   let canvas: HTMLCanvasElement;

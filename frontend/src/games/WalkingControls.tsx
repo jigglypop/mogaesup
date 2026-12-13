@@ -2,7 +2,7 @@ import './walking-controls.css';
 
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { useWorldInputScope } from 'gaesup-world';
+import { useWorldInputScope } from '../grain/runtime';
 
 type Direction = 'forward' | 'backward' | 'leftward' | 'rightward';
 type Held = Readonly<Record<Direction, boolean>>;

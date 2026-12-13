@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
-import { useFrame, useThree } from '@react-three/fiber';
-import { BufferAttribute, BufferGeometry, ConeGeometry, DataTexture, DoubleSide, DynamicDrawUsage, LinearFilter, LinearMipmapLinearFilter, LineBasicMaterial, MeshStandardMaterial, RGBAFormat, SRGBColorSpace, type Group } from 'three';
+import { useFrame, useThree } from '../../grain/host';
+import { BufferAttribute, BufferGeometry, ConeGeometry, DataTexture, DoubleSide, DynamicDrawUsage, LinearFilter, LinearMipmapLinearFilter, LineBasicMaterial, MeshStandardMaterial, RGBAFormat, SRGBColorSpace, type Group } from '../../grain/scene';
 
 import { ELEMENTS, type Element } from '../elements';
 import { Built } from './Built';
@@ -98,7 +98,7 @@ function Bunting({ colors }: { colors: readonly string[] }) {
     thread.boundingSphere = made.geometry.boundingSphere;
     return { ...made, color, thread };
   }, []);
-  const material = useMemo(() => new MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.84 }), []);
+  const material = useMemo(() => Object.assign(new MeshStandardMaterial({ side: DoubleSide, roughness: 0.84 }), { vertexColors: true }), []);
   const line = useMemo(() => new LineBasicMaterial({ vertexColors: true }), []);
   // Before the first frame that shows them, and again when the colours change.
   useLayoutEffect(() => {

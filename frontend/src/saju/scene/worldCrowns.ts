@@ -1,5 +1,5 @@
 import { gearHypot } from 'thousand/gear';
-import { BufferAttribute } from 'thousand/three';
+import { BufferAttribute } from 'thousand/scene';
 import type { Build, V3 } from './build';
 import { noise3 } from './noise';
 

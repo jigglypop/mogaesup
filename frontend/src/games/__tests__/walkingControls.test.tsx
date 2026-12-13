@@ -1,13 +1,13 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const engine = vi.hoisted(() => ({ updateKeyboard: vi.fn(), scope: null as unknown as import('gaesup-world').WorldInputScope }));
-vi.mock('gaesup-world', async (original) => {
-  const actual = await original<typeof import('gaesup-world')>();
+const engine = vi.hoisted(() => ({ updateKeyboard: vi.fn(), scope: null as unknown as import('../../grain/runtime').WorldInputScope }));
+vi.mock('../../grain/runtime', async (original) => {
+  const actual = await original<typeof import('../../grain/runtime')>();
   return { createWorldInputScope: actual.createWorldInputScope, useInteractionSystem: () => engine, useWorldInputScope: () => engine.scope };
 });
 
-import { createWorldInputScope } from 'gaesup-world';
+import { createWorldInputScope } from '../../grain/runtime';
 import { mount } from '../../__tests__/mount';
 import { WalkingControls } from '../WalkingControls';
 

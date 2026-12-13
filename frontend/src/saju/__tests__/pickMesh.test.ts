@@ -1,4 +1,4 @@
-import { BackSide, DoubleSide, FrontSide, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, Vector3, type Intersection } from 'three';
+import { BackSide, DoubleSide, FrontSide, Mesh, MeshBasicMaterial, PlaneGeometry, Raycaster, Vector3, type Intersection } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { pickBuiltMesh } from '../scene/pickMesh';

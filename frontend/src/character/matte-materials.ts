@@ -1,4 +1,4 @@
-import { DoubleSide, MeshPhysicalMaterial, MeshStandardMaterial, type Material, type Mesh, type Object3D } from 'three';
+import { DoubleSide, MeshPhysicalMaterial, MeshStandardMaterial, type Material, type Mesh, type Object3D } from '../grain/scene';
 
 /** One soft matte finish for every character surface: no metal, no glow, near-full roughness,
  * softened provider normal maps and both faces drawn (a sleeve, collar or hem shows its inside, and a

@@ -1,5 +1,5 @@
 import { gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
-import { Color, Euler, Matrix3, Matrix4, Quaternion, Vector3 } from 'thousand/three';
+import { Color, Euler, Matrix3, Matrix4, Quaternion, Vector3 } from 'thousand/scene';
 import {
   BoxGeometry,
   BufferAttribute,
@@ -13,7 +13,7 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   TorusGeometry,
-} from 'thousand/three';
+} from 'thousand/scene';
 
 import { rng } from './noise';
 import { surfaceSize, type Surface } from './surfaceRecipes';
@@ -749,6 +749,23 @@ export class Builder {
     this.point.set(life.at[0], life.at[1], life.at[2]).applyMatrix4(this.matrix);
     this.lives.push({ ...life, at: [this.point.x, this.point.y, this.point.z] });
     return this;
+  }
+
+  /** Observe draw provenance without separating piles or changing the order of any index. */
+  traceTriangles(draw: () => void) {
+    const count = () => new Map([...this.piles.values()].map(p => [p, p.indices.length / 3]));
+    const start = count();
+    draw();
+    const end = count();
+    return (build: Build, ranges: Map<BuiltMesh, readonly [number, number]>) => {
+      let i = 0;
+      for (const p of this.piles.values()) {
+        if (!p.indices.length) continue;
+        const first = start.get(p) ?? 0, last = end.get(p) ?? 0;
+        if (last > first) ranges.set(build.meshes[i]!, [first, last]);
+        i++;
+      }
+    };
   }
 
   /** Everything piled up so far, as meshes and scatterings ready to mount. */

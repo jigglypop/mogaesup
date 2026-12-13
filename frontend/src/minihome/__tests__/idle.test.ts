@@ -1,4 +1,4 @@
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { CAMERA_STILL, cameraMoved, isWorldInput } from '../IdleFrameRate';

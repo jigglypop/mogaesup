@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Color, Mesh, MeshStandardMaterial, type Object3D } from 'three';
+import { Color, Mesh, MeshStandardMaterial, type Object3D } from '../../grain/scene';
 
 import type { GiftDesign } from '../../api/types';
 import { GIFT_FORMS, GIFT_STONES } from '../gifts';

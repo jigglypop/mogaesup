@@ -1,4 +1,4 @@
-import { Box3, BufferGeometry, Matrix4, Mesh, Ray, Sphere, Vector3, type Intersection, type Raycaster } from 'three';
+import { Box3, BufferGeometry, Matrix4, Mesh, Ray, Sphere, Vector3, type Intersection, type Raycaster } from '../../grain/scene';
 
 // An estate batches thousands of roof tiles, planks and stones by material. Its one bounding sphere may span the
 // whole island, but consecutive triangles still belong to nearby parts. Keep their bounds for subsequent presses.

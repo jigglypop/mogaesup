@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 
-import { Vector3, type Group } from 'three';
+import { Vector3, type Group } from '../../grain/scene';
 
 import type { Charm, Guardian as GuardianSpec } from '../profile';
 import { DogRig, idlePhase, type DogModel } from './dogModel';
@@ -221,11 +221,11 @@ export function Guardian({ guardian, model, position, facing = Math.PI / 4, play
         <group scale={DOG_HEIGHT} userData={MOVING}>
           <primitive object={figure} />
         </group>
-        <Static>
-          {guardian.charms.map(({ charm }) => (
-            <group key={charm}>{CHARMS[charm](fit)}</group>
-          ))}
-        </Static>
+        {guardian.charms.map(({ charm },index) => (
+          <group key={charm+index} userData={{ attachment:charm+'-'+index }}>
+            <Static>{CHARMS[charm](fit)}</Static>
+          </group>
+        ))}
       </group>
       {playful && (
         <mesh

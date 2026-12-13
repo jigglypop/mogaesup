@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -20,7 +21,8 @@ ACCOUNT = '123456789012'
 COMMIT = '0123456789abcdef0123456789abcdef01234567'
 # A build: the engine files the release requires, hashed bundles and their maps, and files without a content hash.
 BUILD = ['index.html', 'share.jpg', '모개.png', 'assets/index-new.js', 'assets/index-new.js.map', 'backdrop/island.webp',
-         'fonts/sans.woff2', 'gltf/man.glb', 'gltf/props/tree.glb', 'wasm/gaesup_core.wasm', 'wasm/gaesup_gi.wasm']
+         'fonts/sans.woff2', 'gltf/man.grain', 'gltf/_motion.gseam', 'gltf/props/tree.grain',
+         'gltf/guardians/02.grain', 'gltf/guardians/_motion.gseam', 'wasm/gaesup_core.wasm', 'wasm/gaesup_gi.wasm']
 # What a release invalidates: the names without a content hash (URL-encoded) and the release.json it writes beside them.
 RELEASED = sorted(['/backdrop/*', '/fonts/*', '/gltf/*', '/index.html', '/release.json', '/share.jpg', '/wasm/*',
                    '/' + quote('모개.png')])
@@ -28,7 +30,8 @@ RELEASED = sorted(['/backdrop/*', '/fonts/*', '/gltf/*', '/index.html', '/releas
 BUCKET = ['index.html', 'release.json', 'share.jpg', 'old-banner.jpg', 'assets/index-new.js', 'assets/index-new.js.map',
           'assets/index-old.js', 'assets/index-old.js.map', 'gltf/man.glb', 'gltf/props/tree.glb',
           'gltf/trainer_red.glb', 'wasm/gaesup_core.wasm', 'wasm/gaesup_gi.wasm', 'models/' + 'a' * 64 + '.glb']
-STALE = {'old-banner.jpg', 'assets/index-new.js.map', 'assets/index-old.js.map', 'gltf/trainer_red.glb'}
+STALE = {'old-banner.jpg', 'assets/index-new.js.map', 'assets/index-old.js.map',
+         'gltf/man.glb', 'gltf/props/tree.glb', 'gltf/trainer_red.glb'}
 SERVER = {'Outputs': [{'OutputKey': 'VpcOriginId', 'OutputValue': 'vo-0123456789abcdef0'},
                       {'OutputKey': 'ApiPrivateDns', 'OutputValue': 'ip-10-0-0-1.ap-northeast-2.compute.internal'}]}
 
@@ -90,10 +93,22 @@ def site(tmp_path):
     shutil.copy(SCRIPT, root / 'scripts' / SCRIPT.name)
     for name in BUILD:
         (root / 'dist' / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / 'dist' / name).write_text(f'{name}\n', encoding='utf-8')
+        file = root / 'dist' / name
+        tag = 0xD890AF56 if 'guardians' in name else 0x67BF24FD
+        if file.suffix == '.grain':
+            header = bytearray(128)
+            struct.pack_into('<4sII', header, 0, b'GRN2', 2, len(header))
+            if file.stem != 'tree':  # Static models have no dictionary.
+                struct.pack_into('<III', header, 88, tag, 7200, 16)
+            file.write_bytes(header)
+        elif file.suffix == '.gseam':
+            file.write_bytes(struct.pack('<4sIII', b'GSM2', tag, 16, 0))
+        else:
+            file.write_text(f'{name}\n', encoding='utf-8')
 
     class Files(http.server.SimpleHTTPRequestHandler):
-        extensions_map = {'.html': 'text/html', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary'}
+        extensions_map = {'.html': 'text/html', '.wasm': 'application/wasm', '.grain': 'application/octet-stream',
+                          '.gseam': 'application/octet-stream'}
 
         def log_message(self, *args):
             pass
@@ -163,6 +178,29 @@ def test_a_release_invalidates_only_the_names_without_a_content_hash(pwsh, site,
     assert done.code == 0, done.out + done.err
     assert [paths for paths, _ in invalidations(done.calls)] == [RELEASED]
     assert not [call for call in done.calls if call[0] == 's3api' or call[:2] == ['s3', 'rm']]
+    for extension in ('grain', 'gseam'):
+        [upload] = [call for call in done.calls if f'--include=*.{extension}' in call]
+        assert upload[upload.index('--content-type') + 1] == 'application/octet-stream'
+        assert upload[upload.index('--cache-control') + 1] == 'no-cache'
+    for name in ['gltf/man.grain', 'gltf/_motion.gseam', 'gltf/guardians/02.grain', 'gltf/guardians/_motion.gseam']:
+        assert f'Verified runtime file: {name}' in done.out
+
+
+@pytest.mark.parametrize('bad_file, message', [
+    (None, 'Missing motion dictionary'),
+    (b'GSM2', 'Invalid GSM2 motion dictionary'),
+    (struct.pack('<4sIII', b'GSM2', 3, 16, 0), 'Motion dictionary mismatch'),
+])
+def test_a_broken_motion_dictionary_aborts_before_upload(pwsh, site, tmp_path, bad_file, message):
+    dictionary = site.root / 'dist/gltf/guardians/_motion.gseam'
+    if bad_file is None:
+        dictionary.unlink()
+    else:
+        dictionary.write_bytes(bad_file)
+    done = deploy(pwsh, site, tmp_path, '-SkipBuild', '-SkipProvision')
+    assert done.code != 0
+    assert message in done.err
+    assert not [call for call in done.calls if call[0] in ('s3', 's3api', 'cloudfront')]
 
 
 def test_a_release_put_back_invalidates_the_same_names_once_more(pwsh, site, tmp_path):

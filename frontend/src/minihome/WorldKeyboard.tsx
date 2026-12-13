@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { useWorldLoadProgress } from 'gaesup-world';
+import { useWorldLoadProgress } from '../grain/runtime';
 
 /** By the key's place on the keyboard, as the world reads it, so a Korean input source (W gives ㅈ) or AZERTY still walks. */
 const MOVE_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);

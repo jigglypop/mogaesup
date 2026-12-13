@@ -1,6 +1,6 @@
 import { act, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createBuildingStore } from 'gaesup-world/building';
+import { createBuildingStore } from '../../grain/building';
 import { mount, type } from '../../__tests__/mount';
 import { LayoutComposer } from '../edit/LayoutComposer';
 import { LayoutError, interpretLayout, type LayoutProposal } from '../edit/layout';
@@ -15,9 +15,10 @@ const actions = vi.hoisted(() => ({ apply: vi.fn(), measure: vi.fn(), propose: v
 vi.mock('../../auth/AuthProvider', () => ({ useAuth: () => ({ user: state.user }) }));
 vi.mock('../../api/endpoints', () => ({ layoutApi: api }));
 const canvases = vi.hoisted(() => ({ mounted: 0 }));
-vi.mock('@react-three/fiber', async () => {
+vi.mock('../../grain/host', async () => {
   const { useEffect } = await vi.importActual<typeof import('react')>('react');
   return {
+    ...await vi.importActual<typeof import('../../grain/host')>('../../grain/host'),
     // One mount per renderer the preview would make.
     Canvas: () => {
       useEffect(() => { canvases.mounted++; }, []);
@@ -26,7 +27,7 @@ vi.mock('@react-three/fiber', async () => {
     useThree: vi.fn(),
   };
 });
-vi.mock('@react-three/drei', () => ({ OrbitControls: () => null }));
+vi.mock('../../grain/hostHelpers', () => ({ OrbitControls: () => null }));
 vi.mock('../edit/layout', async () => ({ ...await vi.importActual<typeof import('../edit/layout')>('../edit/layout'),
   applyLayout: actions.apply, measureLayoutCatalog: actions.measure, proposeLayout: actions.propose }));
 

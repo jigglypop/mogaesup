@@ -1,4 +1,4 @@
-import type { NPCBrainDecision } from 'gaesup-world';
+import type { NPCBrainDecision } from '../grain/runtime';
 
 import type { MyPet, PetBreed, PetDrivesRecord, PetStatsRecord } from '../api/types';
 import type { PetBrain } from './brain/brain';

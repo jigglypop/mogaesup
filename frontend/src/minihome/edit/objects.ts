@@ -4,7 +4,7 @@ import {
   type PlacedObject,
   type Position3D,
   type TileGroupConfig,
-} from 'gaesup-world/building';
+} from '../../grain/building';
 
 /** Objects stand on a 1 m grid, one to a spot: the engine's `OBJECT_SNAP_SIZE` and its placement rule. */
 const OBJECT_STEP = 1;

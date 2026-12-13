@@ -1,4 +1,4 @@
-import { Matrix4, OrthographicCamera, PerspectiveCamera, Vector3, Vector4, WebGLCoordinateSystem, WebGPUCoordinateSystem, type CoordinateSystem } from 'three';
+import { Matrix4, OrthographicCamera, PerspectiveCamera, Vector3, Vector4, WebGLCoordinateSystem, WebGPUCoordinateSystem, type CoordinateSystem } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { Coast, HOME_HALF } from '../scene/estate/coast';

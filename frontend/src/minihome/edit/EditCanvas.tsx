@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-import { useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '../../grain/host';
 import {
   BoxGeometry,
   EdgesGeometry,
@@ -12,9 +12,9 @@ import {
   Vector2,
   Vector3,
   type Camera,
-} from 'three';
+} from '../../grain/scene';
 
-import { useBuildingStore, type PlacedObject } from 'gaesup-world/building';
+import { useBuildingStore, type PlacedObject } from '../../grain/building';
 
 import { boundsVersion, modelBounds, subscribeBounds } from './bounds';
 import { useEditSession, useEditState } from './context';

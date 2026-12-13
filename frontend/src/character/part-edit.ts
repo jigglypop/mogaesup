@@ -1,4 +1,4 @@
-import { Matrix3, Matrix4, Vector3, type BufferAttribute, type BufferGeometry, type InterleavedBufferAttribute } from 'three';
+import { Matrix3, Matrix4, Vector3, type BufferAttribute, type BufferGeometry, type InterleavedBufferAttribute } from '../grain/scene';
 
 export type PartEdit = { scale: [number, number, number]; translation: [number, number, number] };
 /** Worn parts a member may resize and move, in the wardrobe's slot order: the server's `EDITABLE_SLOTS`. */

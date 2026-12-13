@@ -1,5 +1,5 @@
 import { gearAtan2, gearCos, gearCosQ30, gearHypot, gearPowRatio, gearSin, gearSinQ30 } from 'thousand/gear';
-import { Color } from 'thousand/three';
+import { Color } from 'thousand/scene';
 
 import type { Element } from '../elements';
 import { boat, jetty, lantern, pot } from './arch';

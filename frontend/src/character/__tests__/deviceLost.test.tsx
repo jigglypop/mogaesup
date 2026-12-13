@@ -1,15 +1,16 @@
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mount } from '../../__tests__/mount';
 
-// A renderer and a React Three Fiber root that start, draw nothing and can lose their device on demand.
+// A renderer and a scene root that start, draw nothing and can lose their device on demand.
 type FakeRenderer = { options: { alpha?: boolean; canvas?: HTMLCanvasElement }; onDeviceLost: (info: unknown) => void;
   dispose: ReturnType<typeof vi.fn>; setClearColor: ReturnType<typeof vi.fn> };
 type FakeRoot = { canvas: HTMLCanvasElement; configure: ReturnType<typeof vi.fn>; render: ReturnType<typeof vi.fn>; unmount: ReturnType<typeof vi.fn> };
 const made = vi.hoisted(() => ({ renderers: [] as FakeRenderer[], roots: [] as FakeRoot[] }));
-vi.mock('three/webgpu', () => ({
+vi.mock('../../grain/surface', () => ({
   WebGPURenderer: class {
     backend = { isWebGPUBackend: true };
     onDeviceLost = (_info: unknown) => {};
@@ -21,8 +22,8 @@ vi.mock('three/webgpu', () => ({
     }
   },
 }));
-vi.mock('@react-three/fiber', async (original) => ({
-  ...await original<typeof import('@react-three/fiber')>(),
+vi.mock('../../grain/host', async (original) => ({
+  ...await original<typeof import('../../grain/host')>(),
   createRoot: (canvas: HTMLCanvasElement) => {
     const store = { getState: () => ({ invalidate: () => {} }) };
     const root: FakeRoot = { canvas, configure: vi.fn(async () => root), render: vi.fn(() => store), unmount: vi.fn() };
@@ -41,8 +42,9 @@ const watcher = class {
 };
 const flush = () => act(async () => { for (let round = 0; round < 10; round++) await Promise.resolve(); });
 const lose = (renderer: FakeRenderer) => act(async () => renderer.onDeviceLost({ api: 'WebGPU', message: 'device reset' }));
-/** A model file: one scene with one empty node, as small as glTF allows. */
-const modelFile = () => new Response(JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: 'figure' }] }));
+// A real static GRN2 asset has no animation clips.
+const modelBytes = readFileSync('public/gltf/decor/nature-rock-round.grain');
+const modelFile = () => new Response(new Uint8Array(modelBytes).buffer);
 type Drawn = { props: { model: { gltf: unknown }; onReady(): void } };
 /** What `root` was last asked to draw. */
 const drawn = (root: FakeRoot | undefined) => root?.render.mock.calls.at(-1)?.[0] as Drawn | undefined;
@@ -57,6 +59,7 @@ async function loseNewest() {
 describe('GPU 장치를 잃은 렌더러', () => {
   beforeEach(() => {
     made.renderers.length = 0; made.roots.length = 0;
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1, height: 1, close() {} })));
     vi.stubGlobal('ResizeObserver', watcher);
     vi.stubGlobal('IntersectionObserver', watcher);
   });

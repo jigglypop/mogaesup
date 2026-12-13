@@ -2,15 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createWorldRenderer } from '../worldRenderer';
 
-// No GPU here: WebGPU is unavailable, and the node renderer on WebGL2 is a stand-in that records what is done to it.
 const engine = vi.hoisted(() => ({ renderers: [] as { onDeviceLost: (info: unknown) => void; disposed: number }[] }));
-vi.mock('gaesup-world', () => ({
-  RENDERER_LOST_EVENT: 'gaesup:renderer-lost',
-  isWebGPUAvailable: async () => false,
-  createRenderer: vi.fn(),
-  createLegacyRenderer: vi.fn(),
-}));
-vi.mock('three/webgpu', () => ({
+vi.mock('../../grain/surface', () => ({
   WebGPURenderer: class {
     onDeviceLost = (_info: unknown) => {};
     disposed = 0;
@@ -24,7 +17,7 @@ vi.mock('three/webgpu', () => ({
   },
 }));
 
-describe('WebGL2로 그리는 섬의 렌더러', () => {
+describe('WebGPU로 그리는 섬의 렌더러', () => {
   afterEach(() => {
     engine.renderers.length = 0;
     vi.restoreAllMocks();
@@ -38,14 +31,14 @@ describe('WebGL2로 그리는 섬의 렌더러', () => {
       forceContextLoss: () => void;
     };
     const made = engine.renderers[0]!;
-    made.onDeviceLost({ api: 'WebGL', message: 'context lost' });
+    made.onDeviceLost({ api: 'WebGPU', message: 'context lost' });
     expect(lost).toHaveBeenCalledTimes(1);
-    expect((lost.mock.calls[0]![0] as CustomEvent).detail).toMatchObject({ api: 'WebGL' });
+    expect((lost.mock.calls[0]![0] as CustomEvent).detail).toMatchObject({ api: 'WebGPU' });
 
-    // R3F letting the canvas go loses the context on purpose: once, and without another announcement.
+    // Letting the canvas go loses the context on purpose: once, and without another announcement.
     renderer.forceContextLoss();
     renderer.forceContextLoss();
-    made.onDeviceLost({ api: 'WebGL', message: 'disposed' });
+    made.onDeviceLost({ api: 'WebGPU', message: 'disposed' });
     expect(made.disposed).toBe(1);
     expect(lost).toHaveBeenCalledTimes(1);
     window.removeEventListener('gaesup:renderer-lost', lost);

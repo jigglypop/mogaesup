@@ -1,4 +1,4 @@
-import { buildingCellToWorld, createTileFootprint, tilePositionToCell, type TileConfig } from 'gaesup-world/building';
+import { buildingCellToWorld, createTileFootprint, tilePositionToCell, type TileConfig } from '../grain/building';
 
 import { CELL } from './village';
 

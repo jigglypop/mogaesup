@@ -1,12 +1,4 @@
-/**
- * Unified 3D rigid-body physics controller for `/@username` (`SajuPage` -> `CareGarden`).
- *
- * Runs on `CCE-Physics` (`thousand/hand`, Zero-FPU SIMD128 + Ch39 Cayley integer rotor +
- * Zero-Copy `SharedRenderBuffer`) by default (`?physics=cce`), and switches seamlessly to
- * `@dimforge/rapier3d-compat` when `?physics=rapier` is requested for live A/B comparison.
- */
-
-import type { Quaternion, Vector3 } from 'three';
+/** The island keeps the original Hand colliders, fixed tick and rolling contacts. */
 
 import type { IslandRectObstacle, IslandRoamLimits } from '../../pets/flypet/islandBridge';
 import { bootPhysicsWorld, resolvePhysicsBackend, type IPhysicsWorld, type PhysicsBackendKind } from '../../physics/engine';
@@ -14,14 +6,60 @@ import { ISLAND_BALL_RADIUS, ISLAND_BALL_START, ISLAND_PROPS, type IslandBallSta
 import { yardItemMeta, type YardBodyState, type YardItemKind, type YardItemSpec } from './yardPlayground';
 
 import { FixedStepClock } from 'thousand/switch';
-const SHORE_SEGMENTS = 24;
+import { advanceAxis, compass, contain, dampTurf, kickGain, launch, launchItem, nearBowl, SEGMENTS } from '../../grain/rewind/nativeMotion';
+import { authoredWall, q16, readQ16, shoreSamples, writeQ16 } from '../../grain/rewind/bridge';
+import { sortedEntries, sortedValues } from '../../grain/rewind/ordering';
+import { fromQ16, S } from '../../grain/rewind';
+import { IslandTimeline, timeWorld } from '../../grain/rewind/island';
 const STAT_WINDOW = 300;
 const ISLAND_GRAVITY_Y = -14.2;
-const REST_SPEED_SQ = 0.03 ** 2;
-// Turf resistance (m/s²) takes a finite amount of speed off a rolling ball.
-// Multiplicative drag alone can round back to the same fixed-point speed forever.
-const BALL_ROLL_DECEL = 0.42;
 const ZERO_VELOCITY = { x: 0, y: 0, z: 0 };
+
+// Only require the destination methods the simulation writes. Both Eye and
+// the host's animation graph can consume the same native poses.
+type PositionTarget = { set(x: number, y: number, z: number): void };
+type RotationTarget = {
+  set(x: number, y: number, z: number, w: number): RotationTarget;
+  fromArray(values: number[], offset: number): RotationTarget;
+  toArray(values: number[], offset: number): void;
+  normalize(): RotationTarget;
+};
+
+export interface IslandBody {
+  readonly islandId: string;
+  readonly id: string;
+  readonly handle: number;
+  readonly rawIndex: number;
+  readonly kind: 'floor' | 'house' | 'shore' | 'plant' | 'log' | 'bowl' | 'pet' | 'walker' | YardItemKind;
+  readonly motion: 'static' | 'dynamic' | 'kinematic';
+  readonly shape: 'box' | 'sphere' | 'capsule';
+  /** Local half lengths, including both hemispheres on the capsule's Y axis. */
+  readonly halfExtents: readonly [number, number, number];
+  readonly position: readonly [number, number, number];
+  /** XYZW as submitted by Thousand-Hand. */
+  readonly rotation: readonly [number, number, number, number];
+}
+type BodyBinding = IslandBody & {
+  position: [number, number, number];
+  rotation: [number, number, number, number];
+};
+
+// One CareGarden owns the current island. Retain the binding list across
+// frames, but never expose a writable view of the WASM heap to the renderer.
+let activeIsland: SajuIslandPhysics | null = null;
+const emptyBodies: readonly IslandBody[] = [];
+/** Live local poses of existing Hand colliders. Copy values when keeping history. */
+export function readIslandBodies(): readonly IslandBody[] {
+  return activeIsland?.readBodies() ?? emptyBodies;
+}
+
+/** Local preview input. Use the same native impulse path as the garden itself. */
+export function kickIslandBody(id: string): boolean {
+  if (!activeIsland) return false;
+  const gain = fromQ16(kickGain());
+  return id === 'island-ball' ? activeIsland.kickBall(0.8, 0.6,3.4 * gain,2.7 * gain)
+    : activeIsland.kickYardItem(id, 0.8, 0.6,gain);
+}
 
 export interface SajuPhysicsSnapshot {
   readonly ready: boolean;
@@ -46,8 +84,8 @@ export interface SajuPhysicsSnapshot {
 }
 
 class SphereRoll {
-  x = Number.NaN;
-  z = Number.NaN;
+  x?: number;
+  z?: number;
 }
 
 interface DynamicItemEntry {
@@ -76,8 +114,8 @@ interface KinematicEntry {
 // The solver derives velocity from a single tick's displacement. Split each
 // render-frame move across its ticks and keep the last applied pose on zero-tick frames.
 function advanceCapsule(world: IPhysicsWorld, actor: KinematicEntry, remaining: number): void {
-  actor.x += (actor.targetX - actor.x) / remaining;
-  actor.z += (actor.targetZ - actor.z) / remaining;
+  actor.x = fromQ16(advanceAxis(q16(actor.x),q16(actor.targetX),remaining));
+  actor.z = fromQ16(advanceAxis(q16(actor.z),q16(actor.targetZ),remaining));
   world.setNextKinematicTranslation(actor.handle, { x: actor.x, y: actor.y, z: actor.z });
 }
 
@@ -110,6 +148,7 @@ export class SajuIslandPhysics {
   private ready = false;
   private readonly clock = new FixedStepClock();
   private lastStepFrameTime = -1;
+  private timeline?: IslandTimeline;
 
   private ballHandle = -1;
   private ballRawIndex = -1;
@@ -122,7 +161,10 @@ export class SajuIslandPhysics {
   private bowlPos: [number, number];
   private readonly houseRects: readonly IslandRectObstacle[];
   private readonly plantSpot: readonly [number, number];
-  private roamLimits: IslandRoamLimits;
+  private shore: Int32Array;
+  private wallInputs: number[];
+  private wallMargin: number;
+  private margin: number;
 
   private readonly itemEntries = new Map<string, DynamicItemEntry>();
   private pendingItems: readonly YardItemSpec[] = [];
@@ -130,6 +172,8 @@ export class SajuIslandPhysics {
   private walkerKinematic: KinematicEntry | null = null;
 
   private sharedView: Float32Array | null = null;
+  private readonly bindings: BodyBinding[] = [];
+  private readonly bodyPose: [number, number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0, 1];
   private staticBodyCount = 0;
   private frames = 0;
   private totalSteps = 0;
@@ -158,7 +202,11 @@ export class SajuIslandPhysics {
     this.islandId = options.islandId;
     this.backend = resolvePhysicsBackend();
     this.houseRects = options.houseRects;
-    this.roamLimits = options.roamLimits;
+    const samples = shoreSamples(options.roamLimits);
+    this.shore = Int32Array.from(samples,q16);
+    this.wallInputs = samples;
+    this.wallMargin = options.roamLimits.shoreMargin;
+    this.margin = q16(options.roamLimits.shoreMargin);
     this.plantSpot = options.plantSpot;
     this.bowlPos = [options.bowlPos[0], options.bowlPos[1]];
     this.pendingItems = options.initialItems;
@@ -188,7 +236,12 @@ export class SajuIslandPhysics {
       this.buildStaticIsland(this.world);
       this.createBallBody(this.world);
       this.syncYardItems(this.pendingItems);
+      if (booted.cceAdapter) {
+        this.timeline = new IslandTimeline(booted.cceAdapter, (body, s) => this.restoreMotionCaches(body, s));
+        for (const body of this.bindings) this.timeline.attach(body);
+      }
       this.ready = true;
+      activeIsland = this;
       this.publishGlobalSnapshot();
     } catch {
       // Headless jsdom/test environments without WASM asset serving stay gracefully on fallback kinematics
@@ -196,59 +249,136 @@ export class SajuIslandPhysics {
     }
   }
 
+  // Rebase roll damping, finite differences and kinematic targets on the restored
+  // pose. The next forward frame must not derive an impulse from an abandoned future.
+  private restoreMotionCaches(body: IslandBody, state: Int32Array): void {
+    const x = fromQ16(state[S.X]!);
+    const y = fromQ16(state[S.Y]!);
+    const z = fromQ16(state[S.Z]!);
+    if (body.handle === this.ballHandle) {
+      this.ballRoll.x = this.ballPrevX = x;
+      this.ballPrevY = y;
+      this.ballRoll.z = this.ballPrevZ = z;
+    }
+    const prop = this.itemEntries.get(body.id);
+    if (prop) {
+      prop.prevX = x; prop.prevY = y; prop.prevZ = z;
+      if (prop.roll) { prop.roll.x = x; prop.roll.z = z; }
+    }
+    const actor = body.kind === 'walker' ? this.walkerKinematic : this.petKinematics.get(body.id);
+    if (actor) {
+      actor.x = actor.targetX = x;
+      actor.z = actor.targetZ = z;
+    }
+  }
+
+  // Register the solver's own creations. Never create a second body or infer
+  // collider dimensions from visual bounds.
+  private bindBody(
+    world: IPhysicsWorld,
+    handle: number,
+    id: string,
+    kind: IslandBody['kind'],
+    motion: IslandBody['motion'],
+    shape: IslandBody['shape'],
+    halfExtents: IslandBody['halfExtents'],
+  ): number {
+    const { pos, rot } = world.getBodyPose(handle);
+    this.bindings.push({
+      islandId: this.islandId, id, handle, rawIndex: world.getRawBodyIndex(handle),
+      kind, motion, shape, halfExtents, position: [pos.x, pos.y, pos.z], rotation: [rot.x, rot.y, rot.z, rot.w],
+    });
+    this.timeline?.attach(this.bindings[this.bindings.length - 1]!);
+    return handle;
+  }
+
+  private addStaticBox(world: IPhysicsWorld, id: string, kind: IslandBody['kind'], ...args: Parameters<IPhysicsWorld['addStaticBox']>) {
+    const { x, y, z } = args[1];
+    return this.bindBody(world, world.addStaticBox(...args), id, kind, 'static', 'box', [x, y, z]);
+  }
+
+  private addBox(world: IPhysicsWorld, id: string, kind: YardItemKind, ...args: Parameters<IPhysicsWorld['addDynamicBox']>) {
+    const { x, y, z } = args[1];
+    return this.bindBody(world, world.addDynamicBox(...args), id, kind, 'dynamic', 'box', [x, y, z]);
+  }
+
+  private addSphere(world: IPhysicsWorld, id: string, kind: YardItemKind, ...args: Parameters<IPhysicsWorld['addDynamicSphere']>) {
+    const r = args[1];
+    return this.bindBody(world, world.addDynamicSphere(...args), id, kind, 'dynamic', 'sphere', [r, r, r]);
+  }
+
+  private addCapsule(world: IPhysicsWorld, id: string, kind: 'pet' | 'walker', ...args: Parameters<IPhysicsWorld['addKinematicCapsule']>) {
+    const [, halfHeight, r] = args;
+    return this.bindBody(world, world.addKinematicCapsule(...args), id, kind, 'kinematic', 'capsule', [r, halfHeight + r, r]);
+  }
+
+  private removeBody(world: IPhysicsWorld, handle: number): void {
+    world.removeBody(handle);
+    const index = this.bindings.findIndex(b => b.handle === handle);
+    if (index >= 0) {
+      this.timeline?.detach(this.bindings[index]!.id);
+      this.bindings.splice(index, 1);
+    }
+  }
+
+  readBodies(): readonly IslandBody[] {
+    if (!this.isReady()) return emptyBodies;
+    const pose = this.bodyPose;
+    for (const body of this.bindings) {
+      if (body.motion === 'static' && body.handle !== this.bowlHandle) continue;
+      if (this.readPoseRaw(body.handle, body.rawIndex, pose)) {
+        body.position[0] = pose[0]; body.position[1] = pose[1]; body.position[2] = pose[2];
+        body.rotation[0] = pose[3]; body.rotation[1] = pose[4]; body.rotation[2] = pose[5]; body.rotation[3] = pose[6];
+      }
+    }
+    return this.bindings;
+  }
+
   private buildStaticIsland(world: IPhysicsWorld): void {
     let statics = 0;
 
     // 1. Flat island turf floor plane (top surface at y = 0)
-    world.addStaticBox({ x: 0, y: -0.5, z: 0 }, { x: 42, y: 0.5, z: 42 }, 0.62, 0.35);
+    this.addStaticBox(world, 'floor', 'floor', { x: 0, y: -0.5, z: 0 }, { x: 42, y: 0.5, z: 42 }, 0.62, 0.35);
     statics += 1;
 
     // 2. Main house plinth & walls from exact HOUSE_RECTS footprints
-    for (const r of this.houseRects) {
+    for (const [index, r] of this.houseRects.entries()) {
       const cx = (r.minX + r.maxX) * 0.5;
       const cz = (r.minZ + r.maxZ) * 0.5;
       const hx = Math.max(0.2, (r.maxX - r.minX) * 0.5);
       const hz = Math.max(0.2, (r.maxZ - r.minZ) * 0.5);
-      world.addStaticBox({ x: cx, y: 1.4, z: cz }, { x: hx, y: 1.4, z: hz }, 0.45, 0.58);
+      this.addStaticBox(world, 'house:' + index, 'house', { x: cx, y: 1.4, z: cz }, { x: hx, y: 1.4, z: hz }, 0.45, 0.58);
       statics += 1;
     }
 
     // 3. Curved island shoreline containment ring (24 oriented static wall segments)
-    const wallHalfThick = 0.55;
-    const halfAngle = Math.PI / SHORE_SEGMENTS;
-    const sinHalf = Math.sin(halfAngle);
-    for (let i = 0; i < SHORE_SEGMENTS; i += 1) {
-      const bearing = (i / SHORE_SEGMENTS) * Math.PI * 2;
-      const shoreR = Math.max(3.6, this.roamLimits.shoreRadiusAt(bearing) - Math.max(2.0, this.roamLimits.shoreMargin));
-      const wallCenterR = shoreR + wallHalfThick;
-      const cx = Math.cos(bearing) * wallCenterR;
-      const cz = Math.sin(bearing) * wallCenterR;
-      const halfChord = shoreR * sinHalf + 0.48;
-      // Rotate local +X outward along (cos(bearing), 0, sin(bearing)): yaw = -bearing around +Y
-      const halfYaw = -bearing * 0.5;
-      world.addStaticBox(
-        { x: cx, y: 1.5, z: cz },
-        { x: wallHalfThick, y: 1.5, z: halfChord },
+    for (let i = 0; i < SEGMENTS; i++) {
+      const segment = authoredWall(i,this.wallInputs[i]!,this.wallMargin);
+      this.addStaticBox(
+        world, 'shore:' + i, 'shore',
+        { x: segment.x, y: 1.5, z: segment.z },
+        { x: 0.55, y: 1.5, z: segment.halfChord },
         0.35,
         0.62,
-        { x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) },
+        { x: 0, y: segment.qy, z: 0, w: segment.qw },
       );
       statics += 1;
     }
 
     // 4. Plant pot static collider
-    world.addStaticBox({ x: this.plantSpot[0], y: 0.36, z: this.plantSpot[1] }, { x: 0.34, y: 0.36, z: 0.34 }, 0.55, 0.4);
+    this.addStaticBox(world, 'plant', 'plant', { x: this.plantSpot[0], y: 0.36, z: this.plantSpot[1] }, { x: 0.34, y: 0.36, z: 0.34 }, 0.55, 0.4);
     statics += 1;
 
     // 5. Mossy meadow log static collider (`ISLAND_PROPS[2]`)
     const logProp = ISLAND_PROPS[2];
     if (logProp) {
-      world.addStaticBox({ x: logProp.x, y: 0.14, z: logProp.z }, { x: 0.36, y: 0.14, z: 0.16 }, 0.6, 0.35);
+      this.addStaticBox(world, logProp.id, 'log', { x: logProp.x, y: 0.14, z: logProp.z }, { x: 0.36, y: 0.14, z: 0.16 }, 0.6, 0.35);
       statics += 1;
     }
 
     // 6. Food bowl static collider
-    this.bowlHandle = world.addStaticBox(
+    this.bowlHandle = this.addStaticBox(
+      world, 'bowl', 'bowl',
       { x: this.bowlPos[0], y: 0.08, z: this.bowlPos[1] },
       { x: 0.16, y: 0.08, z: 0.16 },
       0.55,
@@ -260,7 +390,8 @@ export class SajuIslandPhysics {
   }
 
   private createBallBody(world: IPhysicsWorld): void {
-    const handle = world.addDynamicSphere(
+    const handle = this.addSphere(
+      world, 'island-ball', 'ball',
       { x: this.ballPrevX, y: Math.max(ISLAND_BALL_RADIUS + 0.01, this.ballPrevY), z: this.ballPrevZ },
       ISLAND_BALL_RADIUS,
       0.75,
@@ -277,11 +408,15 @@ export class SajuIslandPhysics {
   }
 
   updateRoamLimits(limits: IslandRoamLimits): void {
-    this.roamLimits = limits;
+    const samples = shoreSamples(limits);
+    this.shore = Int32Array.from(samples,q16);
+    this.wallInputs = samples;
+    this.wallMargin = limits.shoreMargin;
+    this.margin = q16(limits.shoreMargin);
   }
 
   updateBowlPosition(bowlPos: readonly [number, number]): void {
-    if (Math.hypot(bowlPos[0] - this.bowlPos[0], bowlPos[1] - this.bowlPos[1]) < 1e-3) return;
+    if (nearBowl(q16(bowlPos[0])-q16(this.bowlPos[0]),q16(bowlPos[1])-q16(this.bowlPos[1]))) return;
     this.bowlPos = [bowlPos[0], bowlPos[1]];
     if (this.world && this.bowlHandle >= 0) {
       this.world.setTranslation(this.bowlHandle, { x: bowlPos[0], y: 0.08, z: bowlPos[1] });
@@ -296,9 +431,9 @@ export class SajuIslandPhysics {
     const validIds = new Set<string>();
     for (const spec of items) validIds.add(spec.id);
 
-    for (const [id, entry] of this.itemEntries) {
+    for (const [id, entry] of sortedEntries(this.itemEntries)) {
       if (!validIds.has(id)) {
-        world.removeBody(entry.handle);
+        this.removeBody(world, entry.handle);
         this.itemEntries.delete(id);
       }
     }
@@ -316,13 +451,14 @@ export class SajuIslandPhysics {
       let handle = -1;
 
       if (spec.kind === 'jangdok') {
-        handle = world.addStaticBox({ x, y: 0.34, z }, { x: 0.3, y: 0.34, z: 0.3 }, 0.6, 0.45);
+        handle = this.addStaticBox(world, spec.id, spec.kind, { x, y: 0.34, z }, { x: 0.3, y: 0.34, z: 0.3 }, 0.6, 0.45);
       } else if (spec.kind === 'ball') {
-        handle = world.addDynamicSphere({ x, y: y + 0.01, z }, 0.16, 0.85, { x: 0, y: 0, z: 0 }, 0.46, 0.62);
+        handle = this.addSphere(world, spec.id, spec.kind, { x, y: y + 0.01, z }, 0.16, 0.85, { x: 0, y: 0, z: 0 }, 0.46, 0.62);
       } else if (spec.kind === 'apple') {
-        handle = world.addDynamicSphere({ x, y: y + 0.01, z }, 0.13, 0.45, { x: 0, y: 0, z: 0 }, 0.54, 0.44);
+        handle = this.addSphere(world, spec.id, spec.kind, { x, y: y + 0.01, z }, 0.13, 0.45, { x: 0, y: 0, z: 0 }, 0.54, 0.44);
       } else if (spec.kind === 'toy') {
-        handle = world.addDynamicBox(
+        handle = this.addBox(
+          world, spec.id, spec.kind,
           { x, y: Math.max(0.06, y) + 0.01, z },
           { x: 0.16, y: 0.055, z: 0.085 },
           0.55,
@@ -332,7 +468,8 @@ export class SajuIslandPhysics {
           false,
         );
       } else if (spec.kind === 'box') {
-        handle = world.addDynamicBox(
+        handle = this.addBox(
+          world, spec.id, spec.kind,
           { x, y: Math.max(0.21, y) + 0.01, z },
           { x: 0.21, y: 0.21, z: 0.21 },
           1.5,
@@ -369,20 +506,23 @@ export class SajuIslandPhysics {
     const world = this.world;
     if (!world || !this.ready || this.disposed) return;
 
+    // A global seek owns both the native handles and their restored targets.
+    if (this === activeIsland && timeWorld.globalHeld) return;
+
     // 1. Roaming pet capsules
-    for (const [petKey, pos] of petPositions) {
+    for (const [petKey, pos] of sortedEntries(petPositions)) {
       const existing = this.petKinematics.get(petKey);
       if (!existing) {
-        const handle = world.addKinematicCapsule({ x: pos[0], y: 0.28, z: pos[1] }, 0.14, 0.24);
+        const handle = this.addCapsule(world, petKey, 'pet', { x: pos[0], y: 0.28, z: pos[1] }, 0.14, 0.24);
         this.petKinematics.set(petKey, { handle, x: pos[0], y: 0.28, z: pos[1], targetX: pos[0], targetZ: pos[1] });
       } else {
         existing.targetX = pos[0];
         existing.targetZ = pos[1];
       }
     }
-    for (const [petKey, entry] of this.petKinematics) {
+    for (const [petKey, entry] of sortedEntries(this.petKinematics)) {
       if (!petPositions.has(petKey)) {
-        world.removeBody(entry.handle);
+        this.removeBody(world, entry.handle);
         this.petKinematics.delete(petKey);
       }
     }
@@ -390,14 +530,14 @@ export class SajuIslandPhysics {
     // 2. Player guardian walker capsule
     if (walkerAt) {
       if (!this.walkerKinematic) {
-        const handle = world.addKinematicCapsule({ x: walkerAt[0], y: 0.36, z: walkerAt[2] }, 0.2, 0.28);
+        const handle = this.addCapsule(world, 'walker', 'walker', { x: walkerAt[0], y: 0.36, z: walkerAt[2] }, 0.2, 0.28);
         this.walkerKinematic = { handle, x: walkerAt[0], y: 0.36, z: walkerAt[2], targetX: walkerAt[0], targetZ: walkerAt[2] };
       } else {
         this.walkerKinematic.targetX = walkerAt[0];
         this.walkerKinematic.targetZ = walkerAt[2];
       }
     } else if (this.walkerKinematic) {
-      world.removeBody(this.walkerKinematic.handle);
+      this.removeBody(world, this.walkerKinematic.handle);
       this.walkerKinematic = null;
     }
   }
@@ -406,18 +546,21 @@ export class SajuIslandPhysics {
   stepFrame(elapsedSec: number, frameDeltaSec: number): boolean {
     const world = this.world;
     if (!world || !this.ready || this.disposed) return false;
+    if (this === activeIsland && timeWorld.globalHeld) return true;
     if (this.lastStepFrameTime === elapsedSec) return true;
     this.lastStepFrameTime = elapsedSec;
 
     const substeps = this.clock.advance(frameDeltaSec);
     const t0 = performance.now();
     for (let i = 0; i < substeps; i++) {
-      for (const pet of this.petKinematics.values()) advanceCapsule(world, pet, substeps - i);
+      for (const pet of sortedValues(this.petKinematics)) advanceCapsule(world, pet, substeps - i);
       if (this.walkerKinematic) advanceCapsule(world, this.walkerKinematic, substeps - i);
+      this.timeline?.prepareHand();
       this.applyTurfRollingDamping(world);
       world.step();
       this.sharedView = world.syncSharedRenderBuffer();
       this.enforceIslandBounds(world);
+      this.timeline?.step();
       this.totalSteps += 1;
     }
     const stepMs = performance.now() - t0;
@@ -446,10 +589,10 @@ export class SajuIslandPhysics {
    * and come to a clean stop without altering active collisions or waking sleeping bodies.
    */
   private applyTurfRollingDamping(world: IPhysicsWorld): void {
-    this.dampDynamicHandle(world, this.ballHandle, this.ballRawIndex, ISLAND_BALL_RADIUS, 0.976, true);
-    for (const entry of this.itemEntries.values()) {
+    this.dampDynamicHandle(world, this.ballHandle, this.ballRawIndex, ISLAND_BALL_RADIUS, 63963, true);
+    for (const entry of sortedValues(this.itemEntries)) {
       if (!entry.movable) continue;
-      const groundFactor = entry.kind === 'box' ? 0.968 : entry.kind === 'toy' ? 0.972 : entry.kind === 'apple' ? 0.978 : 0.982;
+      const groundFactor = entry.kind === 'box' ? 63439 : entry.kind === 'toy' ? 63701 : entry.kind === 'apple' ? 64094 : 64356;
       this.dampDynamicHandle(world, entry.handle, entry.rawIndex, entry.restY, groundFactor, entry.kind === 'ball');
     }
   }
@@ -464,8 +607,6 @@ export class SajuIslandPhysics {
   ): void {
     if (handle < 0) return;
     const v = world.getLinearVelocity(handle);
-    const speedSq = v.x * v.x + v.z * v.z;
-    if (speedSq < 1e-5 && Math.abs(v.y) < 1e-3) return;
     let py: number;
     const view = this.sharedView;
     if (view && rawIndex >= 0 && rawIndex * 8 + 1 < view.length) {
@@ -473,25 +614,16 @@ export class SajuIslandPhysics {
     } else {
       py = world.getBodyPose(handle).pos.y;
     }
-    const onGround = py <= restY + 0.04;
-    let f = onGround ? groundFactor : 0.996;
-    if (ball && onGround && Math.abs(v.y) < 0.5 && speedSq > 0) {
-      f = Math.max(0, f - BALL_ROLL_DECEL / (this.clock.hz * Math.sqrt(speedSq)));
-    }
-    const nx = v.x * f;
-    const nz = v.z * f;
-    if (onGround && nx * nx + nz * nz < REST_SPEED_SQ && Math.abs(v.y) < 0.04) {
-      world.setLinearVelocity(handle, ZERO_VELOCITY);
-      world.setAngularVelocity(handle, ZERO_VELOCITY);
-    } else {
-      world.setLinearVelocity(handle, { x: nx, y: v.y, z: nz });
-    }
+    const result = dampTurf(readQ16(v),q16(py),q16(restY),groundFactor,ball);
+    if (!result) return;
+    world.setLinearVelocity(handle,writeQ16(result.linear));
+    if (result.stop) world.setAngularVelocity(handle,ZERO_VELOCITY);
   }
 
   /** Safety containment keeping dynamic objects strictly inside the curved island shoreline & above ground. */
   private enforceIslandBounds(world: IPhysicsWorld): void {
     this.clampDynamicHandle(world, this.ballHandle, this.ballRawIndex, ISLAND_BALL_RADIUS, this.ballRoll);
-    for (const entry of this.itemEntries.values()) {
+    for (const entry of sortedValues(this.itemEntries)) {
       if (entry.movable) this.clampDynamicHandle(world, entry.handle, entry.rawIndex, entry.restY, entry.roll);
     }
   }
@@ -513,70 +645,18 @@ export class SajuIslandPhysics {
       py = pose.pos.y;
       pz = pose.pos.z;
     }
-    const dist = Math.hypot(px, pz);
-    let corrected = false;
-    let nx = px;
-    let ny = py;
-    let nz = pz;
-
-    if (py < restY - 0.15) {
-      ny = restY + 0.05;
-      corrected = true;
-    } else if (roll && py <= restY + 0.03) {
-      const v = world.getLinearVelocity(handle);
-      // Stop the small gravity/restitution cycle at turf contact. The sphere remains
-      // dynamic so a moving pet, walker, or another prop can push it on the next step.
-      if (Math.abs(v.y) < 0.5 && v.x * v.x + v.z * v.z >= REST_SPEED_SQ) {
-        // Settle only the tiny vertical bounce. Keep the solver's tangential
-        // velocity and angular momentum until rolling resistance stops both.
-        ny = restY;
-        corrected = Math.abs(py - restY) > 1e-5;
-        if (v.y !== 0) world.setLinearVelocity(handle, { x: v.x, y: 0, z: v.z });
-      } else if (Math.abs(v.y) < 0.5) {
-        ny = restY;
-        // Contact resolution may still move a resting sphere by one fixed-point unit.
-        // Undo only sub-threshold creep, preserving larger separation by a collider.
-        if ((px - roll.x) ** 2 + (pz - roll.z) ** 2 < REST_SPEED_SQ / (this.clock.hz ** 2)) {
-          nx = roll.x;
-          nz = roll.z;
-        }
-        corrected = Math.abs(py - restY) > 1e-5 || nx !== px || nz !== pz;
-        if (corrected || v.x !== 0 || v.y !== 0 || v.z !== 0) {
-          world.setLinearVelocity(handle, ZERO_VELOCITY);
-          world.setAngularVelocity(handle, ZERO_VELOCITY);
-        }
-      }
-    }
-    if (dist > 1e-4) {
-      const bearing = Math.atan2(pz, px);
-      const maxR = Math.max(3.2, this.roamLimits.shoreRadiusAt(bearing) - Math.max(1.85, this.roamLimits.shoreMargin));
-      if (dist > maxR + 0.25) {
-        const ux = px / dist;
-        const uz = pz / dist;
-        nx = ux * maxR;
-        nz = uz * maxR;
-        const v = world.getLinearVelocity(handle);
-        const radial = v.x * ux + v.z * uz;
-        if (radial > 0) {
-          world.setLinearVelocity(handle, {
-            x: v.x - 1.55 * radial * ux,
-            y: Math.max(v.y, 0.35),
-            z: v.z - 1.55 * radial * uz,
-          });
-        }
-        corrected = true;
-      }
-    }
-    if (corrected) {
-      world.setTranslation(handle, { x: nx, y: ny, z: nz });
-    }
+    const bound = contain(readQ16({x:px,y:py,z:pz}),readQ16(world.getLinearVelocity(handle)),q16(restY),
+      roll ? {x:q16(roll.x ?? px),z:q16(roll.z ?? pz)} : null,this.shore,this.margin);
+    if (bound.linear) world.setLinearVelocity(handle,writeQ16(bound.linear));
+    if (bound.stop) world.setAngularVelocity(handle,ZERO_VELOCITY);
+    if (bound.moved) world.setTranslation(handle,writeQ16(bound));
     if (roll) {
-      roll.x = nx;
-      roll.z = nz;
+      roll.x = fromQ16(bound.x);
+      roll.z = fromQ16(bound.z);
     }
   }
 
-  /** Zero-Copy pose read from `SharedRenderBuffer` (on `cce`) or `getBodyPose` (on `rapier`). */
+  /** Read the Hand render buffer, falling back to the current pose before the first tick. */
   private readPoseRaw(
     handle: number,
     rawIndex: number,
@@ -609,8 +689,8 @@ export class SajuIslandPhysics {
     return true;
   }
 
-  /** Sync the island ball's Three.js position & 3D quaternion AND keep `ballState` updated for `gear-cortex` AI. */
-  syncBallToScene(ballState: IslandBallState, posTarget: Vector3, quatTarget: Quaternion, _dt: number): boolean {
+  /** Sync the island ball's position & 3D quaternion AND keep `ballState` updated for `gear-cortex` AI. */
+  syncBallToScene(ballState: IslandBallState, posTarget: PositionTarget, quatTarget: RotationTarget, _elapsed: number): boolean {
     if (!this.isReady() || this.ballHandle < 0) return false;
     if (!this.readPoseRaw(this.ballHandle, this.ballRawIndex, this.ballPoseCache)) return false;
 
@@ -639,9 +719,9 @@ export class SajuIslandPhysics {
   syncYardItemToScene(
     id: string,
     bodyState: YardBodyState,
-    posTarget: Vector3,
-    quatTarget: Quaternion,
-    dt: number,
+    posTarget: PositionTarget,
+    quatTarget: RotationTarget,
+    _elapsed: number,
   ): boolean {
     if (!this.isReady()) return false;
     const entry = this.itemEntries.get(id);
@@ -652,10 +732,10 @@ export class SajuIslandPhysics {
     posTarget.set(px, py, pz);
     quatTarget.set(qx, qy, qz, qw).normalize();
 
-    const invDt = dt > 1e-4 ? 1 / Math.min(0.05, dt) : 60;
-    bodyState.vx = (px - entry.prevX) * invDt;
-    bodyState.vy = (py - entry.prevY) * invDt;
-    bodyState.vz = (pz - entry.prevZ) * invDt;
+    const velocity = this.world!.getLinearVelocity(entry.handle);
+    bodyState.vx = velocity.x;
+    bodyState.vy = velocity.y;
+    bodyState.vz = velocity.z;
     bodyState.x = px;
     bodyState.y = py;
     bodyState.z = pz;
@@ -669,16 +749,11 @@ export class SajuIslandPhysics {
   kickBall(dirX: number, dirZ: number, speed = 3.4, lift = 2.7): boolean {
     const world = this.world;
     if (!world || !this.ready || this.ballHandle < 0) return false;
-    const len = Math.hypot(dirX, dirZ);
-    const nx = len > 1e-4 ? dirX / len : 0.78;
-    const nz = len > 1e-4 ? dirZ / len : 0.62;
-    const cur = world.getLinearVelocity(this.ballHandle);
+    if (this === activeIsland && (timeWorld.globalHeld || timeWorld.held === 'island-ball' || timeWorld.get('island-ball')?.destroyed)) return false;
+    const current = world.getLinearVelocity(this.ballHandle);
+    const {linear} = launch(q16(dirX),q16(dirZ),q16(current.y),q16(speed),q16(lift));
     world.wakeBody(this.ballHandle);
-    world.setLinearVelocity(this.ballHandle, {
-      x: nx * speed,
-      y: Math.max(cur.y, lift),
-      z: nz * speed,
-    });
+    world.setLinearVelocity(this.ballHandle,writeQ16(linear));
     world.setAngularVelocity(this.ballHandle, ZERO_VELOCITY);
     return true;
   }
@@ -687,38 +762,21 @@ export class SajuIslandPhysics {
   kickYardItem(id: string, dirX: number, dirZ: number, strength = 1.0): boolean {
     const world = this.world;
     if (!world || !this.ready) return false;
+    if (this === activeIsland && (timeWorld.globalHeld || timeWorld.held === id || timeWorld.get(id)?.destroyed)) return false;
     const entry = this.itemEntries.get(id);
     if (!entry || !entry.movable) return false;
 
-    const len = Math.hypot(dirX, dirZ);
-    const nx = len > 1e-4 ? dirX / len : 0.75;
-    const nz = len > 1e-4 ? dirZ / len : 0.66;
-    const cur = world.getLinearVelocity(entry.handle);
+    const current = world.getLinearVelocity(entry.handle);
+    const {linear,angular} = launchItem(entry.kind,q16(dirX),q16(dirZ),q16(current.y),q16(strength));
     world.wakeBody(entry.handle);
-
-    if (entry.kind === 'ball') {
-      const spd = 3.4 * strength;
-      world.setLinearVelocity(entry.handle, { x: nx * spd, y: Math.max(cur.y, 2.5 * strength), z: nz * spd });
-      world.setAngularVelocity(entry.handle, ZERO_VELOCITY);
-    } else if (entry.kind === 'apple') {
-      const spd = 2.85 * strength;
-      world.setLinearVelocity(entry.handle, { x: nx * spd, y: Math.max(cur.y, 1.95 * strength), z: nz * spd });
-      world.setAngularVelocity(entry.handle, ZERO_VELOCITY);
-    } else if (entry.kind === 'toy') {
-      const spd = 2.5 * strength;
-      world.setLinearVelocity(entry.handle, { x: nx * spd, y: Math.max(cur.y, 2.2 * strength), z: nz * spd });
-      world.setAngularVelocity(entry.handle, { x: nz * 6.5 * strength, y: 4.8 * strength, z: -nx * 6.5 * strength });
-    } else if (entry.kind === 'box') {
-      const spd = 2.25 * strength;
-      world.setLinearVelocity(entry.handle, { x: nx * spd, y: Math.max(cur.y, 1.65 * strength), z: nz * spd });
-      world.setAngularVelocity(entry.handle, { x: nz * 5.2 * strength, y: 1.4 * strength, z: -nx * 5.2 * strength });
-    }
+    world.setLinearVelocity(entry.handle,writeQ16(linear));
+    world.setAngularVelocity(entry.handle,writeQ16(angular));
     return true;
   }
 
   private getSnapshot(): SajuPhysicsSnapshot {
     let dynamicCount = this.ballHandle >= 0 ? 1 : 0;
-    for (const e of this.itemEntries.values()) {
+    for (const e of sortedValues(this.itemEntries)) {
       if (e.movable) dynamicCount += 1;
     }
     const bodyCount =
@@ -748,10 +806,10 @@ export class SajuIslandPhysics {
       kickAll: (strength = 1.15) => {
         let kicked = this.kickBall(0.82, 0.57, 3.8 * strength, 2.9 * strength) ? 1 : 0;
         let idx = 0;
-        for (const entry of this.itemEntries.values()) {
+        for (const entry of sortedValues(this.itemEntries)) {
           if (!entry.movable) continue;
-          const ang = idx * 1.37 + 0.5;
-          if (this.kickYardItem(entry.id, Math.cos(ang), Math.sin(ang), strength)) kicked += 1;
+          const dir=compass(idx*11+4);
+          if (this.kickYardItem(entry.id, fromQ16(dir.x), fromQ16(dir.z), strength)) kicked += 1;
           idx += 1;
         }
         return kicked;
@@ -778,6 +836,9 @@ export class SajuIslandPhysics {
   }
 
   dispose(): void {
+    if (activeIsland === this) activeIsland = null;
+    this.timeline?.dispose();
+    this.bindings.length = 0;
     this.disposed = true;
     this.ready = false;
     if (this.world) {

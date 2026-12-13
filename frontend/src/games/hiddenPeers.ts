@@ -49,7 +49,7 @@ export function useHidePeers(source: string, ids: readonly (string | null | unde
 }
 
 /**
- * `players` without the hidden ones. The room's map is gaesup-world's live map, whose copies share their members'
+ * `players` without the hidden ones. The room's map is the island runtime's live map, whose copies share their members'
  * latest states and subscriptions: the copy is made through its own class, and members are taken out of the copy alone
  * (the map's own `delete` would also drop the shared state the avatars left in it still read).
  */

@@ -1,4 +1,4 @@
-import type { Object3D, SkinnedMesh } from 'three';
+import type { Object3D, SkinnedMesh } from '../grain/scene';
 
 /** Preserve authored glTF local transforms, including scaled armature parents.
  * Skeleton.pose() reconstructs world bind matrices and can lose that parent

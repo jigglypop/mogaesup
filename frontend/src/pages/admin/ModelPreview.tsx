@@ -1,11 +1,10 @@
 // The admin page's 3D preview. It loads on first use, so /admin itself stays light.
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '../../grain/host';
 import { useEffect, useMemo, useState } from 'react';
-import { normalizeImportedMaterials, useRendererRecovery } from 'gaesup-world';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { normalizeImportedMaterials, useRendererRecovery } from '../../grain/view';
+import * as THREE from '../../grain/scene';
+import { OrbitControls } from '../../grain/scene';
+import { GrainModelLoader, type GLTF } from '../../grain/model';
 import { disposeObjectResources } from '../../character/assets/gpu-resources';
 import { createWorldRenderer } from '../../rendering/worldRenderer';
 
@@ -70,6 +69,7 @@ function Orbit({ target, distance, spin }: { target: THREE.Vector3; distance: nu
   const controls = useMemo(() => new OrbitControls(camera, element), [camera, element]);
   useEffect(() => {
     controls.target.copy(target);
+    controls.syncFromCamera();
     controls.enablePan = false;
     controls.enableDamping = true;
     controls.minDistance = distance * 0.2;
@@ -81,11 +81,14 @@ function Orbit({ target, distance, spin }: { target: THREE.Vector3; distance: nu
     controls.autoRotateSpeed = 1.2;
   }, [controls, spin]);
   useEffect(() => () => controls.dispose(), [controls]);
-  useFrame((_, delta) => controls.update(delta));
+  useFrame((_, delta) => {
+    if (spin) controls.orbitBy(-Math.min(delta, .1) * Math.PI * controls.autoRotateSpeed / 30, 0);
+    controls.update();
+  });
   return null;
 }
 
-/** A turntable for one GLB: drag to turn, pinch or scroll to zoom, and play its clips. Meshopt files load too. */
+/** A turntable for the converted model with orbit, zoom and baked clips. */
 export default function ModelPreview({ url }: { url: string }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState('');
@@ -100,9 +103,7 @@ export default function ModelPreview({ url }: { url: string }) {
     let held: Loaded | null = null;
     setLoaded(null);
     setProblem('');
-    new GLTFLoader()
-      .setMeshoptDecoder(MeshoptDecoder)
-      .loadAsync(url)
+    new GrainModelLoader().loadAsync(url)
       .then(
         (gltf) => {
           if (!alive) return disposeObjectResources(gltf.scenes);

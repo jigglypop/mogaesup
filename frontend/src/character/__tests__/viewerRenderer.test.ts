@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { init, gpu, world } = vi.hoisted(() => ({
   init: vi.fn<() => Promise<void>>(),
   // A test that needs a working renderer gives it a backend; without one, starting it fails.
   gpu: { backend: undefined as { isWebGPUBackend: boolean } | undefined, made: [] as { toneMapping: number }[] },
-  world: vi.fn((_props: { urls: { characterUrl: string } }) => null),
+  world: vi.fn((_props: { model: { children: unknown[] } }) => null),
 }));
-vi.mock('three/webgpu', () => ({
+vi.mock('../../grain/surface', () => ({
   WebGPURenderer: class {
     init = init;
     backend = gpu.backend;
@@ -20,10 +22,10 @@ vi.mock('three/webgpu', () => ({
   },
 }));
 // The engine's world does not run here: the stand-in records what the viewer hands it.
-vi.mock('gaesup-world', async (original) => ({ ...await original<typeof import('gaesup-world')>(), GaesupWorld: world }));
+vi.mock('../../grain/view', async (original) => ({ ...await original<typeof import('../../grain/view')>(), ViewWorld: world }));
 
-import { _roots } from '@react-three/fiber';
-import * as THREE from 'three';
+import { _roots } from '../../grain/host';
+import * as THREE from '../../grain/scene';
 
 import { ModelViewer } from '../viewer';
 
@@ -109,32 +111,64 @@ describe('렌더러 표시', () => {
     viewer.dispose();
   });
 
-  it('이동 미리보기는 엔진에 모델 주소 대신 빈 glTF를 넘겨, 받아 확인한 모델을 엔진이 다시 받지 않는다', async () => {
+  it('사용자 모델은 원본 SHA-256을 확인한 후에만 같은 바이트를 변환한다', async () => {
     gpu.backend = { isWebGPUBackend: true };
-    const body = JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: 'body' }] });
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(body)));
-    const made: Blob[] = [];
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(blob => { made.push(blob as Blob); return `blob:${location.origin}/${made.length}`; });
-    /** Loads the model and returns the character address the viewer hands the engine for it. */
-    const handed = async (viewer: ModelViewer) => {
+    const file = readFileSync('public/gltf/decor/nature-rock-round.glb');
+    const sha256 = createHash('sha256').update(file).digest('hex');
+    const path = '/api/avatar-factory/jobs/job/native-parts/v1/top.runtime.glb?revision=2';
+    const request = vi.fn(async (_url: string) => new Response(Uint8Array.from(file).buffer));
+    const posted = vi.fn();
+    vi.stubGlobal('fetch', request);
+    vi.stubGlobal('Worker', class {
+      onmessage?: (event: { data: { error: string } }) => void;
+      postMessage(data: ArrayBuffer) {
+        posted(createHash('sha256').update(new Uint8Array(data)).digest('hex'));
+        this.onmessage?.({ data: { error: 'worker rejected fixture' } });
+      }
+      terminate() {}
+    });
+    const viewer = new ModelViewer(container, 'world');
+    try {
+      await expect(viewer.load(path, { sha256: '0'.repeat(64) })).rejects.toThrow('고정한 몸 버전');
+      expect(posted).not.toHaveBeenCalled();
+      await expect(viewer.load(path, { sha256 })).rejects.toThrow('worker rejected fixture');
+      expect(posted.mock.calls).toEqual([[sha256]]);
+      expect(request.mock.calls.map(([url]) => url)).toEqual([path, path]);
+    } finally { viewer.dispose(); }
+  });
+
+  it('이동 미리보기는 매번 grain을 한 번만 내려받아 파싱한 모델을 직접 넘긴다', async () => {
+    gpu.backend = { isWebGPUBackend: true };
+    const bytes = readFileSync('public/gltf/guardians/02.grain');
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1, height: 1, close() {} })));
+    const dictionary = readFileSync('public/gltf/guardians/_motion.gseam');
+    const request = vi.fn(async (url: string) =>
+      new Response(new Uint8Array(url.endsWith('.gseam') ? dictionary : bytes).buffer));
+    vi.stubGlobal('fetch', request);
+    const blob = vi.spyOn(URL, 'createObjectURL');
+    const check = async (viewer: ModelViewer) => {
       const before = world.mock.calls.length;
-      void viewer.load('/api/studio/body.glb').catch(() => undefined);
+      const modelCount = () => request.mock.calls.filter(([url]) => url.endsWith('.grain')).length;
+      const previous = modelCount();
+      void viewer.load('/gltf/guardians/02.glb').catch(() => undefined);
       await vi.waitFor(() => expect(world.mock.calls.length).toBeGreaterThan(before));
-      return world.mock.calls.at(-1)![0].urls.characterUrl;
+      expect(modelCount()).toBe(previous + 1);
+      expect(request).toHaveBeenCalledWith('/gltf/guardians/02.grain', expect.anything());
+      const handed = world.mock.calls.at(-1)![0].model;
+      expect(handed).toBe((viewer as unknown as { model: { gltf: { scene: unknown } } }).model.gltf.scene);
+      expect(handed.children.length).toBeGreaterThan(0);
     };
     const first = new ModelViewer(container, 'world');
-    const characterUrl = await handed(first);
-    expect(await handed(first)).toBe(characterUrl);
+    await check(first);
+    await check(first);
     first.dispose();
     const second = new ModelViewer(container, 'world');
-    expect(await handed(second)).toBe(characterUrl);
+    await check(second);
     second.dispose();
-
-    // The engine fetches this address, and the site's connect-src allows blob: but not data:.
-    expect(characterUrl).toMatch(/^blob:/);
-    expect(made).toHaveLength(1);
-    const reader = new FileReader();
-    await new Promise(done => { reader.onload = done; reader.readAsText(made[0]!); });
-    expect(JSON.parse(reader.result as string).nodes).toEqual([]);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      '/gltf/guardians/02.grain', '/gltf/guardians/_motion.gseam',
+      '/gltf/guardians/02.grain', '/gltf/guardians/02.grain',
+    ]);
+    expect(blob).not.toHaveBeenCalled();
   });
 });

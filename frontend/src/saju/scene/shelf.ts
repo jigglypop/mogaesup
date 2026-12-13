@@ -1,4 +1,4 @@
-import { BufferAttribute } from 'thousand/three';
+import { BufferAttribute } from 'thousand/scene';
 
 import { BuiltGeometry, materialFor, type Build, type BuiltSprigs, type Finishing, type Lamp, type Life } from './build';
 

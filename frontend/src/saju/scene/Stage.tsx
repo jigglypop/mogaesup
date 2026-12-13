@@ -1,3 +1,14 @@
+import { createIslandViewport, islandViewport, pointerRect } from '../../grain/islandViewport';
+import { waterClock, pressure } from '../../grain/materials/pressure';
+import { timeWorld } from '../../grain/rewind/island';
+import { GrassMotion } from '../../grain/materials/grass';
+import { windField } from '../../grain/materials/wind';
+import { effects } from '../../grain/materials/effects';
+import { environment } from '../../grain/materials/environment';
+import { MaterialTuner } from '../../grain/materials/MaterialTuner';
+import { BuildingTime } from '../../grain/rewind/buildingTime';
+import { RewindControls, mode } from '../../grain/rewind/controls';
+import { pickAt } from '../../grain/rewind/visual';
 import { gearAtan2, gearCos, gearHypot, gearSin } from 'thousand/gear';
 import {
   memo,
@@ -27,7 +38,6 @@ import type { Compat } from '../compat';
 import type { Profile } from '../profile';
 import { WorldResidents } from './WorldResidents';
 import { ActorLayer, type ModelFrame, type PickActor } from './ActorLayer';
-import { Stage as InteractiveStage } from './InteractiveStage';
 import type { StageFlag } from './Flag';
 import type { GuestNote } from './GuestPlaques';
 import {
@@ -248,6 +258,7 @@ function StageImpl({
 }: StageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const worldScene = useRef<BuiltMogaesupScene['scene'] | null>(null);
   const modelFrame = useRef<ModelFrame | null>(null);
   const pickActor = useRef<PickActor | null>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -303,7 +314,7 @@ function StageImpl({
   };
   const sceneInputsRef = useRef(sceneInputs);
   sceneInputsRef.current = sceneInputs;
-  const sceneMetaRef = useRef<Pick<BuiltMogaesupScene, 'petInstIdx' | 'petBasePos' | 'grass'>>({
+  const sceneMetaRef = useRef<Pick<BuiltMogaesupScene, 'petInstIdx' | 'petBasePos' | 'grass' | 'crowns'>>({
     petInstIdx: -1,
     petBasePos: [0, 0, 0],
     grass: [],
@@ -370,7 +381,7 @@ function StageImpl({
   const screenToGround = (clientX: number, clientY: number, heightY = 0): Spot | null => {
     const el = box.current;
     if (!el) return null;
-    const rect = el.getBoundingClientRect();
+    const rect = pointerRect(canvasRef.current ?? el);
     if (rect.width <= 0 || rect.height <= 0) return null;
     const cam = lastCamRef.current;
     if (!cam) {
@@ -461,8 +472,9 @@ function StageImpl({
     const upload = () => {
       if (engine !== engineRef.current || requestRef.current.sceneKey !== sceneKey) return;
       const built = buildMogaesupIslandScene(sceneInputsRef.current);
-      sceneMetaRef.current = { petInstIdx: built.petInstIdx, petBasePos: built.petBasePos, grass: built.grass };
+      sceneMetaRef.current = { petInstIdx: built.petInstIdx, petBasePos: built.petBasePos, grass: built.grass, crowns: built.crowns ?? [] };
       engine.setCustomScene(built.scene);
+      worldScene.current = built.scene;
       lastUploadedKeyRef.current = sceneKey;
       lastPetPoseRef.current = { x: 0, z: 0, y: -1 };
       scheduleCacheClear();
@@ -500,7 +512,7 @@ function StageImpl({
 
     if (paintedGeneration !== generation) return undefined;
     let alive = true;
-    const lastPinState = { px: 0, py: 0, pz: 0, fx: 0, fy: 0, fz: 0, w: 0, h: 0, count: -1 };
+    const lastPinState = { layout: islandViewport(canvas), px: 0, py: 0, pz: 0, fx: 0, fy: 0, fz: 0, w: 0, h: 0, count: -1 };
 
     const updatePins = (cam: WorldCameraFrame) => {
       const host = layer.current;
@@ -510,6 +522,7 @@ function StageImpl({
       const [px, py, pz] = cam.posQ10;
       const [fx, fy, fz] = cam.f;
       if (
+        lastPinState.layout === islandViewport(canvas) &&
         lastPinState.count === count &&
         lastPinState.w === cam.width &&
         lastPinState.h === cam.height &&
@@ -522,6 +535,7 @@ function StageImpl({
       ) {
         return;
       }
+      lastPinState.layout = islandViewport(canvas);
       lastPinState.count = count;
       lastPinState.w = cam.width;
       lastPinState.h = cam.height;
@@ -534,8 +548,7 @@ function StageImpl({
 
       const cssW = host.clientWidth || cam.width;
       const cssH = host.clientHeight || cam.height;
-      const aspectQ10 = Math.trunc((cam.width * 1024) / Math.max(cam.height, 1));
-      const tanXQ14 = (MOGAESUP_TAN_HALF_Y_Q14 * aspectQ10) >> 10;
+      const tanXQ14 = Math.max(1, Math.round(MOGAESUP_TAN_HALF_Y_Q14 * cam.width / Math.max(1,cam.height)));
       const list = homesRef.current;
       if (host.scrollLeft || host.scrollTop) host.scrollLeft = host.scrollTop = 0;
 
@@ -566,13 +579,28 @@ function StageImpl({
       }
     };
 
+    const buildingTime = new BuildingTime();
+    const grassMotion = new GrassMotion();
+    const crownMotion = new GrassMotion();
+    const windInput = new Int32Array(80);
+    let habitat: typeof sceneMetaRef.current | undefined;
+    const sampleWind = (x:number,z:number)=>windField(x,z,timeWorld.tick,windInput,effects.pulses);
+    const sampleCrown = (x:number,z:number)=>sampleWind(x,z)>>3;
+    const reconcileGrass = () => {
+      const grass = sceneMetaRef.current.grass;
+      for (const tuft of grass) {
+        tuft.hidden = worldScene.current?.instances[tuft.index]?.ty !== tuft.pose.ty;
+      }
+      syncDecorGrass(engine, grass, sceneInputsRef.current.decorItems);
+    };
     const initialKey = sceneKey;
     let initialScene = undefined;
     if (initialKey) {
       const initialBuilt = buildMogaesupIslandScene(sceneInputsRef.current);
       lastUploadedKeyRef.current = initialKey;
-      sceneMetaRef.current = { petInstIdx: initialBuilt.petInstIdx, petBasePos: initialBuilt.petBasePos, grass: initialBuilt.grass };
+      sceneMetaRef.current = { petInstIdx: initialBuilt.petInstIdx, petBasePos: initialBuilt.petBasePos, grass: initialBuilt.grass, crowns: initialBuilt.crowns ?? [] };
       initialScene = initialBuilt.scene;
+      worldScene.current = initialScene;
     }
     const engine = new CeOpticsWorldEngine(canvas, (hud) => {
       if (alive && hud.error && !engineReadyRef.current) {
@@ -588,6 +616,7 @@ function StageImpl({
       onWorldSurface: surface => {
         if (!alive) return;
         lastCamRef.current = surface.camera;
+        updatePins(surface.camera);
         modelFrame.current?.(surface);
       },
       onFirstFrame: () => {
@@ -601,6 +630,16 @@ function StageImpl({
       },
       onFrame: (cam) => {
         if (!alive) return;
+        buildingTime.sync(engine, worldScene, reconcileGrass);
+        const plants=sceneMetaRef.current;
+        if(habitat!==plants){
+          habitat=plants;
+          effects.setPlants(plants.grass,plants.crowns??[]);
+        }
+        pressure(windInput,timeWorld.tick,timeWorld.entities);
+        environment.present();
+        grassMotion.sync(engine, worldScene.current, plants.grass, timeWorld.tick, sampleWind,true,effects.detached);
+        if(plants.crowns) crownMotion.sync(engine,worldScene.current,plants.crowns,timeWorld.tick,sampleCrown,true,effects.detached);
         lastCamRef.current = cam;
         const request = requestRef.current;
         if (request.pending && request.village && request.sceneKey === lastUploadedKeyRef.current) {
@@ -638,8 +677,9 @@ function StageImpl({
         cur.panZ += (want.pan.z - cur.panZ) * alpha;
         cur.zoom += (want.zoom - cur.zoom) * alpha;
 
-        const cssW = box.current?.clientWidth || cam.width;
-        const cssH = box.current?.clientHeight || cam.height;
+        const viewport = islandViewport(canvas);
+        const cssW = viewport?.cssWidth || box.current?.clientWidth || cam.width;
+        const cssH = viewport?.cssHeight || box.current?.clientHeight || cam.height;
         const open = openArea(cssW, cssH, insetRef.current);
         const ext = turnedExtent(curFrame, cur.turn, cur.tilt);
         const pxPerMetre = Math.max(4, zoomOf(ext, open.width, open.height) * cur.zoom);
@@ -715,7 +755,6 @@ function StageImpl({
           }
         }
 
-        updatePins(cam);
       },
       onDeviceLost: () => {
         if (!alive) return;
@@ -728,26 +767,13 @@ function StageImpl({
       },
     });
     initialScene = undefined;
+    (engine as CeOpticsWorldEngine & { islandWaterClock:()=>number }).islandWaterClock=()=>waterClock(timeWorld.tick);
     engineRef.current = engine;
     setRendering(true);
-    const sizeKey = () => [canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio].join('/');
-    const initialSize = sizeKey();
-    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
-    const resize = () => {
-      clearTimeout(resizeTimer);
-      if (canvas.clientWidth && canvas.clientHeight && sizeKey() !== initialSize) {
-        resizeTimer = setTimeout(() => {
-          if (alive && sizeKey() !== initialSize) setGeneration(c => c + 1);
-        }, 200);
-      }
-    };
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : undefined;
-    observer?.observe(canvas);
-    window.addEventListener('resize', resize);
+    const viewport = createIslandViewport(canvas);
+    Object.assign(engine, { islandViewport:viewport });
     return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', resize);
-      clearTimeout(resizeTimer);
+      viewport.dispose();
       alive = false;
       if (cacheClearTimerRef.current !== null) {
         clearTimeout(cacheClearTimerRef.current);
@@ -756,6 +782,8 @@ function StageImpl({
       clearMogaesupSceneCaches();
       engineReadyRef.current = false;
       lastUploadedKeyRef.current = '';
+      buildingTime.dispose();
+      environment.dispose();
       engine.dispose();
       if (engineRef.current === engine) engineRef.current = null;
     };
@@ -796,6 +824,7 @@ function StageImpl({
     if (!element) return undefined;
     const wheel = (event: WheelEvent) => {
       event.preventDefault();
+      if (mode.enabled && mode.scrub(Math.sign(event.deltaY)*8)) return;
       const lines =
         event.deltaMode === WheelEvent.DOM_DELTA_LINE
           ? 16
@@ -908,7 +937,7 @@ function StageImpl({
     }
     const right = event.pointerType === 'mouse' && event.button === 2;
     if (event.pointerType === 'mouse' && event.button !== 0 && !right) return;
-    if (onPaint && !right && !event.shiftKey) {
+    if (!mode.enabled && onPaint && !right && !event.shiftKey) {
       const spot = screenToGround(event.clientX, event.clientY, 0);
       const home = islandsRef.current[0];
       if (spot && home && over(home, spot)) {
@@ -940,6 +969,11 @@ function StageImpl({
     if (held.kept || !held.click || event.type !== 'pointerup' || !(event.target instanceof HTMLCanvasElement)) {
       return;
     }
+    if (mode.enabled) {
+      const rect = pointerRect(event.target);
+      pickAt(event.clientX-rect.left,event.clientY-rect.top,rect.width,rect.height);
+      return;
+    }
     const spot = screenToGround(event.clientX, event.clientY, 0);
     const home = islandsRef.current[0];
     if (onPlace) {
@@ -947,7 +981,7 @@ function StageImpl({
       return;
     }
     if (pickActor.current) {
-      const rect = event.currentTarget.getBoundingClientRect();
+      const rect = pointerRect(event.target);
       const hit = pickActor.current(2 * (event.clientX - rect.left) / rect.width - 1, 1 - 2 * (event.clientY - rect.top) / rect.height);
       if (hit?.handled) return;
       if (hit?.id && onSelectItem) return onSelectItem(hit.id);
@@ -1041,6 +1075,7 @@ function StageImpl({
       data-engine="thousand-eye-world"
       data-drawn={drawn ? village : undefined}
       data-placing={onPlace ? '' : undefined}
+      onClickCapture={event=>{if(mode.enabled && event.target instanceof HTMLCanvasElement)event.stopPropagation();}}
       onPointerDown={press}
       onPointerMove={pull}
       onPointerUp={release}
@@ -1060,8 +1095,9 @@ function StageImpl({
           />
         </div>
       )}
+      {!failed && decor != null && <><RewindControls /><MaterialTuner /></>}
       {!failed && decor != null && (
-        <ActorLayer key={generation} cameraFrame={lastCamRef} blocks={blocks} pick={pickActor} canvas={canvasRef} submit={modelFrame}>
+        <ActorLayer key={generation} worldScene={worldScene} cameraFrame={lastCamRef} blocks={blocks} pick={pickActor} canvas={canvasRef} submit={modelFrame}>
           {homes.some(home => home.profile) ? (
             <>
               <WorldResidents homes={homes} bridges={bridges} focus={focus} guardianAway={guardianAway} treeAt={treeAt} notes={notes} onBoard={onBoard} />
@@ -1091,11 +1127,4 @@ function StageImpl({
   );
 }
 
-const WorldStage = memo(StageImpl);
-
-// Keep the same Thousand-Eye world when a viewer signs in. The full compatibility scene
-// is only needed on browsers without WebGPU.
-export const Stage = memo(function Stage(props: StageProps) {
-  if (props.decor != null && (typeof navigator === 'undefined' || !navigator.gpu)) return <InteractiveStage {...props} />;
-  return <WorldStage {...props} />;
-});
+export const Stage = memo(StageImpl);

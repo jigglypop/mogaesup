@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import { Box3, DataTexture, LinearFilter, Matrix4, Vector3, type Group, type Mesh, type MeshBasicMaterial, type Object3D, type PlaneGeometry, type SkinnedMesh } from 'three';
+import { Box3, DataTexture, LinearFilter, Matrix4, Vector3, type Group, type Mesh, type MeshBasicMaterial, type Object3D, type PlaneGeometry, type SkinnedMesh } from '../../grain/scene';
 
 /** Only the Thousand-Eye model pass supplies this. The fallback scene keeps its existing shadows. */
 export const WalkerGroundingContext = createContext(false);

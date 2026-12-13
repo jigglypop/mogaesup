@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 
-import { useFrame } from '@react-three/fiber';
-import { CanvasTexture, MeshBasicMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace, type Mesh } from 'three';
+import { useFrame } from '../../grain/host';
+import { CanvasTexture, MeshBasicMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace, type Mesh } from '../../grain/scene';
 
 import type { CellRect, GroundHeight } from '../tiles';
 

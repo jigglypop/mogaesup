@@ -65,7 +65,7 @@ import {
   Float32BufferAttribute,
   type WebGLProgramParametersWithUniforms,
   type WebGLRenderer,
-} from 'three';
+} from '../../../grain/scene';
 import { adaptBirdRig, applyPhenotypeToBirdRig } from '../birdRig';
 import { PetMotion, computeEmergentChannelDelta } from '../petMotion';
 import { adaptGlbRig, applyPhenotypeToGlbRig } from '../petRig';

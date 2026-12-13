@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compatiblePartSlots, hasConflictingPartSlots, selectPartSlot } from '../factory/parts';
-import { Bone, BufferGeometry, Group, MeshStandardMaterial, Skeleton, SkinnedMesh } from 'three';
+import { Bone, BufferGeometry, Group, MeshStandardMaterial, Skeleton, SkinnedMesh } from '../../grain/scene';
 import { NativeWardrobe } from '../native-wardrobe';
 
 describe('머리 파츠 조합', () => {

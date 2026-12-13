@@ -7,7 +7,7 @@ import type {
   TileGroupConfig,
   WallCategory,
   WallGroupConfig,
-} from 'gaesup-world/building';
+} from '../../grain/building';
 
 /**
  * The parts of the building store an edit changes and a save writes. The store (immer) replaces a part whenever its

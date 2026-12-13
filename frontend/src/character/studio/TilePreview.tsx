@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createRoot, events, extend, useFrame, useThree } from '@react-three/fiber';
-import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createRoot, events, extend, useFrame, useThree } from '../../grain/host';
+import * as THREE from '../../grain/scene';
+import { WebGPURenderer } from '../../grain/surface';
+import { OrbitControls } from '../../grain/scene';
 import type { Tile } from './api';
 
 extend(THREE as unknown as Parameters<typeof extend>[0]);

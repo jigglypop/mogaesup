@@ -1,7 +1,7 @@
 import { createContext, useContext, useRef, type ReactNode } from 'react';
 
-import { useFrame } from '@react-three/fiber';
-import type { Group } from 'three';
+import { useFrame } from '../../grain/host';
+import type { Group } from '../../grain/scene';
 
 import type { V3 } from './kit';
 import { MOVING, Static } from './Static';

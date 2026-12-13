@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
+import type { RapierRigidBody } from '../grain/bodies';
 
 import { authApi } from '../api/endpoints';
 import { doubtSession } from '../auth/sessionWork';

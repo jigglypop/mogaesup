@@ -1,6 +1,6 @@
-import { Box3 } from 'three';
+import { Box3 } from '../../grain/scene';
 
-import { gltfAssetCache } from 'gaesup-world';
+import { gltfAssetCache } from '../../grain/runtime';
 
 import type { LocalBox, Vec3 } from './objects';
 

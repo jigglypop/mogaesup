@@ -1,5 +1,5 @@
-import { Box3, BufferAttribute, Group, Matrix4, MeshStandardMaterial, Skeleton, Vector3, type Bone, type Object3D, type SkinnedMesh, type Material, type Texture, type BufferGeometry } from 'three';
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { Box3, BufferAttribute, Group, Matrix4, MeshStandardMaterial, Skeleton, Vector3, type Bone, type Object3D, type SkinnedMesh, type Material, type Texture, type BufferGeometry } from '../grain/scene';
+import { GrainModelLoader, type GLTF } from '../grain/model';
 import { disposeObjectResources } from './assets/gpu-resources';
 import { downloadBytes } from './assets/download';
 import { loadFailure } from './assets/load-failure';
@@ -234,7 +234,7 @@ export class NativeWardrobe {
       catch (error) { throw loadFailure(error, '의상 모델'); }
       const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(v => v.toString(16).padStart(2, '0')).join('');
       if (digest !== spec.sha256) throw new Error('의상 파일이 검수한 버전과 달라요.');
-      const source = await new GLTFLoader().parseAsync(bytes, '');
+      const source = await new GrainModelLoader().parseAsync(bytes, spec.url, undefined, this.lifetime.signal);
       matteCharacter(source.scene);
       const entry: Entry = { spec, source, group: new Group(), skeletons: new Set(), touched: performance.now(), keys: new Map(), pivot: new Vector3(), rest: new Map(), originalGeometries: new Set() };
       try {

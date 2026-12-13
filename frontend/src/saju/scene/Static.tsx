@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-import { BufferAttribute, BufferGeometry, DoubleSide, Matrix4, Mesh, MeshStandardMaterial, type Group, type Material, type Object3D } from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { BufferAttribute, BufferGeometry, DoubleSide, Matrix4, Mesh, MeshStandardMaterial, type Group, type Material, type Object3D } from '../../grain/scene';
+import { mergeGeometries } from '../../grain/geometry';
 
 import { plainLook } from './kit';
 
@@ -21,7 +21,9 @@ function paint(rough: number, metal: number, twoSided: boolean): MeshStandardMat
   const key = `${rough}|${metal}|${twoSided}`;
   let material = painted.get(key);
   if (!material) {
-    material = new MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: metal, ...(twoSided ? { side: DoubleSide } : {}) });
+    material = new MeshStandardMaterial({ roughness: rough, metalness: metal, ...(twoSided ? { side: DoubleSide } : {}) });
+    // The native material constructor ignores this switch. Merged charms carry all pigment in their vertices.
+    material.vertexColors = true;
     painted.set(key, material);
   }
   return material;

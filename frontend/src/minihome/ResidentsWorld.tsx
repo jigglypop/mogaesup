@@ -1,9 +1,9 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
-import { useFrame } from '@react-three/fiber';
-import { Vector3 } from 'three';
+import { useFrame } from '../grain/host';
+import { Vector3 } from '../grain/scene';
 
-import type { GaesupRuntime, NPCInstanceData, NPCTemplate } from 'gaesup-world';
+import type { GaesupRuntime, NPCInstanceData, NPCTemplate } from '../grain/runtime';
 
 import type { CatalogItem } from '../api/types';
 import { clearNpcLayer, setNpcLayer } from '../pets/npcLayer';

@@ -12,7 +12,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const script = fileURLToPath(new URL('../../scripts/props-normalize.mjs', import.meta.url));
-const packageGltf = resolve(dirname(fileURLToPath(import.meta.resolve('gaesup-world'))), '../public/gltf');
+const packageGltf = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.data/gaesup-assets/gltf');
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder });
 let work = '';
 

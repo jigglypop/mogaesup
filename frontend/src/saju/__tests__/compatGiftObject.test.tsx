@@ -1,6 +1,6 @@
 import { act } from 'react';
 
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three';
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from '../../grain/scene';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { mount } from '../../__tests__/mount';

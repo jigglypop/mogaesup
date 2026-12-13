@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
-import { advance, flushGlobalEffects, useThree } from '@react-three/fiber';
+import { advance, flushGlobalEffects, useThree } from '../grain/host';
 
-import { createIdleFrameGate, useCanvasFrameScheduler, useInputBackend } from 'gaesup-world';
+import { createIdleFrameGate, useCanvasFrameScheduler, useInputBackend } from '../grain/runtime';
 
 /** Input that keeps the canvas drawing every display frame. */
 const ACTIVITY = ['pointerdown', 'pointermove', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove'] as const;
@@ -33,7 +33,7 @@ export function isWorldInput(event: Event, world: Element | null | undefined): b
 }
 
 /**
- * gaesup-world's `IdleFrameRate` (1.7.0) with two changes: the camera counts as moving only past {@link CAMERA_STILL},
+ * the island runtime's `IdleFrameRate` (1.7.0) with two changes: the camera counts as moving only past {@link CAMERA_STILL},
  * and only input to the world counts ({@link isWorldInput}), not input anywhere on the page. The engine's own can come
  * back once it does both. Draws every display frame within `after` seconds of input, a moving camera or walking
  * residents, and `fps` frames a second after that. It paces the canvas itself (`frameloop="never"` while mounted);

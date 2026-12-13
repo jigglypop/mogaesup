@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 
-import { useFrame } from '@react-three/fiber';
+import { useFrame } from '../../grain/host';
 import {
   AdditiveBlending,
   Box3,
@@ -26,9 +26,9 @@ import {
   type OrthographicCamera,
   type PointLight,
   type Scene,
-} from 'three';
-import { abs, attribute, cameraProjectionMatrix, cos, dot, exp, float, Fn, fract, max, mix, modelViewMatrix, positionGeometry, sin, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl';
-import { MeshBasicNodeMaterial, type Node } from 'three/webgpu';
+} from '../../grain/scene';
+import { abs, attribute, cameraProjectionMatrix, cos, dot, exp, float, Fn, fract, max, mix, modelViewMatrix, positionGeometry, sin, smoothstep, step, uniform, vec2, vec3, vec4 } from '../../grain/shading';
+import { MeshBasicNodeMaterial, type Node } from '../../grain/surface';
 
 import type { Build, Lamp, Life } from './build';
 import { WATER_LEVEL } from './mood';

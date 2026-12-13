@@ -1,7 +1,6 @@
-import { AnimationMixer, Box3, LoopOnce, type AnimationAction, type AnimationClip, type Mesh, type Object3D, type SkinnedMesh } from 'three';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { AnimationMixer, Box3, LoopOnce, type AnimationAction, type AnimationClip, type Mesh, type Object3D, type SkinnedMesh } from '../../grain/scene';
+import { attachmentFit, GrainModelLoader } from '../../grain/model';
+import { clone as cloneSkinned } from '../../grain/animation';
 
 // A guardian dog's model as frontend/scripts/guardians-normalize.mjs leaves it: one unit tall, standing on the origin
 // and facing +z. Each is fetched once, and its mesh and picture are shared by every home that dog keeps. A dog whose rig
@@ -79,7 +78,8 @@ export function dogModelOf({ scene, animations }: { scene: Object3D; animations:
   const clips = clipsOf(animations);
   // Measured through the scene: the file keeps its vertices packed, behind a transform that unpacks them.
   const box = clips ? measureIdling(scene, clips.idle) : new Box3().setFromObject(scene);
-  return { scene, halfWidth: Math.max(-box.min.x, box.max.x), back: box.min.z, clips };
+  const fit = attachmentFit(scene);
+  return { scene, halfWidth: fit?.[0] ?? Math.max(-box.min.x, box.max.x), back: fit?.[1] ?? box.min.z, clips };
 }
 
 const models = new Map<string, Promise<DogModel>>();
@@ -90,7 +90,7 @@ export const dogModelUrl = (id: string) => `/gltf/guardians/${id}.glb`;
 export function loadDogModel(id: string): Promise<DogModel> {
   let model = models.get(id);
   if (!model) {
-    model = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(dogModelUrl(id)).then(dogModelOf);
+    model = new GrainModelLoader().loadAsync(dogModelUrl(id)).then(dogModelOf);
     models.set(id, model);
     model.catch(() => models.delete(id));
   }

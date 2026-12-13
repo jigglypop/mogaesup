@@ -6,7 +6,7 @@
  * A model stands on y = 0 facing +z, its left at +x. Angles are radians about those axes, as a four-legged pet's are
  * (`petRig.ts`): pitch nose down, yaw to its left, roll onto its right side.
  */
-import { Box3, Euler, Group, Quaternion, Vector3, type Object3D, type SkinnedMesh } from 'three';
+import { Box3, Euler, Group, Quaternion, Vector3, type Object3D, type SkinnedMesh } from '../../grain/scene';
 
 import type { PetPhenotype } from './flypetClient';
 import { hasGlbSkeleton, installGeneticShadersOnGlb, syncGeneticShaderUniforms } from './geneticShader';

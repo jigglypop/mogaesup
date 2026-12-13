@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
-import { CuboidCollider, RigidBody } from '@react-three/rapier';
-import { Color, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
+import { CuboidCollider, RigidBody } from '../../grain/bodies';
+import { Color, InstancedMesh, Matrix4, Quaternion, Vector3 } from '../../grain/scene';
 
 import { ArenaBlocks, ArenaColliders, type Box } from '../arena';
 import type { Vec3 } from '../protocol';

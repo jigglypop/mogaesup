@@ -2,7 +2,7 @@ import {
   BUILDING_TILE_PRESETS, BUILDING_WALL_PRESETS, DEFAULT_BUILDING_OBJECT_CATALOG,
   createBuildingScopeId, edgeToWallTransform,
   type BuildingSerializedState, type PlacedObject, type TileConfig, type WallConfig,
-} from 'gaesup-world/building';
+} from '../../grain/building';
 
 import { loadModelBounds } from './bounds';
 import { pickBoxOf, type LocalBox } from './objects';

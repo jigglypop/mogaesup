@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
-import type { Group } from 'three';
+import { useFrame } from '../../grain/host';
+import type { Group } from '../../grain/scene';
 
 import { Built } from './Built';
 import { drawBoatHull } from './boatHull';

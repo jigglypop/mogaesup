@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useRef } from 'react';
 
-import { Html } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
-import { CuboidCollider, RigidBody } from '@react-three/rapier';
-import { Color, Matrix4, Quaternion, Vector3, type Group, type InstancedMesh, type Mesh } from 'three';
+import { Html } from '../../grain/hostHelpers';
+import { useFrame } from '../../grain/host';
+import { CuboidCollider, RigidBody } from '../../grain/bodies';
+import { Color, Matrix4, Quaternion, Vector3, type Group, type InstancedMesh, type Mesh } from '../../grain/scene';
 
-import { AFTER_MOTION_FRAME_ORDER, useEngineFrame, useGaesupStoreApi, useInteractionSystem, useStateSystem, type CameraOption, type CameraType } from 'gaesup-world';
-import { useClickNavigationRoute } from 'gaesup-world/navigation';
+import { AFTER_MOTION_FRAME_ORDER, useEngineFrame, useGaesupStoreApi, useInteractionSystem, useStateSystem, type CameraOption, type CameraType } from '../../grain/runtime';
+import { useClickNavigationRoute } from '../../grain/runtime';
 
 import { useLivePlayers } from '../../minihome/live';
 import { ArenaBlocks, standFor, useArenaTrip, type Box } from '../arena';

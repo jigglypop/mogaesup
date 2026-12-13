@@ -8,8 +8,8 @@ vi.mock('../registry', () => ({
       ? { kind, replacesIsland: kind !== 'pair', controlsPlayer: kind === 'kart', World: () => null, Panel: () => null, Result: () => null }
       : null,
 }));
-vi.mock('gaesup-world', async (original) => ({
-  ...(await original<typeof import('gaesup-world')>()),
+vi.mock('../../grain/runtime', async (original) => ({
+  ...(await original<typeof import('../../grain/runtime')>()),
   useWorldInputScope: () => ({ dispatchKey: () => {}, registerSurface: () => () => {}, onBlur: () => () => {} }),
 }));
 

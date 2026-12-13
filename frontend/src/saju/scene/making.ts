@@ -1,4 +1,4 @@
-import type { WebGPURenderer } from 'three/webgpu';
+import type { WebGPURenderer } from '../../grain/surface';
 
 // A village's canvas calls for some seventy pipelines in its first frames: every material as the picture, the sun's
 // shadows and the darkroom's own passes draw it. Made as a frame asks for them, the graphics process builds them one

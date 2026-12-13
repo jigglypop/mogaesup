@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createBuildingStore, type BuildingSerializedState, type PlacedObject } from 'gaesup-world/building';
+import { createBuildingStore, type BuildingSerializedState, type PlacedObject } from '../../grain/building';
 
 import { createEditHistory } from '../edit/history';
 

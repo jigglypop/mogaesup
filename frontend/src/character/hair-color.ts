@@ -1,6 +1,6 @@
-import { Color, MeshStandardMaterial } from 'three';
-import { mix, texture, uniform, vec3, vec4 } from 'three/tsl';
-import type { Node } from 'three/webgpu';
+import { Color, MeshStandardMaterial } from '../grain/scene';
+import { mix, texture, uniform, vec3, vec4 } from '../grain/shading';
+import type { Node } from '../grain/surface';
 
 import { ownProgramKey } from './program-key';
 
@@ -54,9 +54,9 @@ export function hairColorControl(material: MeshStandardMaterial) {
   const luminance = original.dot(vec3(.2126, .7152, .0722));
   const recolored = mix(original, target.mul(luminance.add(LIGHT_EPSILON).div(reference)).clamp(0, 1), amount);
   Object.assign(material, { colorNode: sampled ? vec4(recolored, sampled.a) : recolored });
-  const oldCompile = material.onBeforeCompile.bind(material);
+  const oldCompile = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
-    oldCompile(shader, renderer);
+    oldCompile?.call(material, shader, renderer);
     shader.uniforms.hairTarget = { value: target.value };
     shader.uniforms.hairAmount = amount;
     shader.uniforms.hairReference = reference;

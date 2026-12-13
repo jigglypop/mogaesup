@@ -16,7 +16,7 @@ import {
   useBuildingStoreApi,
   type BuildingOptionMeta,
   type FarmPlotConfig,
-} from 'gaesup-world/building';
+} from '../grain/building';
 
 import type { CatalogItem } from '../api/types';
 import { Icon } from '../ui/icons';
@@ -118,7 +118,7 @@ type DecorateProps = {
 };
 
 /**
- * 꾸미기: the island's decorating tools over gaesup-world's building store. 선택 picks placed objects to move, turn,
+ * 꾸미기: the island's decorating tools over the island runtime's building store. 선택 picks placed objects to move, turn,
  * copy or remove; 놓기, 칠하기 and 지우기 are the engine's tools, working on the drawer's objects, floors or walls.
  */
 export function Decorate({ session, studioItems, residents, npcItems, onChangeIsland, ownerId }: DecorateProps) {

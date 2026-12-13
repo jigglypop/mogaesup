@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Matrix4, Vector3 } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 import { defaultPartEdit, EDITABLE_PARTS, editGeometry, partEditMatrix, restGeometry, validPartEdit, type PartEdit } from '../part-edit';
 

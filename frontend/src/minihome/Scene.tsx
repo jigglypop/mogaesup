@@ -1,27 +1,25 @@
 import { memo, Suspense, useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 
-import { Canvas, useThree } from '@react-three/fiber';
-import type { RapierRigidBody } from '@react-three/rapier';
-import type { Group } from 'three';
+import { Canvas, useThree } from '../grain/host';
+import type { RapierRigidBody } from '../grain/bodies';
+import type { Group } from '../grain/scene';
 
 import {
   CascadedSun,
-  ContactShadows,
   GaesupController,
   GaesupWorldContent,
   GameplayArea,
   hexToLinearRgb,
   InteractionTracker,
   LightingZone,
-  Nameplates,
   SkyEnvironment,
   useRendererRecovery,
   WorldGi,
   WorldPhysics,
   type GiEnvironment,
   type WorldQuality,
-} from 'gaesup-world';
-import { BuildingController } from 'gaesup-world/building';
+} from '../grain/runtime';
+import { BuildingController } from '../grain/building';
 
 import { useGameStage } from '../games/room';
 import { createWorldRenderer } from '../rendering/worldRenderer';
@@ -134,8 +132,6 @@ export const Scene = memo(function Scene({ quality, postProcessing, cinematic, i
           <EditCanvas />
           {onIsland && template.areas.map((area) => <GameplayArea key={`${template.id}:${area.id}`} {...area} />)}
           {onIsland && template.rooms.map((room) => <LightingZone key={`${template.id}:${room.id}`} {...room} />)}
-          <ContactShadows />
-          <Nameplates />
         </GaesupWorldContent>
       </Suspense>
     </Canvas>

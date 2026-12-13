@@ -1,7 +1,7 @@
 import { act } from 'react';
 
 import { MemoryRouter } from 'react-router-dom';
-import { Texture, TextureLoader } from 'three';
+import { Texture, TextureLoader } from '../../grain/scene';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { ApiRequestError, ApiTimeoutError } from '../../api/client';

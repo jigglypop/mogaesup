@@ -1,7 +1,7 @@
-import { Vector3, type Camera } from 'three';
+import { Vector3, type Camera } from '../../grain/scene';
 
-import { CAMERA_CONTROLLER_MODE_OPTIONS, type CameraOptionType, type GaesupRuntime } from 'gaesup-world';
-import { createBuildingScopeId, type PlacedObject } from 'gaesup-world/building';
+import { CAMERA_CONTROLLER_MODE_OPTIONS, type CameraOptionType, type GaesupRuntime } from '../../grain/runtime';
+import { createBuildingScopeId, type PlacedObject } from '../../grain/building';
 
 import { modelBounds } from './bounds';
 import type { EditHistory } from './history';

@@ -1,4 +1,4 @@
-import { Color, DataTexture, MeshStandardMaterial, Texture, type WebGLRenderer, type WebGLProgramParametersWithUniforms } from 'three';
+import { Color, DataTexture, MeshStandardMaterial, Texture, type WebGLRenderer, type WebGLProgramParametersWithUniforms } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { hairColorControl, hairMapLight, hairMaterialLight } from '../hair-color';
@@ -66,6 +66,18 @@ describe('hair colour light reference', () => {
     expect(material.normalMap).toBe(normalMap);
     expect(material.color).toEqual(source);
     expect(material.opacity).toBe(.7);
+  });
+
+  it('retains an existing material hook and its receiver when adding the dye uniforms', () => {
+    const material = new MeshStandardMaterial();
+    material.onBeforeCompile = function (shader) {
+      expect(this).toBe(material);
+      shader.uniforms.strandMask = { value: 7 };
+    };
+    hairColorControl(material);
+    const shader = compiled(material);
+    expect(shader.uniforms.strandMask!.value).toBe(7);
+    expect(shader.uniforms.hairAmount!.value).toBe(0);
   });
 
   it('keeps each material its own reference: a flat scalp cap takes the chosen colour like the strands around it', () => {

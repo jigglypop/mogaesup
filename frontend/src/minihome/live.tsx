@@ -10,8 +10,8 @@ import {
   type RefObject,
 } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
-import type { Group } from 'three';
+import type { RapierRigidBody } from '../grain/bodies';
+import type { Group } from '../grain/scene';
 
 import { Link } from 'react-router-dom';
 
@@ -22,7 +22,7 @@ import {
   useUIConfigStore,
   type MultiplayerConfig,
   type PlayerState,
-} from 'gaesup-world';
+} from '../grain/runtime';
 
 import { authApi } from '../api/endpoints';
 import type { User } from '../api/types';

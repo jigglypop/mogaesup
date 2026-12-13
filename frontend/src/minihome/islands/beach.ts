@@ -1,4 +1,4 @@
-import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig } from 'gaesup-world/building';
+import type { BuildingSerializedState, MeshConfig, PlacedObject, TileConfig } from '../../grain/building';
 
 import { area, arrive, at, decor, fire, flag, groupTiles, model, PLANKS, SAND_MESH, standIns, TALL_GRASS, tilesFromMap, tree, withBaseMeshes } from './kit';
 import { BEACH } from './sky';

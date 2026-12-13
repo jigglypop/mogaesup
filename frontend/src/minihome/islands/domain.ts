@@ -1,4 +1,4 @@
-import type { RuntimeDomainBinding } from 'gaesup-world';
+import type { RuntimeDomainBinding } from '../../grain/runtime';
 
 import type { IslandId } from './types';
 

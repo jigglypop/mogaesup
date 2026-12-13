@@ -16,9 +16,9 @@ import {
   type Object3D,
   type Scene,
   type Texture,
-} from 'three';
-import { uniform } from 'three/tsl';
-import type { WebGPURenderer } from 'three/webgpu';
+} from '../../../grain/scene';
+import { uniform } from '../../../grain/shading';
+import type { WebGPURenderer } from '../../../grain/surface';
 
 import { WATER_LEVEL } from '../mood';
 
@@ -132,7 +132,7 @@ export class Mirror {
     // Its right is the view's left: a picture drawn off the canvas's middle (the page's panels) lies off it the other
     // way in the mirror.
     mirror.projectionMatrix.copy(view.projectionMatrix);
-    mirror.projectionMatrix.elements[12] *= -1;
+    mirror.projectionMatrix.elements[12] = -mirror.projectionMatrix.elements[12]!;
     surfaceInView.copy(SURFACE).applyMatrix4(mirror.matrixWorldInverse);
     viewPlane.set(surfaceInView.normal.x, surfaceInView.normal.y, surfaceInView.normal.z, surfaceInView.constant);
     clipNear(mirror.projectionMatrix, viewPlane, view.coordinateSystem, view.reversedDepth);

@@ -42,7 +42,7 @@ const { saver, real, history, leaveIsland } = vi.hoisted(() => {
     leaveIsland: vi.fn(),
   };
 });
-vi.mock('gaesup-world', () => ({
+vi.mock('../../grain/runtime', () => ({
   GaesupWorld: ({ children }: { children: ReactNode }) => children,
   ToastHost: () => null,
   useAmbientBgm: () => {},

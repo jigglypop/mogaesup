@@ -22,7 +22,7 @@ import sharp from 'sharp';
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const props = resolve(frontend, '../scripts/props');
-const packageGltf = resolve(dirname(fileURLToPath(import.meta.resolve('gaesup-world'))), '../public/gltf');
+const packageGltf = resolve(frontend, '../.data/gaesup-assets/gltf');
 const manifest = JSON.parse(readFileSync(join(props, 'manifest.json'), 'utf8'));
 const args = process.argv.slice(2);
 const replace = args.includes('--replace');
@@ -51,7 +51,7 @@ function boxOf(document) {
 let engineCatalog;
 /** The scale the engine places the package model at (its catalog's `defaultScale`): what makes its box the island size. */
 async function placedScale(item) {
-  engineCatalog ??= (await import('gaesup-world/building')).DEFAULT_BUILDING_OBJECT_CATALOG;
+  engineCatalog ??= (await import('../vendor/island/catalog.js')).DEFAULT_BUILDING_OBJECT_CATALOG;
   const entry = engineCatalog.find((object) => object.id === item.id || object.modelUrl === `gltf/${item.file}`);
   if (!entry) throw new Error(`${item.id}: no engine catalog entry for ${item.file}; give it a manifest \`fit\``);
   return entry.defaultScale ?? 1;

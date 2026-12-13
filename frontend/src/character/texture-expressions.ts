@@ -1,6 +1,6 @@
-import * as THREE from 'three';
-import { texture, uniform } from 'three/tsl';
-import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import * as THREE from '../grain/scene';
+import { texture, uniform } from '../grain/shading';
+import type { GLTF } from '../grain/model';
 import { downloadBytes } from './assets/download';
 import { loadFailure } from './assets/load-failure';
 import { matteMaterial } from './matte-materials';
@@ -9,7 +9,7 @@ import { ownProgramKey } from './program-key';
 export const expressionNames = { neutral: '기본', smile: '웃음', cry: '울음', angry: '화남', surprise: '놀람', blink: '눈 감기' };
 export type ExpressionName = keyof typeof expressionNames;
 export type FaceLayout = { eye: number; mouth: number; spacing: number; size: number };
-type Surface = { index: number; texture: THREE.Texture; original: THREE.TextureSource<unknown> };
+type Surface = { index: number; texture: THREE.Texture; original: THREE.Texture['source'] };
 type Entry = { surface: Surface; source: THREE.Source<ImageBitmap>; image: ImageBitmap };
 type SavedMap = { material: number; url: string; sha256: string };
 
@@ -44,7 +44,7 @@ export class TextureExpressions {
   private restore() {
     this.surfaces.forEach(surface => this.update(surface, surface.original));
   }
-  private update(surface: Surface, source: THREE.TextureSource<unknown>) {
+  private update(surface: Surface, source: THREE.Texture['source']) {
     // WebGPU material nodes retain the texture used when the graph is built.
     // Keep that texture (and its UV channel/transform) and replace its pixels.
     surface.texture.source = source;

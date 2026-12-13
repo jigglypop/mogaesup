@@ -1,11 +1,11 @@
+import { needsDictionary } from '../../grain/assets/binary';
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import {
   AnimationMixer, Bone, Box3, BoxGeometry, BufferGeometry, Float32BufferAttribute, Group, Mesh,
   MeshBasicMaterial, PlaneGeometry, Skeleton, SkinnedMesh, Uint16BufferAttribute, Vector3,
-} from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+} from '../../grain/scene';
+import { GrainModelLoader } from '../../grain/model';
 import { describe, expect, it, vi } from 'vitest';
 import { placeWalkerBody, walkerShadowMap, walkerSole } from '../scene/walkerGround';
 
@@ -59,13 +59,17 @@ describe('Thousand-Eye 캐릭터의 접지와 그림자', () => {
     expect(shadow.visible).toBe(true);
   });
 
-  it('배포된 02.glb의 실제 스키닝된 보행 자세에서 발이 높이 보정 후 지면에 닿는다', async () => {
+  it('배포된 02.grain의 실제 스키닝된 보행 자세에서 발이 높이 보정 후 지면에 닿는다', async () => {
     vi.stubGlobal('self', globalThis);
     vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }));
     try {
-      const bytes = readFileSync(new URL('../../../public/gltf/guardians/02.glb', import.meta.url));
-      const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-      const { scene, animations } = await loader.parseAsync(Uint8Array.from(bytes).buffer, '');
+      const bytes = readFileSync(new URL('../../../public/gltf/guardians/02.grain', import.meta.url));
+      const loader = new GrainModelLoader();
+      const buffer = Uint8Array.from(bytes).buffer;
+      const dictionary = needsDictionary(buffer)
+        ? Uint8Array.from(readFileSync(new URL('../../../public/gltf/guardians/_motion.gseam', import.meta.url))).buffer
+        : undefined;
+      const { scene, animations } = await loader.parseAsync(buffer, '', dictionary);
       const sole = walkerSole(scene);
       const mixer = new AnimationMixer(scene);
       mixer.clipAction(animations.find((clip) => clip.name === 'walk')!).play();
@@ -89,7 +93,7 @@ describe('Thousand-Eye 캐릭터의 접지와 그림자', () => {
     const model = new Mesh(new BoxGeometry(1, 1, 1));
     model.position.y = 0.7;
     expect(walkerSole(model)()).toBeCloseTo(0.2);
-    const { width, height, data } = walkerShadowMap().image;
+    const { width, height, data } = walkerShadowMap().image!;
     const alpha = (x: number) => data![((height / 2) * width + x) * 4 + 3]!;
     expect(alpha(0)).toBe(0);
     expect(alpha(width / 4)).toBeGreaterThan(0);

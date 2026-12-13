@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
-import type { BuildingSerializedState } from 'gaesup-world/building';
+import type { RapierRigidBody } from '../grain/bodies';
+import type { BuildingSerializedState } from '../grain/building';
 
 import type { User } from '../api/types';
 import { useLiveSelf } from '../minihome/live';

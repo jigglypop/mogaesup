@@ -1,5 +1,5 @@
 import { gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
-import { Color, DataTexture, DataUtils, EquirectangularReflectionMapping, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector3 } from 'three';
+import { Color, DataTexture, DataUtils, EquirectangularReflectionMapping, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector3 } from '../../grain/scene';
 
 // The hour the village is seen at: where the sun stands, what colour its light and the sky's are, and how the sea
 // answers them. The sun's lamp, the sky the scene is lit by, the haze and the water all read the same mood, so they agree.

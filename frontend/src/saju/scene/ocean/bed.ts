@@ -1,6 +1,6 @@
-import { Vector2, Vector3, type Color, type Texture } from 'three';
-import { abs, color, dot, float, Fn, fwidth, length, Loop, max, min, mix, positionGeometry, sin, smoothstep, texture, uniform, varyingProperty, vec2, vec3 } from 'three/tsl';
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node, type UniformArrayNode } from 'three/webgpu';
+import { Vector2, Vector3, type Color, type Texture } from '../../../grain/scene';
+import { abs, color, dot, float, Fn, fwidth, length, Loop, max, min, mix, positionGeometry, sin, smoothstep, texture, uniform, varyingProperty, vec2, vec3 } from '../../../grain/shading';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial, type Node, type UniformArrayNode } from '../../../grain/surface';
 
 import { DEEP, FALL, FLOOR, MAX_ISLANDS, SHELF_SPREAD, SHELVING, SHOAL } from './shore';
 

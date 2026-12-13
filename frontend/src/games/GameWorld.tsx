@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, type RefObject } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
+import type { RapierRigidBody } from '../grain/bodies';
 
 import { useActiveGame, useGameRoom, useGameStage, useGameState } from './room';
 import type { GameClient } from './useGameSession';

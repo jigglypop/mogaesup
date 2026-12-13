@@ -1,4 +1,4 @@
-import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType } from 'three';
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, UnsignedByteType } from '../../../grain/scene';
 
 import { paint } from '../painter';
 import { causticsData, detailData, foamData, SEA_TILE } from './seaTiles';

@@ -1,5 +1,5 @@
 import { gearHypot } from 'thousand/gear';
-import { Color } from 'thousand/three';
+import { Color } from 'thousand/scene';
 
 import type { TerrainCell } from '../../../api/types';
 import { Builder, type Build } from '../build';

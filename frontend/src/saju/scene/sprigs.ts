@@ -1,7 +1,7 @@
-import { BufferAttribute, BufferGeometry, DoubleSide, FrontSide, IcosahedronGeometry, Vector3, type Material } from 'three';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { attribute, cos, mat4, max, mix, normalize, normalLocal, normalViewGeometry, positionGeometry, positionLocal, sin, texture, transformNormal, transformNormalToView, uniform, vec3, vec4 } from 'three/tsl';
-import { MeshStandardNodeMaterial, type Node, type NodeBuilder } from 'three/webgpu';
+import { BufferAttribute, BufferGeometry, DoubleSide, FrontSide, IcosahedronGeometry, Vector3, type Material } from '../../grain/scene';
+import { mergeVertices } from '../../grain/geometry';
+import { attribute, cos, mat4, max, mix, normalize, normalLocal, normalViewGeometry, positionGeometry, positionLocal, sin, texture, transformNormal, transformNormalToView, uniform, vec3, vec4 } from '../../grain/shading';
+import { MeshStandardNodeMaterial, type Node, type NodeBuilder } from '../../grain/surface';
 
 import type { SprigKind } from './build';
 import { noise3 } from './noise';

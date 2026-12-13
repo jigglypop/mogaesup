@@ -2,9 +2,9 @@ import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from
 import { PassengerHull, type BoatRide } from './BeachBoat';
 import { SEAT_HEIGHT } from './surfBeach';
 
-import { useFrame, useThree } from '@react-three/fiber';
-import { AnimationMixer, CanvasTexture, DoubleSide, LoopOnce, LoopRepeat, MeshStandardMaterial, SRGBColorSpace, Vector3, type AnimationAction, type AnimationClip, type Group, type Object3D } from 'three';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { useFrame, useThree } from '../../grain/host';
+import { AnimationMixer, CanvasTexture, DoubleSide, LoopOnce, LoopRepeat, MeshStandardMaterial, SRGBColorSpace, Vector3, type AnimationAction, type AnimationClip, type Group, type Object3D } from '../../grain/scene';
+import { clone as cloneSkinned } from '../../grain/animation';
 
 import { balloonElement } from '../../minihome/balloons/dom';
 import { DEFAULT_BALLOON, PERSON_COLORS, balloonOf, readableInk } from '../../minihome/balloons/designs';
@@ -113,7 +113,7 @@ function inPlace(clip: AnimationClip): AnimationClip {
 }
 
 /** One dog as a walker: its own copy of the model, playing what `action()` says (a move once, each time `moves()` counts one). */
-function Figure({ dog, action, moves, holder, aboard = false }: { dog: string; action: () => Action; moves: () => number; holder: RefObject<Group | null>; aboard?: boolean }) {
+function Figure({ seamId, dog, action, moves, holder, aboard = false }: { seamId: string; dog: string; action: () => Action; moves: () => number; holder: RefObject<Group | null>; aboard?: boolean }) {
   const model = useDogModel(dog);
   const grounded = useContext(WalkerGroundingContext);
   const body = useRef<Group>(null);
@@ -204,7 +204,7 @@ function Figure({ dog, action, moves, holder, aboard = false }: { dog: string; a
   useEffect(() => () => void made?.mixer?.stopAllAction(), [made]);
   if (!made || !ready) return null;
   return (
-    <group ref={holder}>
+    <group ref={holder} userData={{seamId}}>
       {aboard && <PassengerHull />}
       {grounded && (
         <mesh ref={shadow} position={[0, 0, 0.05]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => undefined}>
@@ -599,13 +599,13 @@ export function Walkers({
   const design = balloonOf(balloon);
   return (
     <>
-      {own && <Figure key={`self:${own}`} dog={own} action={() => mine.current.action} moves={() => mine.current.moves} holder={holderOf(SELF)} />}
+      {own && <Figure seamId="walker" key={`self:${own}`} dog={own} action={() => mine.current.action} moves={() => mine.current.moves} holder={holderOf(SELF)} />}
       {own && <GoalFlag control={control} />}
       {own && <CallWave control={control} />}
       {room.present.map((id) => {
         const walker = room.others.get(id);
         return walker ? (
-          <Figure key={`${id}:${walker.dog}`} dog={walker.dog} action={() => room.others.get(id)?.action ?? 'idle'} moves={() => room.others.get(id)?.moves ?? 0} holder={holderOf(id)} aboard={walker.action === 'sail'} />
+          <Figure seamId={"visitor:"+id} key={`${id}:${walker.dog}`} dog={walker.dog} action={() => room.others.get(id)?.action ?? 'idle'} moves={() => room.others.get(id)?.moves ?? 0} holder={holderOf(id)} aboard={walker.action === 'sail'} />
         ) : null;
       })}
       <Labels

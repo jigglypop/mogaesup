@@ -1,4 +1,4 @@
-import type { BuildingSerializedState, TileConfig } from 'gaesup-world/building';
+import type { BuildingSerializedState, TileConfig } from '../grain/building';
 
 import { modelBounds } from '../minihome/edit/bounds';
 import { footprintsOverlap, objectFootprint, type XZ } from '../minihome/edit/layout';

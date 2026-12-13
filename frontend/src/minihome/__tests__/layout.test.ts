@@ -5,7 +5,7 @@ import { getBounds, NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder } from 'meshoptimizer';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { createBuildingStore, DEFAULT_BUILDING_OBJECT_CATALOG, type BuildingSerializedState } from 'gaesup-world/building';
+import { createBuildingStore, DEFAULT_BUILDING_OBJECT_CATALOG, type BuildingSerializedState } from '../../grain/building';
 import { createVillage, SPAWN } from '../village';
 import { LayoutError, STORE_PROP_IDS, applyLayout, footprintsOverlap, interpretLayout, measureLayoutCatalog, objectFootprint, proposeLayout, type LayoutCatalogItem, type XZ } from '../edit/layout';
 import { createEditHistory } from '../edit/history';
@@ -19,7 +19,7 @@ vi.mock('../edit/bounds', () => ({ loadModelBounds: load }));
 // Vite serves public overrides before engine files. Read those actual GLBs with their node transforms,
 // never invented dimensions. Production browser measurements also include the build's quantization.
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
-const engine = resolve(dirname(fileURLToPath(import.meta.resolve('gaesup-world'))), '../public');
+const engine = resolve(frontend, '../.data/gaesup-assets');
 let measured: LayoutCatalogItem[];
 let measuredStudio: LayoutCatalogItem[];
 const bounds = new Map<string, LocalBox>();

@@ -1,5 +1,5 @@
 import { gearCos, gearHypot, gearSqrt } from 'thousand/gear';
-import { Color } from 'thousand/three';
+import { Color } from 'thousand/scene';
 
 import { fbm, hash, tileNoise, worley } from './noise';
 

@@ -1,4 +1,4 @@
-import type { NPCInstanceData, NPCTemplate, RuntimeDomainBinding } from 'gaesup-world';
+import type { NPCInstanceData, NPCTemplate, RuntimeDomainBinding } from '../grain/runtime';
 
 import type { CatalogItem } from '../api/types';
 import { MINIME_SCALE } from './character';

@@ -1,4 +1,4 @@
-import { Color } from 'three';
+import { Color } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { readingOf, type Birth } from '../engine';

@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Canvas, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
-import type { Group } from 'three';
-import { gltfAssetCache, useRendererRecovery } from 'gaesup-world';
+import { Canvas, useThree } from '../../grain/host';
+import { OrbitControls } from '../../grain/hostHelpers';
+import { clone, type Group } from '../../grain/scene';
+import { gltfAssetCache, useRendererRecovery } from '../../grain/runtime';
 
 import { layoutApi } from '../../api/endpoints';
 import { useAuth } from '../../auth/AuthProvider';
@@ -29,7 +29,7 @@ function PreviewModel({ url }: { url: string }) {
     let release: (() => void) | undefined;
     void gltfAssetCache.acquire(url).then(lease => {
       if (!active) { lease.release(); return; }
-      release = lease.release; setScene(lease.gltf.scene.clone(true));
+      release = lease.release; setScene(clone(lease.gltf.scene));
     }).catch(() => {});
     return () => { active = false; release?.(); };
   }, [url]);

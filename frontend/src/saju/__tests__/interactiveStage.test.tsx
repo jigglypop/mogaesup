@@ -1,6 +1,6 @@
 import { act, type ReactElement, type ReactNode, type RefObject } from 'react';
 
-import { BoxGeometry, Group, Mesh, OrthographicCamera, Raycaster, Scene, Vector2, Vector3 } from 'three';
+import { BoxGeometry, Group, Mesh, OrthographicCamera, Raycaster, Scene, Vector2, Vector3 } from '../../grain/scene';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mount } from '../../__tests__/mount';
@@ -14,7 +14,7 @@ type Created = (state: { gl: object; camera: OrthographicCamera; scene?: Scene }
 const { canvas } = vi.hoisted(() => ({ canvas: { children: null as ReactNode, created: null as Created | null } }));
 // The canvas needs a graphics card. What is looked at here is what the box around it hears of the pointer, the wheel
 // and the fingers, and what it tells the scene: how far the camera is turned, tilted, moved and zoomed.
-vi.mock('@react-three/fiber', () => ({
+vi.mock('../../grain/host', () => ({
   Canvas: ({ children, onCreated }: { children: ReactNode; onCreated?: Created }) => {
     canvas.children = children;
     canvas.created = onCreated ?? null;

@@ -1,4 +1,4 @@
-import type { PlacedObject } from 'gaesup-world/building';
+import type { PlacedObject } from '../../grain/building';
 
 import { Icon } from '../../ui/icons';
 import { EditIcon } from './icons';

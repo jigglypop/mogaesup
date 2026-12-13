@@ -3,7 +3,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const { made } = vi.hoisted(() => ({ made: [] as { toneMapping: number }[] }));
-vi.mock('three/webgpu', () => ({
+vi.mock('../../grain/surface', () => ({
   WebGPURenderer: class {
     init = async () => {};
     backend = { isWebGPUBackend: true };
@@ -18,8 +18,8 @@ vi.mock('three/webgpu', () => ({
   },
 }));
 
-import { _roots } from '@react-three/fiber';
-import * as THREE from 'three';
+import { _roots } from '../../grain/host';
+import * as THREE from '../../grain/scene';
 
 import { mount } from '../../__tests__/mount';
 import TilePreview from '../studio/TilePreview';

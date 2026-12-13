@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { Box3, CanvasTexture, Color, CylinderGeometry, DoubleSide, Mesh, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3, type Material, type Object3D } from 'three';
-import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { AnimationMixer, SkinnedMesh } from 'three';
-import { float, positionGeometry, sin, uv, vec3 } from 'three/tsl';
-import { MeshStandardNodeMaterial } from 'three/webgpu';
+import { Box3, CanvasTexture, Color, CylinderGeometry, DoubleSide, Mesh, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, Vector3, type Material, type Object3D } from '../../grain/scene';
+import { clone as cloneSkinned } from '../../grain/animation';
+import { AnimationMixer, SkinnedMesh } from '../../grain/scene';
+import { float, positionGeometry, sin, uv, vec3 } from '../../grain/shading';
+import { MeshStandardNodeMaterial } from '../../grain/surface';
 
 import type { DecorFlag, DecorGift, DecorItem, FlagDesign, Terrain, TerrainBlock, TerrainCell } from '../../api/types';
 import type { PropRef } from '../decor';
@@ -309,7 +309,7 @@ export function IslandFigure({ url, tint, height = CHARACTER_HEIGHT, pose, fallb
       (scene) => {
         if (!live) return;
         const copy = cloneSkinned(scene);
-        const clip = pose && scene.animations.find(item => item.name.toLowerCase() === pose);
+        const clip = pose && (scene.animations as import("../../grain/animation").AnimationClip[]).find(item => item.name.toLowerCase() === pose);
         if (clip) {
           const mixer = new AnimationMixer(copy);
           mixer.clipAction(clip).play();

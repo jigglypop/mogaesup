@@ -1,5 +1,5 @@
 import { gearAtan2, gearCos, gearHypot, gearSin } from 'thousand/gear';
-import { Color } from 'thousand/three';
+import { Color } from 'thousand/scene';
 
 import type { Terrain } from '../../api/types';
 import type { Element } from '../elements';

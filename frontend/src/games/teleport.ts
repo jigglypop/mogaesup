@@ -1,9 +1,9 @@
 import { useCallback, type RefObject } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
+import type { RapierRigidBody } from '../grain/bodies';
 
-import { useInteractionSystem } from 'gaesup-world';
-import { useClickNavigationRoute } from 'gaesup-world/navigation';
+import { useInteractionSystem } from '../grain/runtime';
+import { useClickNavigationRoute } from '../grain/runtime';
 
 import { SPAWN } from '../minihome/village';
 import type { Vec3 } from './protocol';

@@ -1,12 +1,16 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { URL } from 'node:url';
-import { Quaternion, Vector3 } from 'three';
+import { Quaternion, Vector3 } from '../../grain/scene';
 import { initFromBytes } from 'thousand/hand';
+import { Quaternion as EyeQuaternion, Vector3 as EyeVector3 } from 'thousand/scene';
 import { beforeAll, expect, it, vi } from 'vitest';
 
+import { CARE_YARD } from '../scene/estate/layout';
 import { createInitialBallState, kickIslandBallState, stepIslandBallPhysics } from '../scene/petIslandEnv';
-import { SajuIslandPhysics } from '../scene/sajuPhysics';
-import { createYardBody, impulseYardBody, stepYardBodyPhysics } from '../scene/yardPlayground';
+import { readIslandBodies, SajuIslandPhysics } from '../scene/sajuPhysics';
+import { ISLANDS, shoreAt } from '../scene/terrain';
+import { createYardBody, DEFAULT_BOWL_POS, defaultIslandYardLayout, impulseYardBody, stepYardBodyPhysics } from '../scene/yardPlayground';
 
 beforeAll(() => {
   // Use the same packaged solver and adapter as CareGarden, without a browser fetch.
@@ -43,10 +47,15 @@ async function setup() {
   }
 
   function expectStill(count: number) {
-    const rest = [position.clone(), rotation.clone(), yardPosition.clone(), yardRotation.clone()];
+    // Compare every component exactly. A cloned quaternion owns a new change callback.
+    const poses = () => [
+      position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, rotation.w,
+      yardPosition.x, yardPosition.y, yardPosition.z, yardRotation.x, yardRotation.y, yardRotation.z, yardRotation.w,
+    ];
+    const rest = poses();
     for (let i = 0; i < count; i++) {
       advance(1);
-      expect([position, rotation, yardPosition, yardRotation]).toEqual(rest);
+      expect(poses()).toEqual(rest);
     }
     expect([ball.vx, ball.vy, ball.vz, yard.vx, yard.vy, yard.vz]).toEqual([0, 0, 0, 0, 0, 0]);
   }
@@ -54,6 +63,49 @@ async function setup() {
   advance(60);
   return { sim, advance, expectStill, position, rotation, yardPosition, yardRotation };
 }
+
+it('matches the original home island at spawn and every idle tick for five seconds', async () => {
+  // Same house footprint, shore and local yard defaults as CareGarden. No scripted actors.
+  const rects = [{ minX: -3.7, maxX: 3.7, minZ: -6.2, maxZ: 1 }];
+  const sim = new SajuIslandPhysics({
+    islandId: 'home-check',
+    houseRects: rects,
+    roamLimits: { shoreRadiusAt: angle => shoreAt(ISLANDS.home, angle), shoreMargin: 2.6, rects },
+    plantSpot: [CARE_YARD[0] - 0.58, CARE_YARD[1]],
+    bowlPos: DEFAULT_BOWL_POS,
+    initialItems: defaultIslandYardLayout().items,
+    initialBall: createInitialBallState(),
+  });
+  try {
+    await vi.waitFor(() => expect(sim.isReady()).toBe(true));
+    const bodies = readIslandBodies();
+    expect(bodies).toHaveLength(30);
+    expect(bodies.filter(body => body.motion === 'static')).toHaveLength(29);
+    expect(bodies.filter(body => body.kind === 'shore')).toHaveLength(24);
+    expect(bodies[0]).toMatchObject({ id: 'floor', shape: 'box', halfExtents: [42, 0.5, 42] });
+    expect(bodies[29]).toMatchObject({
+      id: 'island-ball', handle: 29, rawIndex: 29, shape: 'sphere', halfExtents: [0.14, 0.14, 0.14],
+    });
+    const poses = () => readIslandBodies().map(body => [...body.position, ...body.rotation]);
+    const frames = [poses()];
+    for (let tick = 1; tick <= 300; tick++) {
+      sim.stepFrame(tick / 60, 1 / 60);
+      frames.push(poses());
+    }
+    // Frozen from 5a63829 using getBodyPose(handle) in creation order, XYZ + XYZW.
+    expect(createHash('sha256').update(JSON.stringify(frames)).digest('hex'))
+      .toBe('f50ead8c3e70e1c08b24c92ffd482b88787f7a1b87357a57f755da3f1a042ae3');
+    expect(frames[300]).toEqual(frames[60]);
+
+    const position = new EyeVector3();
+    const rotation = new EyeQuaternion();
+    expect(sim.syncBallToScene(createInitialBallState(), position, rotation, 1 / 60)).toBe(true);
+    expect([...position.toArray(), ...rotation.toArray()]).toEqual(frames[300]![29]);
+  } finally {
+    sim.dispose();
+  }
+  expect(readIslandBodies()).toHaveLength(0);
+});
 
 it('rolls both balls after one kick, settles completely, and accepts another kick', async () => {
   const { sim, advance, expectStill, position, rotation, yardPosition, yardRotation } = await setup();
@@ -125,7 +177,15 @@ it.each(['pet', 'walker'])('allows a new %s contact to move a stopped ball and s
     }
     expect(position.x - x).toBeGreaterThan(0.25);
     expect(rotation.angleTo(before)).toBeGreaterThan(0.1);
+    const bodies = readIslandBodies();
+    expect(bodies.find(body => body.id === 'island-ball')?.position).toEqual(position.toArray());
+    expect(bodies.find(body => body.id === spec.id)?.kind).toBe('ball');
+    expect(bodies.find(body => body.kind === actor)).toMatchObject({
+      motion: 'kinematic', shape: 'capsule', id: actor,
+      halfExtents: actor === 'pet' ? [0.24, 0.14 + 0.24, 0.24] : [0.28, 0.2 + 0.28, 0.28],
+    });
     sim.syncActorKinematics(new Map(), null);
+    expect(readIslandBodies().some(body => body.kind === actor)).toBe(false);
     advance(240);
     expectStill(120);
   } finally {

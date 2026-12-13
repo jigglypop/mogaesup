@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry } from 'three';
+import { BufferAttribute, BufferGeometry } from '../../grain/scene';
 
 import type { Vec3 } from '../protocol';
 import { offsetLine, type Flat } from './track';

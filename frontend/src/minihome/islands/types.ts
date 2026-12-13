@@ -1,5 +1,5 @@
-import type { GameplayAreaConfig, GameplayEventBlueprint, LightingProfile } from 'gaesup-world';
-import type { BuildingSerializedState } from 'gaesup-world/building';
+import type { GameplayAreaConfig, GameplayEventBlueprint, LightingProfile } from '../../grain/runtime';
+import type { BuildingSerializedState } from '../../grain/building';
 
 export type IslandId = 'forest' | 'city' | 'cafe' | 'park' | 'farm' | 'beach' | 'camp' | 'winter';
 

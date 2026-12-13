@@ -1,8 +1,8 @@
 import { useMemo, useRef } from 'react';
 
-import { Html } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
-import type { Group, Mesh } from 'three';
+import { Html } from '../../grain/hostHelpers';
+import { useFrame } from '../../grain/host';
+import type { Group, Mesh } from '../../grain/scene';
 
 import { ArenaBlocks, ArenaColliders, cellPoint, cells, floorBoxes, wallBoxes, type Box } from '../arena';
 import type { GameProps } from '../game';

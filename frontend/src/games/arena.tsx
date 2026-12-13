@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
-import { CuboidCollider, RigidBody } from '@react-three/rapier';
-import { Color, InstancedMesh, Matrix4, Quaternion, Vector3 } from 'three';
+import { CuboidCollider, RigidBody } from '../grain/bodies';
+import { Color, InstancedMesh, Matrix4, Quaternion, Vector3 } from '../grain/scene';
 
 import type { Box } from './arenaMap';
 import type { GameProps } from './game';

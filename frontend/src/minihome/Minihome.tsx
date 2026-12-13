@@ -3,9 +3,9 @@ import './edit/edit.css';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
+import type { RapierRigidBody } from '../grain/bodies';
 
-import { DefaultLoadingManager, type Group } from 'three';
+import { DefaultLoadingManager, type Group } from '../grain/scene';
 
 import {
   GaesupWorld,
@@ -14,7 +14,7 @@ import {
   useGameTime,
   useGaesupStoreApi,
   useWeatherStore,
-} from 'gaesup-world';
+} from '../grain/runtime';
 
 import { ApiRequestError, problemText } from '../api/client';
 import { homeApi, lookApi } from '../api/endpoints';

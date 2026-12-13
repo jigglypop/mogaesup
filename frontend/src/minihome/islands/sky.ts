@@ -1,4 +1,4 @@
-import type { LightingProfile } from 'gaesup-world';
+import type { LightingProfile } from '../../grain/runtime';
 
 import type { IslandRoom, SkyPreset } from './types';
 

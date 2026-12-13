@@ -1,4 +1,4 @@
-import { MeshStandardMaterial, Texture } from 'three';
+import { MeshStandardMaterial, Texture } from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { prepareExpressionMaterial } from '../texture-expressions';

@@ -7,7 +7,7 @@ import { mount } from '../../__tests__/mount';
 vi.mock('../edit/LayoutComposer', () => ({ LayoutComposer: () => null }));
 vi.mock('../ResidentsShelf', () => ({ ResidentsShelf: () => null }));
 
-import type { PlacedObject } from 'gaesup-world/building';
+import type { PlacedObject } from '../../grain/building';
 
 import { Decorate } from '../Decorate';
 import { SelectionInspector } from '../edit/Inspector';

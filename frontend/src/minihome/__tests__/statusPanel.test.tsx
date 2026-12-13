@@ -23,12 +23,12 @@ const engine = vi.hoisted(() => ({
   },
   time: { hour: 9, minute: 5, season: 'spring', day: 3 },
 }));
-vi.mock('gaesup-world', () => ({
+vi.mock('../../grain/runtime', () => ({
   FRAME_PHASES: [],
   useGameTime: () => engine.time,
   usePerformanceReport: () => engine.report,
 }));
-vi.mock('gaesup-world/building', () => ({
+vi.mock('../../grain/building', () => ({
   useBuildingStore: (select: (state: unknown) => unknown) => select({ tileGroups: new Map(), wallGroups: new Map(), objects: [] }),
 }));
 

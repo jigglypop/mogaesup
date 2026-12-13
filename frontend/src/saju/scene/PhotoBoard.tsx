@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { AdditiveBlending, BoxGeometry, CanvasTexture, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from 'three';
-import { texture as sampled, vec4 } from 'three/tsl';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { AdditiveBlending, BoxGeometry, CanvasTexture, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace, TextureLoader, type Texture } from '../../grain/scene';
+import { texture as sampled, vec4 } from '../../grain/shading';
+import { MeshBasicNodeMaterial } from '../../grain/surface';
 
 import type { BoardPicture } from '../ui/PhotoBoardCard';
 import { containedSize } from './contain';

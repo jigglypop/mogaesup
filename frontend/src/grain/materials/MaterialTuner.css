@@ -1,0 +1,101 @@
+.mg-material {
+  position: absolute;
+  z-index: 9;
+  left: 202px;
+  bottom: calc(90px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  max-width: calc(100% - 40px);
+  border: 1px solid var(--mg-line);
+  border-radius: 24px;
+  color: var(--mg-ink);
+  background: var(--mg-glass-strong);
+  box-shadow: var(--mg-shadow-soft);
+  pointer-events: auto;
+  cursor: default;
+  font: var(--mg-w-medium) var(--mg-t-aside)/1.4 var(--mg-font);
+  touch-action: manipulation;
+  font-variant-numeric: tabular-nums;
+}
+.mg-material[data-open] { left: 20px; width: 306px; border-radius: var(--mg-r-card); }
+.mg-saju-canvas:has(> .mg-rewind[data-open]) > .mg-material,
+.mg-saju-canvas:has(> .mg-material[data-open]) > .mg-rewind { display: none; }
+.mg-material :is(input, button, select) { box-sizing: border-box; color: inherit; font: inherit; }
+.mg-material :is(button, select, summary) { cursor: pointer; font-weight: var(--mg-w-bold); }
+.mg-material :is(button, input, select, summary):focus-visible { outline: 2px solid var(--mg-primary); outline-offset: 2px; }
+.mg-material button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.mg-material button:hover, .mg-material summary:hover, .mg-material-toggle svg { color: var(--mg-primary); }
+.mg-material .mg-material-toggle {
+  width: 100%;
+  min-height: 42px;
+  gap: 7px;
+  padding: 0 15px;
+  border-radius: inherit;
+}
+.mg-material-toggle span { margin-left: auto; color: var(--mg-muted); font-size: 19px; line-height: 1; }
+.mg-material-body {
+  padding: 10px 0 8px;
+  margin: 0 14px;
+  border-top: 1px solid var(--mg-hair-strong);
+  max-height: calc(100dvh - 252px - env(safe-area-inset-bottom, 0px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-size: var(--mg-t-note);
+}
+.mg-material-presets, .mg-material-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+.mg-material label { display: inline-flex; align-items: center; gap: 5px; }
+.mg-material select, .mg-material input[type="number"] {
+  border: 1px solid var(--mg-line);
+  background: var(--mg-tint);
+  border-radius: var(--mg-r-control);
+  padding: 0 7px;
+  min-height: 30px;
+  min-width: 0;
+}
+.mg-material select option { background: var(--mg-surface, Canvas); color: var(--mg-ink); }
+.mg-material-presets select { min-height: 36px; flex: 1; font-size: var(--mg-t-aside); }
+.mg-material-presets button, .mg-material .mg-material-example {
+  color: var(--mg-primary);
+  background: var(--mg-primary-soft);
+  border-radius: var(--mg-r-control);
+  padding: 0 10px;
+  min-height: 34px;
+}
+.mg-material .mg-material-example { margin: 4px 0 8px; width: 100%; }
+.mg-material-body button:hover { color: var(--mg-primary-ink); background: var(--mg-primary); }
+.mg-material-control { display: grid; grid-template-columns: 5.7em 1fr 5em; align-items: center; gap: 6px; min-height: 39px; }
+.mg-material :is(input, select):disabled { opacity: .57; }
+.mg-material input { accent-color: var(--mg-primary); margin: 0; }
+.mg-material input[type="range"] { cursor: ew-resize; width: 100%; min-width: 0; height: 28px; padding: 0; touch-action: none; }
+.mg-material input[type="number"] { text-align: right; appearance: textfield; }
+.mg-material input::-webkit-inner-spin-button, .mg-material input::-webkit-outer-spin-button { appearance: none; }
+.mg-material input[type="color"] { width: 42px; height: 30px; padding: 0; border: 0; background: none; cursor: pointer; }
+.mg-material details { padding: 0 2px; border-top: 1px solid var(--mg-hair-strong); }
+.mg-material summary { padding: 10px 0; }
+.mg-material-summary { margin-top: 6px; }
+.mg-material-summary span, .mg-material p { color: var(--mg-muted); }
+.mg-material-flags { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.mg-material-flags label { min-height: 28px; }
+@media (max-width: 620px) {
+  .mg-material { left: 191px; max-width: calc(100% - 24px); }
+  .mg-material[data-open] { left: 12px; }
+  .mg-material-control { min-height: 42px; }
+  .mg-material button { min-height: 38px; }
+}
+@media (max-height: 440px) {
+  .mg-material-body { max-height: 40dvh; }
+}

@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 
-import type { WorldQuality } from 'gaesup-world';
+import type { WorldQuality } from '../grain/runtime';
 
 import { usePopover } from '../shell/Shell';
 import { Icon } from '../ui/icons';

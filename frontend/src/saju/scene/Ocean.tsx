@@ -1,8 +1,8 @@
 import { useContext, useEffect, useMemo, useRef } from 'react';
 
-import { useFrame, useThree } from '@react-three/fiber';
-import { Color, Matrix4, Vector3, type Mesh, type OrthographicCamera, type Texture } from 'three';
-import type { WebGPURenderer } from 'three/webgpu';
+import { useFrame, useThree } from '../../grain/host';
+import { Color, Matrix4, Vector3, type Mesh, type OrthographicCamera, type Texture } from '../../grain/scene';
+import type { WebGPURenderer } from '../../grain/surface';
 
 import { GRASS_LAYER } from './Built';
 import type { Quality } from './look';

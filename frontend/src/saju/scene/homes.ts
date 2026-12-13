@@ -2,7 +2,7 @@ import { gearAtan, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
 import type { Element } from '../elements';
 import type { House } from '../profile';
 import { barrel, bench, boat, chimney, clothesline, doorAt, fence, gableRoof, giwaRoof, hanging, jar, jetty, jige, lantern, parasol, pot, railing, sawhorse, slope, stack, steps, stoneWall, tableSet, well, windowAt, woodpile, type Cover } from './arch';
-import { Builder, type Build, type Finish, type V3 } from './build';
+import { Builder, type Build, type BuiltMesh, type Finish, type V3 } from './build';
 import { WATER_LEVEL } from './waterLevel';
 import { drawRoofFeature } from './roofFeatures';
 import { bamboo, birch, bush, conifer, flowerBed, lilies, pine, reeds, rock, steppingStones, tree, vine, willow, type Palette } from './plants';
@@ -792,7 +792,8 @@ const THIN = 0.62;
  * keepsake stand in their places about it, on the island of {@link GARDEN}; a neighbour's keeps the house, the ground
  * and shore and a few trees. The page's own island is an estate laid out about the house alone (see buildHouse).
  */
-export function buildHome(house: House, lush = true, kind: IslandKind = 'home'): Build {
+export function buildHome(house: House, lush = true, kind: IslandKind = 'home',
+    houseRows?: Map<BuiltMesh, readonly [number, number]>): Build {
   const plan = PLANS[house.style];
   const full = kind === 'home';
   const shape = GARDENS[kind];
@@ -801,7 +802,9 @@ export function buildHome(house: House, lush = true, kind: IslandKind = 'home'):
   const site = new Site(SEED[house.style], plan.ponds?.[kind] ?? [], shape);
   for (const [x, z, rx, rz] of plan.bare?.[kind] ?? []) site.bare(x, z, rx, rz);
   ground(b, site, plan.ground, GARDEN_STEPS[kind]);
-  b.group(HOUSE, () => drawHouse(b, house, full));
+  const draw = () => b.group(HOUSE, () => drawHouse(b, house, full));
+  const record = houseRows ? b.traceTriangles(draw) : undefined;
+  if (!record) draw();
   plan.trees(b, yardOf(kind));
   if (full) {
     plan.garden(b, site);
@@ -810,7 +813,9 @@ export function buildHome(house: House, lush = true, kind: IslandKind = 'home'):
     if (house.accent) keepsake(b, house.accent, KEEPSAKE_AT);
   }
   dressShore(b, site, plan.ground, landing(shape, BRIDGE_WAY.stones), { ...(full ? {} : LIGHT_SHORE), reedless: landing(shape, BRIDGE_WAY.reeds) });
-  return b.finish();
+  const build = b.finish();
+  if (record && houseRows) record(build, houseRows);
+  return build;
 }
 
 /**

@@ -1,12 +1,11 @@
 // The lab's 3D view: the pet the connectome is driving, as the island draws it. A four-legged species stands on the
 // rig adapter (its model file) and is moved by the motion layer; a bird is drawn from its model file by the bird rig.
 // It loads on first use, so the lab's 2D room is up at once.
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '../../grain/host';
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { useRendererRecovery } from 'gaesup-world';
-import { Group, Mesh, MeshStandardMaterial, NeutralToneMapping, SRGBColorSpace, SphereGeometry, Vector3 } from 'three';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { useRendererRecovery } from '../../grain/view';
+import { Group, Mesh, MeshStandardMaterial, NeutralToneMapping, SRGBColorSpace, SphereGeometry, Vector3 } from '../../grain/scene';
+import { GrainModelLoader } from '../../grain/model';
 
 import { createWorldRenderer } from '../../rendering/worldRenderer';
 import type { FlyPetSnapshot, PetPhenotype } from './flypetClient';
@@ -95,8 +94,7 @@ function Pet({
     };
   }, [toy]);
 
-  // Always load the real local Meshy AI `.glb` model when available (even with Primarch/Gen 2+ genetics),
-  // applying genetic proportions & soft pastel tint live onto the GLB rig instead of reverting to spheres!
+  // The exported model URL resolves to its packed rig. Proportion and tint changes reuse it.
   useEffect(() => {
     if (!model) return undefined;
     let live = true;
@@ -112,9 +110,7 @@ function Pet({
     };
     const sourceBones = model.glb.url === resolvedGlbUrl ? model.glb.bones : undefined;
     const sourceClips = model.glb.url === resolvedGlbUrl ? model.glb.clips : undefined;
-    new GLTFLoader()
-      .setMeshoptDecoder(MeshoptDecoder)
-      .loadAsync(resolvedGlbUrl)
+    new GrainModelLoader().loadAsync(resolvedGlbUrl)
       .then(
         (gltf) => {
           if (!live) return;

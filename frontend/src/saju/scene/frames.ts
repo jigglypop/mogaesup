@@ -1,5 +1,5 @@
 import { gearCos, gearExp, gearHypot, gearSin, gearTan } from 'thousand/gear';
-import type { Camera } from 'three';
+import type { Camera } from '../../grain/scene';
 
 import { ISLANDS, type IslandKind } from './terrain';
 

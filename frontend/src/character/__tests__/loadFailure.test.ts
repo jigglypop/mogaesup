@@ -1,5 +1,5 @@
-import { Bone, BufferGeometry, Group, Mesh, MeshStandardMaterial, Skeleton, SkinnedMesh, Texture } from 'three';
-import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { Bone, BufferGeometry, Group, Mesh, MeshStandardMaterial, Skeleton, SkinnedMesh, Texture } from '../../grain/scene';
+import type { GLTF } from '../../grain/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadFailure } from '../assets/load-failure';

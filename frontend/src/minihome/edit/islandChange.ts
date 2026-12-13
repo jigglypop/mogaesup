@@ -1,7 +1,7 @@
-import type { RapierRigidBody } from '@react-three/rapier';
+import type { RapierRigidBody } from '../../grain/bodies';
 
-import type { SaveBlob } from 'gaesup-world';
-import type { BuildingSerializedState } from 'gaesup-world/building';
+import type { SaveBlob } from '../../grain/runtime';
+import type { BuildingSerializedState } from '../../grain/building';
 
 import { homeApi } from '../../api/endpoints';
 import { teleport } from '../../games/teleport';

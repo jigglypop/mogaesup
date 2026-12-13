@@ -1,11 +1,12 @@
+import { islandViewport, type ViewportSize } from '../../grain/islandViewport';
+import { stepIslandFallback, timeWorld } from '../../grain/rewind/island';
 import { useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
-import { createRoot, events, extend, useFrame, useThree, type Renderer } from '@react-three/fiber';
-import { Raycaster, Vector2, type Object3D, type PerspectiveCamera } from 'three';
-import * as THREE from 'three';
+import { createRoot, events, extend, useFrame, useThree, type Renderer } from '../../grain/host';
+import { Raycaster, Vector2, type Object3D, type PerspectiveCamera } from '../../grain/scene';
+import * as THREE from '../../grain/scene';
 import { WalkerGroundingContext } from './walkerGround';
 import { worldModelPass } from './worldModelPass';
-import { WebGPURenderer } from 'three/webgpu';
-import { POS_SCALE, UNIT_Q14, type WorldSurface, type WorldCameraFrame } from 'thousand/eye';
+import { POS_SCALE, UNIT_Q14, type CustomWorldSceneInput, type WorldSurface, type WorldCameraFrame } from 'thousand/eye';
 
 import type { TerrainBlock } from '../../api/types';
 import { heightsOf } from '../tiles';
@@ -20,7 +21,8 @@ const CAMERA = { fov: 360 * Math.atan(TAN) / Math.PI, near: 0.05, far: 2400 };
 // Use the world engine's submitted perspective, including its panel offset and quantized axes.
 export function syncActorCamera(camera: PerspectiveCamera, frame: WorldCameraFrame) {
   const { posQ10: pos, r, u, f, width, height } = frame;
-  const aspect = Math.trunc(width * 1024 / Math.max(1, height)) / 1024;
+  // The tracer divides *both* pixel axes by the physical height.
+  const aspect = width / Math.max(1,height);
   if (camera.aspect !== aspect) {
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
@@ -91,16 +93,10 @@ function Actors({ cameraFrame, pick, blocks, children }: Content) {
   );
 }
 
-// The host sets the swap-chain size at native DPR. Fiber still needs CSS dimensions for labels
-// and pointer input, but it must never resize or reconfigure the already-live surface.
-class ModelRenderer extends WebGPURenderer {
-  override setSize() {}
-  override setPixelRatio() {}
-}
-
 /** Bind the existing animation graph to the world's canvas, device, depth and frame clock. */
-export function ActorLayer({ canvas, submit, ...content }: Content & {
+export function ActorLayer({ canvas, submit, worldScene, ...content }: Content & {
   canvas: RefObject<HTMLCanvasElement | null>;
+  worldScene: RefObject<CustomWorldSceneInput | null>;
   submit: RefObject<ModelFrame | null>;
 }) {
   const view = useRef<ReactNode>(null);
@@ -114,44 +110,56 @@ export function ActorLayer({ canvas, submit, ...content }: Content & {
     if (!host) return;
     let disposed = false;
     let started = false;
-    let gl: ModelRenderer | undefined;
     let pass: ReturnType<typeof worldModelPass> | undefined;
     let draw: ModelFrame | undefined;
     const fail = (error: unknown) => {
       draw = undefined;
       console.error('Island model pass failed', error);
     };
-    async function prepare(device: GPUDevice, element: HTMLCanvasElement) {
+    async function prepare(element: HTMLCanvasElement) {
       extend(THREE as unknown as Parameters<typeof extend>[0]);
-      // Three stamps its own name on any canvas borrowed by its backend.
-      const name = element.dataset['engine'];
-      const renderer = new ModelRenderer({ device, canvas: element });
-      if (name) element.dataset['engine'] = name;
-      gl = renderer;
-      await renderer.init();
-      if (disposed) { void renderer.dispose(); return; }
+      // Fiber owns animation, picking and transforms only. The parent world already
+      // owns the physical canvas and calls the native renderer after advance().
+      const renderer = { domElement: element, setSize() {}, setPixelRatio() {}, render() {} };
       const graph = createRoot(element);
+      let current = islandViewport(element);
+      const measurement = (size?:ViewportSize) => ({
+        dpr:size?.dpr ?? 1, size:{ width:size?.cssWidth ?? element.clientWidth, height:size?.cssHeight ?? element.clientHeight,
+          top:size?.rect.top ?? 0, left:size?.rect.left ?? 0 },
+      });
       await graph.configure({
         gl: renderer as unknown as Renderer, camera: CAMERA, events, frameloop: 'never',
-        dpr: 1, flat: true, size: { width: element.clientWidth, height: element.clientHeight, top: 0, left: 0 },
+        flat:true, ...measurement(current),
       });
-      if (disposed) { graph.unmount(); void renderer.dispose(); return; }
+      if (disposed) { graph.unmount(); return; }
       root.current = graph;
       const store = graph.render(view.current);
-      const start = performance.now();
+      let fixedTick = 0;
       draw = surface => {
+        const size=islandViewport(element);
+        if (size && size!==current) {
+          // An existing host reconfigures layout synchronously without replacing its graph or camera.
+          current=size;
+          void graph.configure(measurement(size)).catch(fail);
+        }
         const state = store.getState();
-        if (!state.internal.active) return;
-        pass ??= worldModelPass(renderer, surface);
+        if (!state.internal.active || !worldScene.current) return;
+        if (!pass?.matches(surface)) {
+          pass?.dispose();
+          pass = worldModelPass(surface);
+        }
         content.cameraFrame.current = surface.camera;
-        state.advance((performance.now() - start) / 1000, false);
-        pass.draw(surface, state.scene, state.camera);
+        // The host transports seconds. Advance by one fixed simulation quantum.
+        if (!timeWorld.globalHeld) ++fixedTick;
+        state.advance(fixedTick / 60, false);
+        if (!timeWorld.globalHeld) stepIslandFallback(1 / 60);
+        pass.draw(surface, state.scene, state.camera, worldScene.current);
       };
     }
     submit.current = surface => {
       if (!started) {
         started = true;
-        void prepare(surface.device, host).catch(fail);
+        void prepare(host).catch(fail);
       }
       try { draw?.(surface); } catch (error) { fail(error); }
     };
@@ -161,8 +169,7 @@ export function ActorLayer({ canvas, submit, ...content }: Content & {
       root.current?.unmount();
       root.current = null;
       pass?.dispose();
-      if (draw || gl?.hasInitialized()) void gl?.dispose();
     };
-  }, [canvas, submit, content.cameraFrame]);
+  }, [canvas, submit, content.cameraFrame, worldScene]);
   return null;
 }

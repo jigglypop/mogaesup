@@ -12,7 +12,7 @@ import {
   Uint16BufferAttribute,
   Vector3,
   type Object3D,
-} from 'three';
+} from '../../grain/scene';
 import { describe, expect, it } from 'vitest';
 
 import { clipsOf, DogRig, dogModelOf, idlePhase, tapMovesOf } from '../scene/dogModel';

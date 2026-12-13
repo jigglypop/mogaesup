@@ -1,4 +1,4 @@
-import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, SRGBColorSpace } from 'thousand/three';
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, SRGBColorSpace } from 'thousand/scene';
 
 import { paint } from './painter';
 import { paintSurface, surfaceSize, TILE, type Surface } from './surfaceRecipes';

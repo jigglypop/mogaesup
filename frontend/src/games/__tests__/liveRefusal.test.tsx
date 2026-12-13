@@ -1,11 +1,11 @@
 import { act } from 'react';
-import type { RapierRigidBody } from '@react-three/rapier';
-import type { Group } from 'three';
+import type { RapierRigidBody } from '../../grain/bodies';
+import type { Group } from '../../grain/scene';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { multiplayer, ticket } = vi.hoisted(() => ({ multiplayer: vi.fn(), ticket: vi.fn() }));
-vi.mock('gaesup-world', async (original) => ({
-  ...(await original<typeof import('gaesup-world')>()),
+vi.mock('../../grain/runtime', async (original) => ({
+  ...(await original<typeof import('../../grain/runtime')>()),
   useMultiplayer: multiplayer,
   RemotePlayers: () => null,
   SpeechBalloon: () => null,
@@ -55,7 +55,7 @@ describe('실시간 방에 자리가 없을 때', () => {
     vi.clearAllMocks();
     FakeSocket.made = [];
     vi.stubGlobal('WebSocket', FakeSocket);
-    // The engine makes its socket inside connect(), as gaesup-world's does.
+    // The engine makes its socket inside connect(), as the island runtime's does.
     live = {
       connectionStatus: 'disconnected',
       isConnected: false,

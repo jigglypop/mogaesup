@@ -146,10 +146,40 @@ try {
   $required = @(
     @{ Path = 'wasm/gaesup_core.wasm'; Type = 'application/wasm' },
     @{ Path = 'wasm/gaesup_gi.wasm'; Type = 'application/wasm' },
-    @{ Path = 'gltf/man.glb'; Type = 'model/gltf-binary' }
+    @{ Path = 'gltf/man.grain'; Type = 'application/octet-stream' },
+    @{ Path = 'gltf/guardians/02.grain'; Type = 'application/octet-stream' }
   )
   foreach ($asset in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $dist $asset.Path))) { throw "Required runtime file is missing: $($asset.Path)" }
+  }
+
+  # A GRN2 model can reference its directory's shared GSM2 motion dictionary.
+  # Reject incomplete or mixed build artifacts before the first upload. Also
+  # read back every referenced dictionary when checking the published files.
+  $dictionaries = @{}
+  foreach ($model in (Get-ChildItem -LiteralPath $dist -Recurse -File -Filter '*.grain')) {
+    $bytes = [IO.File]::ReadAllBytes($model.FullName)
+    if ($bytes.Length -lt 128 -or [BitConverter]::ToUInt32($bytes, 0) -ne 0x324e5247 -or
+        [BitConverter]::ToUInt32($bytes, 4) -ne 2 -or [BitConverter]::ToUInt32($bytes, 8) -ne $bytes.Length) {
+      throw "Invalid GRN2 model: $($model.FullName)"
+    }
+    $tag = [BitConverter]::ToUInt32($bytes, 88)
+    if (-not $tag) { continue }
+    $sidecar = Join-Path $model.DirectoryName '_motion.gseam'
+    if (-not $dictionaries.ContainsKey($sidecar)) {
+      if (-not (Test-Path -LiteralPath $sidecar -PathType Leaf)) { throw "Missing motion dictionary: $sidecar" }
+      $data = [IO.File]::ReadAllBytes($sidecar)
+      if ($data.Length -lt 16 -or [BitConverter]::ToUInt32($data, 0) -ne 0x324d5347 -or
+          [BitConverter]::ToUInt32($data, 8) -ne $data.Length) {
+        throw "Invalid GSM2 motion dictionary: $sidecar"
+      }
+      $dictionaries[$sidecar] = @{ Tag = [BitConverter]::ToUInt32($data, 4); Length = $data.Length }
+      $required += @{ Path = $sidecar.Substring($dist.Length + 1).Replace('\', '/'); Type = 'application/octet-stream' }
+    }
+    $dictionary = $dictionaries[$sidecar]
+    if ($dictionary.Tag -ne $tag -or $dictionary.Length -ne [BitConverter]::ToUInt32($bytes, 96)) {
+      throw "Motion dictionary mismatch for $($model.FullName)"
+    }
   }
 
   # Order: the hashed bundles (new names nothing references yet), the other files without a hash, then the engine's
@@ -164,6 +194,10 @@ try {
   Invoke-Native aws s3 cp $assets "$bucket/assets" --recursive --region $Region '--exclude=*' '--include=*.wasm' --content-type 'application/wasm' --cache-control $immutable --no-progress --only-show-errors
   Invoke-Native aws s3 cp $assets "$bucket/assets" --recursive --region $Region '--exclude=*.js' '--exclude=*.css' '--exclude=*.wasm' '--exclude=*.map' --cache-control $immutable --no-progress --only-show-errors
   $typed = @(
+    # Unhashed model and dictionary names must revalidate together. Keep
+    # the GLB type for rolling back to an earlier release.
+    @{ Pattern = '*.gseam'; Type = 'application/octet-stream'; Cache = 'no-cache' },
+    @{ Pattern = '*.grain'; Type = 'application/octet-stream'; Cache = 'no-cache' },
     @{ Pattern = '*.glb'; Type = 'model/gltf-binary'; Cache = 'public,max-age=3600' },
     @{ Pattern = '*.woff2'; Type = 'font/woff2'; Cache = 'public,max-age=3600' }
   )
@@ -294,7 +328,7 @@ try {
       Write-Host "API through CloudFront: $($health | ConvertTo-Json -Compress)"
     }
     try {
-      $missing = Invoke-WebRequest -UseBasicParsing -Method Head -Uri "$site/gltf/missing-model.glb"
+      $missing = Invoke-WebRequest -UseBasicParsing -Method Head -Uri "$site/gltf/missing-model.grain"
       $missingType = $missing.Headers['Content-Type']
     } catch { $missingType = '' }
     if ($missingType -like 'text/html*') { throw 'A missing model returned the application HTML.' }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { useWorldLoadProgress, type WorldLoadStage } from 'gaesup-world';
+import { useWorldLoadProgress, type WorldLoadStage } from '../grain/runtime';
 
 import { BrandMark } from '../ui/BrandMark';
 

@@ -1,4 +1,4 @@
-import { Mesh, SkinnedMesh, Texture, type Object3D, type Skeleton, type Material, type BufferGeometry } from 'three';
+import { Mesh, SkinnedMesh, Texture, type Object3D, type Skeleton, type Material, type BufferGeometry } from '../../grain/scene';
 
 /** Release one owned asset, including shared images and skeletons, exactly once. */
 export function disposeObjectResources(roots: readonly Object3D[], extraSkeletons: Iterable<Skeleton> = []) {

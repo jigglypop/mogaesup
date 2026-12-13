@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { Vector3 } from 'three';
+import { Vector3 } from '../../grain/scene';
 
 import { groundAxes } from './objects';
 import type { EditSession, EditTool } from './session';

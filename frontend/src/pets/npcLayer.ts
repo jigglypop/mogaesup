@@ -1,4 +1,4 @@
-import type { NPCInstanceData, NPCTemplate } from 'gaesup-world';
+import type { NPCInstanceData, NPCTemplate } from '../grain/runtime';
 
 /** The part of a runtime's NPC store the layers write: its templates and instances. */
 type NpcStore = {

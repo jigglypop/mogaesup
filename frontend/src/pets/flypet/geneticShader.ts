@@ -22,7 +22,7 @@ import {
   type Material,
   type Object3D,
   type SkinnedMesh,
-} from 'three';
+} from '../../grain/scene';
 
 import type { PetPhenotype } from './flypetClient';
 

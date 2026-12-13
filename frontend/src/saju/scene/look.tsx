@@ -1,12 +1,12 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
-import { useFrame, useThree } from '@react-three/fiber';
-import { ACESFilmicToneMapping, Color, Fog, Matrix4, NoToneMapping, Vector3, type DirectionalLight, type Object3D, type OrthographicCamera, type Scene } from 'three';
-import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
-import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { color as tone, distance, float, mix, orthographicDepthToViewZ, pass, pow, renderOutput, screenUV, smoothstep, toneMapping, uniform, vec2, vec3, vec4 } from 'three/tsl';
-import { PMREMGenerator, RenderPipeline, type Node, type WebGPURenderer } from 'three/webgpu';
+import { useFrame, useThree } from '../../grain/host';
+import { ACESFilmicToneMapping, Color, Fog, Matrix4, NoToneMapping, Vector3, type DirectionalLight, type Object3D, type OrthographicCamera, type Scene } from '../../grain/scene';
+import { bloom } from '../../grain/shading';
+import { fxaa } from '../../grain/shading';
+import { ao } from '../../grain/shading';
+import { color as tone, distance, float, mix, orthographicDepthToViewZ, pass, pow, renderOutput, screenUV, smoothstep, toneMapping, uniform, vec2, vec3, vec4 } from '../../grain/shading';
+import { PMREMGenerator, RenderPipeline, type Node, type WebGPURenderer } from '../../grain/surface';
 
 import { setLampGain } from './build';
 import { GRASS_LAYER, lampGlow } from './Built';

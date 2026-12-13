@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   BufferAttribute, BufferGeometry, CanvasTexture, DataTexture, DoubleSide,
   Mesh, MeshStandardMaterial, Raycaster, RepeatWrapping, SRGBColorSpace, Vector3, type Intersection,
-} from 'three';
-import { BufferAttribute as EyeAttribute, DataTexture as EyeDataTexture } from 'thousand/three';
+} from '../../grain/scene';
+import { BufferAttribute as EyeAttribute, DataTexture as EyeDataTexture } from 'thousand/scene';
 import { Builder, glowOf, setHeadlessBuildMode, setLampGain } from '../scene/build';
 import { pickBuiltMesh } from '../scene/pickMesh';
 import { adapterTexture, threeBuiltMesh } from '../scene/threeBuildBridge';
@@ -72,7 +72,7 @@ describe('Thousand meshes at the R3F boundary', () => {
     const data = new Uint8Array([1,2,3,255]);
     source.image = {data, width:1, height:1};
     source.dispatchEvent({type:'painted'});
-    expect((texture as DataTexture).image.data).toBe(data);
+    expect((texture as DataTexture).image!.data).toBe(data);
     expect(texture.version).toBeGreaterThan(version);
     texture.dispose();
     const last = texture.version;
@@ -80,7 +80,7 @@ describe('Thousand meshes at the R3F boundary', () => {
     expect(texture.version).toBe(last);
     const next = adapterTexture(source);
     expect(next).not.toBe(texture);
-    expect((next as DataTexture).image.data).toBe(data);
+    expect((next as DataTexture).image!.data).toBe(data);
     next.dispose();
   });
 

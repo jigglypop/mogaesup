@@ -1,6 +1,6 @@
-import { Color, MeshStandardMaterial, type Texture } from 'three';
-import { float, max, mix, texture, uniform, vec3, vec4 } from 'three/tsl';
-import type { Node } from 'three/webgpu';
+import { Color, MeshStandardMaterial, type Texture } from '../grain/scene';
+import { float, max, mix, texture, uniform, vec3, vec4 } from '../grain/shading';
+import type { Node } from '../grain/surface';
 
 import { ownProgramKey } from './program-key';
 

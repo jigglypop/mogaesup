@@ -1,6 +1,6 @@
-import type { Texture } from 'three';
-import { smoothstep, texture, vec2 } from 'three/tsl';
-import type { Node } from 'three/webgpu';
+import type { Texture } from '../../../grain/scene';
+import { smoothstep, texture, vec2 } from '../../../grain/shading';
+import type { Node } from '../../../grain/surface';
 
 // Smooth fields over the lake, read from a broad noise tile at scales and angles unrelated to each other and to the
 // wave tiles, so nothing they shape repeats across the village: gusts that roughen the short waves and set off

@@ -1,12 +1,12 @@
 import { createElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@react-three/fiber', async (original) => ({
-  ...(await original<typeof import('@react-three/fiber')>()),
+vi.mock('../../grain/host', async (original) => ({
+  ...(await original<typeof import('../../grain/host')>()),
   useFrame: vi.fn(),
 }));
 
-import type { NPCInstanceData, NPCTemplate } from 'gaesup-world';
+import type { NPCInstanceData, NPCTemplate } from '../../grain/runtime';
 
 import { mount } from '../../__tests__/mount';
 import type { CatalogItem } from '../../api/types';

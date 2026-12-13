@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { BufferGeometry } from 'three';
+import type { BufferGeometry } from '../../grain/scene';
 
 import { standFor } from '../arena';
 import { band, fan, roundedOutline } from '../kart/shapes';

@@ -1,4 +1,4 @@
-import type { GameplayAreaConfig, GameplayEventBlueprint } from 'gaesup-world';
+import type { GameplayAreaConfig, GameplayEventBlueprint } from '../../grain/runtime';
 import {
   edgeToWallTransform,
   getDefaultBuildingObject,
@@ -11,7 +11,7 @@ import {
   type TileConfig,
   type TileGroupConfig,
   type WallConfig,
-} from 'gaesup-world/building';
+} from '../../grain/building';
 
 import type { IslandSlot } from './types';
 

@@ -1,0 +1,7 @@
+name = "grain"
+defaultTargets = ["GrainPacking", "MaterialPacking"]
+[[lean_lib]]
+name = "GrainPacking"
+
+[[lean_lib]]
+name = "MaterialPacking"

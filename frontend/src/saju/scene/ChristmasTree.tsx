@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { useThree } from '@react-three/fiber';
-import { AdditiveBlending, CylinderGeometry, MeshBasicMaterial, SphereGeometry, type Group, type Mesh } from 'three';
+import { useThree } from '../../grain/host';
+import { AdditiveBlending, CylinderGeometry, MeshBasicMaterial, SphereGeometry, type Group, type Mesh } from '../../grain/scene';
 
 import { CROWN, GIFT_SIZE, nearestFreeSlot, slotPlace, TREE, TREE_REACH, type ChristmasTree as Tree, type GiftDraft, type TreeGift } from '../christmas';
 import { Builder, type V3 } from './build';

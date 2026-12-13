@@ -1,5 +1,5 @@
 import { gearAtan2, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
-import { Color } from 'thousand/three';
+import { Color } from 'thousand/scene';
 
 import type { Builder, Finish } from './build';
 import { HOME_HALF } from './estate/coast';

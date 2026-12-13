@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from 'react';
 
-import type { RapierRigidBody } from '@react-three/rapier';
+import type { RapierRigidBody } from '../grain/bodies';
 
 import { standing } from '../games/teleport';
 import { usePopover } from '../shell/Shell';

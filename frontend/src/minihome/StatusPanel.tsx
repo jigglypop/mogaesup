@@ -5,8 +5,8 @@ import {
   useGameTime,
   usePerformanceReport,
   type FramePhase,
-} from 'gaesup-world';
-import { useBuildingStore } from 'gaesup-world/building';
+} from '../grain/runtime';
+import { useBuildingStore } from '../grain/building';
 
 import { Icon } from '../ui/icons';
 
