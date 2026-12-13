@@ -1,10 +1,10 @@
+import { gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
 import { Color, DataTexture, DataUtils, EquirectangularReflectionMapping, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector3 } from 'three';
 
 // The hour the village is seen at: where the sun stands, what colour its light and the sky's are, and how the sea
 // answers them. The sun's lamp, the sky the scene is lit by, the haze and the water all read the same mood, so they agree.
 
-/** The lake's surface, below the lawns at y = 0. */
-export const WATER_LEVEL = -0.3;
+export { WATER_LEVEL } from './waterLevel';
 
 type Rgb = [number, number, number];
 
@@ -80,12 +80,12 @@ const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] 
 
 /** The sky's light from direction (x, y, z), a unit vector. */
 function skyAt(mood: Mood, x: number, y: number, z: number): Rgb {
-  const flat = Math.hypot(x, z) || 1;
-  const sunFlat = Math.hypot(mood.toSun.x, mood.toSun.z) || 1;
+  const flat = gearHypot(x, z) || 1;
+  const sunFlat = gearHypot(mood.toSun.x, mood.toSun.z) || 1;
   const facing = (x * mood.toSun.x + z * mood.toSun.z) / (flat * sunFlat);
   const horizon = mix(mood.away, mood.toward, smooth(-1, 1, facing) ** 1.5);
   let color: Rgb;
-  if (y >= 0) color = mix(horizon, mood.zenith, Math.sqrt(y));
+  if (y >= 0) color = mix(horizon, mood.zenith, gearSqrt(y));
   else color = mix([horizon[0] * 0.7, horizon[1] * 0.7, horizon[2] * 0.7], mood.ground, smooth(0, -0.3, y));
   const toSun = Math.max(0, x * mood.toSun.x + y * mood.toSun.y + z * mood.toSun.z);
   const halo = toSun ** 6 * 0.9 + toSun ** 48 * 2.5;
@@ -102,7 +102,7 @@ export function skyTexture(mood: Mood): DataTexture {
     const latitude = ((row + 0.5) / SKY_HEIGHT - 0.5) * Math.PI;
     for (let column = 0; column < SKY_WIDTH; column++) {
       const longitude = ((column + 0.5) / SKY_WIDTH - 0.5) * Math.PI * 2;
-      const [r, g, b] = skyAt(mood, Math.cos(latitude) * Math.cos(longitude), Math.sin(latitude), Math.cos(latitude) * Math.sin(longitude));
+      const [r, g, b] = skyAt(mood, gearCos(latitude) * gearCos(longitude), gearSin(latitude), gearCos(latitude) * gearSin(longitude));
       const at = (row * SKY_WIDTH + column) * 4;
       data[at] = DataUtils.toHalfFloat(r);
       data[at + 1] = DataUtils.toHalfFloat(g);

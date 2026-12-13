@@ -58,7 +58,10 @@ function send(request: PaintRequest): boolean {
   return true;
 }
 
+let started = false;
 function start(): void {
+  if (started) return;
+  started = true;
   if (typeof Worker !== 'function') return;
   const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 2;
   const count = cores >= 6 ? 3 : cores >= 4 ? 2 : 1;
@@ -84,13 +87,12 @@ function start(): void {
   send({ kind: 'caustics' });
 }
 
-start();
-
 /**
  * Has `fill` given the tile `request` asks for: at once if it is painted already, else when its worker sends it. Where
  * there is no worker, `now` paints it on the spot.
  */
 export function paint(request: PaintRequest, now: () => Uint8Array[], fill: (data: Uint8Array[]) => void): void {
+  start();
   const key = keyOf(request);
   const done = painted.get(key);
   if (done) {

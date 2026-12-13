@@ -1,8 +1,9 @@
+import { gearAtan, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
 import type { Element } from '../elements';
 import type { House } from '../profile';
 import { barrel, bench, boat, chimney, clothesline, doorAt, fence, gableRoof, giwaRoof, hanging, jar, jetty, jige, lantern, parasol, pot, railing, sawhorse, slope, stack, steps, stoneWall, tableSet, well, windowAt, woodpile, type Cover } from './arch';
 import { Builder, type Build, type Finish, type V3 } from './build';
-import { WATER_LEVEL } from './mood';
+import { WATER_LEVEL } from './waterLevel';
 import { drawRoofFeature } from './roofFeatures';
 import { bamboo, birch, bush, conifer, flowerBed, lilies, pine, reeds, rock, steppingStones, tree, vine, willow, type Palette } from './plants';
 import { dressPond, dressShore, ground, GROUND_STEP, ISLANDS, shoreAt, Site, type GroundLook, type IslandKind, type IslandShape, type Pond } from './terrain';
@@ -63,7 +64,7 @@ const landing =
   (x: number, z: number): boolean => {
     for (let index = 0; index < 8; index++) {
       const bearing = (index / 8) * TAU;
-      const [cos, sin] = [Math.cos(bearing), Math.sin(bearing)];
+      const [cos, sin] = [gearCos(bearing), gearSin(bearing)];
       const out = x * cos + z * sin - (shoreAt(shape, bearing) - LANDING_FOOT);
       if (out > -0.95 && out < 3 && Math.abs(z * cos - x * sin) < across) return true;
     }
@@ -104,7 +105,7 @@ function mushroom(b: Builder, x: number, z: number, scale: number, cap: string):
 function fern(b: Builder, x: number, z: number, size = 0.46): void {
   for (let blade = 0; blade < 8; blade++) {
     const turn = (blade / 8) * TAU + b.between(-0.2, 0.2);
-    b.sprig('frond', [x, 0.02, z], size * b.between(0.8, 1.15), b.pick(['#4f8a45', '#5f9a50', '#447a3e']), [Math.cos(turn) * 0.75, 0.6, Math.sin(turn) * 0.75], b.between(0, TAU), [0, 1, 0], b.between(0.8, 1.05));
+    b.sprig('frond', [x, 0.02, z], size * b.between(0.8, 1.15), b.pick(['#4f8a45', '#5f9a50', '#447a3e']), [gearCos(turn) * 0.75, 0.6, gearSin(turn) * 0.75], b.between(0, TAU), [0, 1, 0], b.between(0.8, 1.05));
   }
 }
 
@@ -233,7 +234,7 @@ const wood: Plan = {
     // Behind: a log on the sawhorse, waiting for the saw.
     sawhorse(b, [0.9, 0, -5.0], 0.35);
     flowerBed(b, [-1.6, 3.9], [0.5, 0.9], 22, ['#8f9cf0', '#ffffff', '#c9a0ff', '#ffd95a'], { height: [0.12, 0.26], size: 0.08 });
-    flowerBed(b, [0.85, 4.4], [0.45, 0.8], 18, ['#ffffff', '#ffd95a', '#ff8fa3'], { height: [0.12, 0.26], size: 0.08, keep: (x, z) => Math.hypot(x - GUARDIAN_AT[0], z - GUARDIAN_AT[2]) > 0.8 });
+    flowerBed(b, [0.85, 4.4], [0.45, 0.8], 18, ['#ffffff', '#ffd95a', '#ff8fa3'], { height: [0.12, 0.26], size: 0.08, keep: (x, z) => gearHypot(x - GUARDIAN_AT[0], z - GUARDIAN_AT[2]) > 0.8 });
     bush(b, [1.25, 0, 1.75], 0.42, GREENS, { colors: ['#ffffff', '#ffe9f0'], count: 12 });
     path(b, [-0.3, 2.3], ['#8f8674', '#9c9382', '#7f7768']);
     b.life({ kind: 'fireflies', at: [-3.9, 0.6, 2.6], reach: 1.5, count: 8 });
@@ -344,10 +345,10 @@ const fire: Plan = {
       b.cyl(1.55, 0.04, [0, 0.012, 0], '#cdbfa8', { sides: 40, surface: 'gravel', rough: 0.95, shadowless: true });
       for (let stone = 0; stone < 11; stone++) {
         const angle = (stone / 11) * TAU;
-        rock(b, [Math.cos(angle) * 0.42, 0.02, Math.sin(angle) * 0.42], 0.22, b.pick(['#8f867c', '#a0968a', '#7d756c']), 0.75);
+        rock(b, [gearCos(angle) * 0.42, 0.02, gearSin(angle) * 0.42], 0.22, b.pick(['#8f867c', '#a0968a', '#7d756c']), 0.75);
       }
       for (const turn of [0, 2.1, 4.2]) {
-        b.cyl(0.045, 0.56, [Math.cos(turn) * 0.12, 0.25, Math.sin(turn) * 0.12], '#3d2c22', { sides: 7, surface: 'bark' }, [Math.sin(turn) * 0.55, 0, -Math.cos(turn) * 0.55]);
+        b.cyl(0.045, 0.56, [gearCos(turn) * 0.12, 0.25, gearSin(turn) * 0.12], '#3d2c22', { sides: 7, surface: 'bark' }, [gearSin(turn) * 0.55, 0, -gearCos(turn) * 0.55]);
       }
       b.life({ kind: 'fire', at: [0, 0.12, 0] });
       b.lamp([0, 0.6, 0], '#ff9a4a', 3.4, 6, true);
@@ -355,7 +356,7 @@ const fire: Plan = {
         b.cyl(0.17, 0.24, [x, 0.12, z], '#8b6444', { sides: 12, surface: 'bark' });
         b.cyl(0.155, 0.01, [x, 0.245, z], '#d9bd92', { sides: 12, surface: 'wood' });
       }
-      const strung = (t: number): V3 => [-1.75 + 3.3 * t, 1.46 - Math.sin(t * Math.PI) * 0.34, 1.25 - 2.75 * t];
+      const strung = (t: number): V3 => [-1.75 + 3.3 * t, 1.46 - gearSin(t * Math.PI) * 0.34, 1.25 - 2.75 * t];
       for (const t of [0, 1]) b.cyl(0.03, 1.5, [strung(t)[0], 0.75, strung(t)[2]], '#4a372b', { sides: 6, surface: 'wood' });
       for (let bulb = 0; bulb < 11; bulb++) {
         const at = strung((bulb + 0.5) / 11);
@@ -373,7 +374,7 @@ const fire: Plan = {
     bush(b, [-5.4, 0, -1.9], 0.55, GREENS);
     bush(b, [-4.6, 0, -4.3], 0.45, GREENS, { colors: ['#fff4ea', '#ffd9d9'], count: 10 });
     flowerBed(b, [-1.4, 3.6], [0.42, 1.25], 36, ['#e8452f', '#f26a3a', '#ffb23f', '#c8283a']);
-    flowerBed(b, [0.75, 3.85], [0.4, 1.1], 30, ['#fff4ea', '#ffd9d9', '#f26a3a', '#ffb23f'], { keep: (x, z) => Math.hypot(x - GUARDIAN_AT[0], z - GUARDIAN_AT[2]) > 0.8 });
+    flowerBed(b, [0.75, 3.85], [0.4, 1.1], 30, ['#fff4ea', '#ffd9d9', '#f26a3a', '#ffb23f'], { keep: (x, z) => gearHypot(x - GUARDIAN_AT[0], z - GUARDIAN_AT[2]) > 0.8 });
     path(b, [-0.3, 1.95], ['#b3a898', '#c2b7a6', '#a39989']);
     fence(b, [-5.8, -1.1], [-5.8, -4.3], { kind: 'rail', color: '#7a5a42' });
     // Behind: the washing out on its line, and a bench under the maple looking out over the lake.
@@ -441,7 +442,7 @@ const earth: Plan = {
     b.cyl(0.25, 1.3, [1.9, 0.65, -2.32], '#b8976a', { top: 0.19, surface: 'plaster', sides: 12 });
     for (let stone = 0; stone < 7; stone++) {
       const turn = (stone / 7) * TAU;
-      b.ball(0.11, [1.9 + Math.cos(turn) * 0.24, 0.08, -2.32 + Math.sin(turn) * 0.24], '#a39988', { ...STONE, scale: [1.2, 0.7, 1], detail: 8 }, turn);
+      b.ball(0.11, [1.9 + gearCos(turn) * 0.24, 0.08, -2.32 + gearSin(turn) * 0.24], '#a39988', { ...STONE, scale: [1.2, 0.7, 1], detail: 8 }, turn);
     }
     b.cyl(0.17, 0.2, [1.9, 1.4, -2.32], '#5b3d2c', { top: 0.12, sides: 12, rough: 0.7 });
     if (!full) return;
@@ -491,7 +492,7 @@ const earth: Plan = {
         const x = 2.6 + plant * 0.32;
         if (row === 1) {
           b.sprig('puff', [x, 0.21, z], [0.22, 0.16, 0.22], '#b5d68a');
-          for (let leaf = 0; leaf < 3; leaf++) b.sprig('leaf', [x, 0.14, z], 0.32, b.pick(['#8fbf6a', '#7aae5c']), [Math.cos(leaf * 2.1) * 0.6, 0.6, Math.sin(leaf * 2.1) * 0.6], leaf * 2, [0, 1, 0]);
+          for (let leaf = 0; leaf < 3; leaf++) b.sprig('leaf', [x, 0.14, z], 0.32, b.pick(['#8fbf6a', '#7aae5c']), [gearCos(leaf * 2.1) * 0.6, 0.6, gearSin(leaf * 2.1) * 0.6], leaf * 2, [0, 1, 0]);
         } else if (row === 0) {
           b.sprig('leaf', [x, 0.24, z], [0.28, 0.38, 0.28], b.pick(GREENS), [0, 1, 0], plant, [0, 1, 0]);
           for (let pod = 0; pod < 3; pod++) b.sprig('puff', [x + b.between(-0.08, 0.08), 0.2 + b.between(0, 0.12), z + b.between(-0.08, 0.08)], [0.035, 0.1, 0.035], '#d6362a');
@@ -510,8 +511,8 @@ const earth: Plan = {
     b.cyl(0.55, 0.02, [0.7, 0.015, 4.8], '#d9c07a', { sides: 24, surface: 'thatch', rough: 1, shadowless: true });
     for (let pod = 0; pod < 44; pod++) {
       const angle = b.between(0, TAU);
-      const away = Math.sqrt(b.random()) * 0.46;
-      b.sprig('puff', [0.7 + Math.cos(angle) * away, 0.04, 4.8 + Math.sin(angle) * away], [0.03, 0.03, 0.1], b.pick(['#d6362a', '#c22a22', '#e04a34']), [0, 1, 0], b.between(0, TAU));
+      const away = gearSqrt(b.random()) * 0.46;
+      b.sprig('puff', [0.7 + gearCos(angle) * away, 0.04, 4.8 + gearSin(angle) * away], [0.03, 0.03, 0.1], b.pick(['#d6362a', '#c22a22', '#e04a34']), [0, 1, 0], b.between(0, TAU));
     }
 
     tree(b, [2.6, 0, -5.4], { height: 3.6, spread: 2.8, bark: '#4f4036', leaves: ['#8fae4f', '#a8b85a', '#c9a84a', '#7a9c45'], lobes: 4, density: 0.8, fruit: '#f08a2a' });
@@ -521,7 +522,7 @@ const earth: Plan = {
     lantern(b, [-1.7, 0, 5.1], { kind: 'stone' });
     lantern(b, [-5.3, 0, 2.4], { kind: 'stone' });
     flowerBed(b, [-5.0, -2.2], [0.3, 1.6], 26, ['#f06a8a', '#ff9fb5', '#d93a5a', '#ffffff'], { height: [0.2, 0.42] });
-    flowerBed(b, [3.0, 5.3], [0.9, 0.45], 26, ['#ffb7d0', '#ffffff', '#f48fb1', '#e86a9a'], { height: [0.22, 0.46], keep: (x, z) => Math.hypot(x - KEEPSAKE_AT[0], z - KEEPSAKE_AT[2]) > 0.75 });
+    flowerBed(b, [3.0, 5.3], [0.9, 0.45], 26, ['#ffb7d0', '#ffffff', '#f48fb1', '#e86a9a'], { height: [0.22, 0.46], keep: (x, z) => gearHypot(x - KEEPSAKE_AT[0], z - KEEPSAKE_AT[2]) > 0.75 });
     steppingStones(b, [[-0.3, 3.3], [-0.25, 4.5], [0, 5.7]], 0.5, ['#b7ad9d', '#a39988']);
     b.life({ kind: 'butterfly', at: [3.0, 0.7, 5.2], color: '#fff3b0', phase: 1 });
     b.life({ kind: 'fireflies', at: [-4.9, 0.5, -1.9], reach: 1.2, count: 5 });
@@ -620,7 +621,7 @@ const metal: Plan = {
     }
     for (let slab = 0; slab < 9; slab++) {
       const t = slab / 8;
-      b.box([0.56, 0.05, 0.36], [-0.3 + Math.sin(t * 2.4) * 0.14 + t * 0.28, 0.02, 1.5 + t * 4.2], b.pick(['#cfcbc1', '#c2beb4', '#d8d4ca']), { ...STONE, vary: 0.04 }, [0, b.between(-0.08, 0.08), 0]);
+      b.box([0.56, 0.05, 0.36], [-0.3 + gearSin(t * 2.4) * 0.14 + t * 0.28, 0.02, 1.5 + t * 4.2], b.pick(['#cfcbc1', '#c2beb4', '#d8d4ca']), { ...STONE, vary: 0.04 }, [0, b.between(-0.08, 0.08), 0]);
     }
     lantern(b, [-0.9, 0, 2.3], { kind: 'path', light: '#ffe2b0', frame: '#3a3d45' });
     lantern(b, [0.5, 0, 4.3], { kind: 'path', light: '#ffe2b0', frame: '#3a3d45' });
@@ -725,11 +726,11 @@ const water: Plan = {
     reeds(b, [pond.x - 1.45, WATER_LEVEL - 0.05, pond.z + 0.35], 12, 0.3);
     flowerBed(b, [pond.x + 1.75, pond.z + 0.9], [0.3, 0.6], 20, ['#7a5fd0', '#9a7fe8', '#5f4fb8'], { height: [0.3, 0.5], leaves: ['#5f9a50', '#4f8a45'] });
     const span = 3.5;
-    const deck = (t: number): V3 => [pond.x - 1.75 + span * t, 0.04 + Math.sin(t * Math.PI) * 0.46, bridge];
+    const deck = (t: number): V3 => [pond.x - 1.75 + span * t, 0.04 + gearSin(t * Math.PI) * 0.46, bridge];
     const red = '#8f4a36';
     for (let plank = 0; plank < 22; plank++) {
       const t = (plank + 0.5) / 22;
-      b.box([span / 22 - 0.012, 0.035, 0.52], deck(t), b.pick(['#9a5540', '#8f4a36', '#a35f48']), { ...WOOD, vary: 0.06 }, [0, 0, Math.atan((0.46 * Math.PI * Math.cos(t * Math.PI)) / span)]);
+      b.box([span / 22 - 0.012, 0.035, 0.52], deck(t), b.pick(['#9a5540', '#8f4a36', '#a35f48']), { ...WOOD, vary: 0.06 }, [0, 0, gearAtan((0.46 * Math.PI * gearCos(t * Math.PI)) / span)]);
     }
     for (const side of [-1, 1]) {
       const along = (lift: number) => Array.from({ length: 13 }, (_, index): V3 => [deck(index / 12)[0], deck(index / 12)[1] + lift, bridge + side * 0.25]);
@@ -748,9 +749,9 @@ const water: Plan = {
     b.life({ kind: 'petals', at: [cherry[0] - 0.15, 3.4, cherry[2] + 0.4], reach: 1.9, color: '#fbd0de' });
     for (let petal = 0; petal < 90; petal++) {
       const angle = b.between(0, TAU);
-      const away = Math.sqrt(b.random()) * 2.6;
-      const x = cherry[0] + Math.cos(angle) * away;
-      const z = cherry[2] + Math.sin(angle) * away * 0.9;
+      const away = gearSqrt(b.random()) * 2.6;
+      const x = cherry[0] + gearCos(angle) * away;
+      const z = cherry[2] + gearSin(angle) * away * 0.9;
       if (site.shore(x, z) > 0.5) b.sprig('pad', [x, 0.03, z], b.between(0.04, 0.07), b.pick(blossom), [0, 1, 0], b.between(0, TAU));
     }
     b.cyl(0.92, 0.04, [table[0], 0.012, table[2]], '#ffffff', { sides: 32, surface: 'masonry', rough: 0.9, shadowless: true });
@@ -764,7 +765,7 @@ const water: Plan = {
     for (const [x, z, radius] of [[1.25, 0.8, 0.44], [-0.9, 5.1, 0.4], [5.2, -1.1, 0.42], [-5.3, -1.6, 0.4]] as const) {
       bush(b, [x, 0, z], radius, GREENS, { colors: HYDRANGEA, count: Math.round(radius * 26), kind: 'puff', size: 0.17 });
     }
-    flowerBed(b, [0.7, 4.1], [0.4, 1.0], 24, ['#ffffff', '#cfe0ff', '#9aa8f5', '#f4f7ff'], { keep: (x, z) => Math.hypot(x - GUARDIAN_AT[0], z - GUARDIAN_AT[2]) > 0.8 });
+    flowerBed(b, [0.7, 4.1], [0.4, 1.0], 24, ['#ffffff', '#cfe0ff', '#9aa8f5', '#f4f7ff'], { keep: (x, z) => gearHypot(x - GUARDIAN_AT[0], z - GUARDIAN_AT[2]) > 0.8 });
     path(b, [-0.3, 2.45], ['#b6bcc0', '#a3aaae', '#c5cace'], '#ffd9a0');
     jetty(b, [-6.15, 0.03, -2.1], 1.8, 0.62, { wood: '#8f7a62' }, WEST);
     boat(b, [-7.75, WATER_LEVEL, -3.05], 0.25, '#6b4a35');

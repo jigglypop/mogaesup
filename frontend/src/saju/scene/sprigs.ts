@@ -6,6 +6,7 @@ import { MeshStandardNodeMaterial, type Node, type NodeBuilder } from 'three/web
 import type { SprigKind } from './build';
 import { noise3 } from './noise';
 import { surfaceMaps } from './surfaces';
+import { adapterTexture } from './threeBuildBridge';
 
 // The small shapes a garden is made of by the thousand: a spray of leaves, a tuft of grass, a flower, a stone. Each is
 // one little shape drawn over and over (instanced), every copy with its own place, size and colour (see SprigMaterial). Leaves and grass
@@ -256,8 +257,8 @@ export function sprigMaterial(kind: SprigKind): Material {
   if (material) return material;
   if (kind === 'rock' || kind === 'pebble') {
     const maps = surfaceMaps('rock');
-    const stone = new SprigMaterial({ normalMap: maps.normalMap, roughness: 0.92 });
-    stone.colorNode = stoneColor ??= texture(maps.map).rgb.mul(copyColor);
+    const stone = new SprigMaterial({ normalMap: adapterTexture(maps.normalMap), roughness: 0.92 });
+    stone.colorNode = stoneColor ??= texture(adapterTexture(maps.map)).rgb.mul(copyColor);
     stone.castShadowPositionNode = placed;
     material = stone;
   } else {

@@ -1,4 +1,4 @@
-import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, SRGBColorSpace, type Texture } from 'three';
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, RepeatWrapping, RGBAFormat, SRGBColorSpace } from 'thousand/three';
 
 import { paint } from './painter';
 import { paintSurface, surfaceSize, TILE, type Surface } from './surfaceRecipes';
@@ -7,7 +7,7 @@ import { paintSurface, surfaceSize, TILE, type Surface } from './surfaceRecipes'
 // when the painter has painted them, off the main thread (see painter).
 
 export type { Surface } from './surfaceRecipes';
-export type SurfaceMaps = { map: Texture; normalMap: Texture; size: number };
+export type SurfaceMaps = { map: DataTexture; normalMap: DataTexture; size: number };
 
 const made = new Map<Surface, SurfaceMaps>();
 
@@ -27,6 +27,7 @@ function tiled(data: Uint8Array, srgb: boolean): DataTexture {
 function fill(texture: DataTexture, data: Uint8Array): void {
   texture.image = { data, width: TILE, height: TILE };
   texture.needsUpdate = true;
+  texture.dispatchEvent({ type: 'painted' });
 }
 
 /** A tile of one texel value over and over: what a texture holds until its own is painted. */

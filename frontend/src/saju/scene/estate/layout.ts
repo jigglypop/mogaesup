@@ -1,3 +1,4 @@
+import { gearAtan2, gearCos, gearHypot, gearSin } from 'thousand/gear';
 import type { Element } from '../../elements';
 import { pillarsOf, type PillarKey, type Reading } from '../../engine';
 import { MOTIFS, type MotifId } from '../../motifs';
@@ -220,10 +221,13 @@ class Ground {
   private readonly circles: { x: number; z: number; r: number }[] = [];
   private readonly lines: Taken[] = [];
 
-  constructor(
-    readonly coast: Coast,
-    private readonly landings: readonly Landing[],
-  ) {}
+  private readonly approaches: { cos: number; sin: number; radius: number }[];
+
+  constructor(readonly coast: Coast, landings: readonly Landing[]) {
+    this.approaches = landings.map(({ bearing, radius }) => ({
+      cos: gearCos(bearing), sin: gearSin(bearing), radius,
+    }));
+  }
 
   take(x: number, z: number, r: number): void {
     this.circles.push({ x, z, r });
@@ -241,7 +245,6 @@ class Ground {
    * everything taken, and of the way a bridge comes up its bank.
    */
   free(x: number, z: number, r: number, shore = 1.2): boolean {
-    if (this.coast.inside(x, z) < r + shore) return false;
     for (const circle of this.circles) {
       const dx = x - circle.x;
       const dz = z - circle.z;
@@ -253,13 +256,12 @@ class Ground {
       if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) continue;
       if (near(taken, x, z, r + taken.half)) return false;
     }
-    for (const landing of this.landings) {
-      const cos = Math.cos(landing.bearing);
-      const sin = Math.sin(landing.bearing);
-      const out = x * cos + z * sin - (landing.radius - 3.4);
+    for (const { cos, sin, radius } of this.approaches) {
+      const out = x * cos + z * sin - (radius - 3.4);
       if (out > -r && Math.abs(z * cos - x * sin) < 1.6 + r) return false;
     }
-    return true;
+    // Reject occupied sites before evaluating the angular coastline.
+    return this.coast.inside(x, z) >= r + shore;
   }
 
   /** The first free spot for a thing reaching `r` at `prefer` or near it, out to `range` metres away; null if there is none. */
@@ -270,8 +272,8 @@ class Ground {
       const tries = Math.max(8, Math.round((away * TAU) / 0.8));
       for (let index = 0; index < tries; index++) {
         const angle = start + (index / tries) * TAU;
-        const x = prefer[0] + Math.cos(angle) * away;
-        const z = prefer[1] + Math.sin(angle) * away;
+        const x = prefer[0] + gearCos(angle) * away;
+        const z = prefer[1] + gearSin(angle) * away;
         if (this.free(x, z, r, shore)) return [x, z];
       }
     }
@@ -378,7 +380,11 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   const half = options.half ?? ESTATE_HALF;
   const k = half / ESTATE_HALF;
   const seed = plan.seed;
-  const coast = new Coast(seed, half);
+  // The sampled coastline depends only on seed and half-width. A move
+  // changes occupied ground and placements but leaves those samples fixed.
+  const previous = sampledCoasts.get(reading);
+  const coast = previous?.seed === seed && previous.half === half ? previous : new Coast(seed, half);
+  if (coast !== previous) sampledCoasts.set(reading, coast);
   const ground = new Ground(coast, coast.landings);
   const placements: Placement[] = [];
   const random = rng(seed * 13 + 5);
@@ -396,7 +402,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   const houseAt = at(HOUSE_AT[0], HOUSE_AT[1]);
   const door: V2 = [houseAt[0] + DOOR_X, houseAt[1] + footprint.front];
   const house: HouseSlot = { at: houseAt, facing: 0, footprint, door };
-  const houseReach = Math.hypot(Math.max(footprint.left, footprint.right), Math.max(footprint.back, footprint.front)) * 0.82;
+  const houseReach = gearHypot(Math.max(footprint.left, footprint.right), Math.max(footprint.back, footprint.front)) * 0.82;
   put({ id: 'day:house', kind: 'house', part: 'day', by: 'house', at: houseAt, reach: houseReach }, false);
   ground.take(houseAt[0] - (footprint.left - footprint.right) / 2, houseAt[1] - (footprint.back - footprint.front) / 2, houseReach);
   const relative = (dx: number, dz: number): V2 => [houseAt[0] + dx, houseAt[1] + dz];
@@ -453,7 +459,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   // The garden's own way across it, north to south, crossing the west path at the garden's middle.
   const gardenAt = at(-12.5, -0.4);
   addPath('garden', [[gardenAt[0] + 0.2, gardenAt[1] - 4.7], [gardenAt[0], gardenAt[1]], [gardenAt[0] - 0.2, gardenAt[1] + 4.7]], 0.62, 'trodden');
-  ground.take(jetty.x - Math.cos(jetty.bearing) * 0.4, jetty.z - Math.sin(jetty.bearing) * 0.4, 1.0);
+  ground.take(jetty.x - gearCos(jetty.bearing) * 0.4, jetty.z - gearSin(jetty.bearing) * 0.4, 1.0);
   put({ id: 'shore:jetty', kind: 'jetty', part: null, by: 'estate', at: [jetty.x, jetty.z], reach: 0, facing: QUARTER - jetty.bearing }, false);
 
   // Where a path crosses the stream, a footbridge; lamps along the main path and at the crossings.
@@ -465,15 +471,15 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   }
   for (const [index, share] of [0.2, 0.47, 0.74].entries()) {
     const { at: point, heading } = pointAlong(main.line, share);
-    const beside = (side: number): V2 => [point[0] - Math.sin(heading) * side * 1.0, point[1] + Math.cos(heading) * side * 1.0];
+    const beside = (side: number): V2 => [point[0] - gearSin(heading) * side * 1.0, point[1] + gearCos(heading) * side * 1.0];
     // By turns on either side of the path, but never on the lawn kept for the tree.
     const side = index % 2 === 0 ? 1 : -1;
-    const lamp = Math.hypot(beside(side)[0] - treeAt[0], beside(side)[1] - treeAt[1]) < CHRISTMAS_REACH + 0.4 ? beside(-side) : beside(side);
+    const lamp = gearHypot(beside(side)[0] - treeAt[0], beside(side)[1] - treeAt[1]) < CHRISTMAS_REACH + 0.4 ? beside(-side) : beside(side);
     put({ id: `path:lamp:main:${index}`, kind: 'lamp', part: null, by: 'estate', at: lamp, reach: 0.25 });
   }
   for (const [path, share] of [[east, 0.5], [west, 0.2], [north, 0.42]] as const) {
     const { at: point, heading } = pointAlong(path.line, share);
-    put({ id: `path:lamp:${path.id}`, kind: 'lamp', part: null, by: 'estate', at: [point[0] - Math.sin(heading) * 0.9, point[1] + Math.cos(heading) * 0.9], reach: 0.25 });
+    put({ id: `path:lamp:${path.id}`, kind: 'lamp', part: null, by: 'estate', at: [point[0] - gearSin(heading) * 0.9, point[1] + gearCos(heading) * 0.9], reach: 0.25 });
   }
 
   // Places kept open for the owner: the first five that are free of what is laid so far.
@@ -505,7 +511,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
       continue;
     }
     if (spot === 'harbour') {
-      const boatAt: V2 = [jetty.x + Math.cos(jetty.bearing) * (jetty.length - 0.6) - Math.sin(jetty.bearing) * 1.3, jetty.z + Math.sin(jetty.bearing) * (jetty.length - 0.6) + Math.cos(jetty.bearing) * 1.3];
+      const boatAt: V2 = [jetty.x + gearCos(jetty.bearing) * (jetty.length - 0.6) - gearSin(jetty.bearing) * 1.3, jetty.z + gearSin(jetty.bearing) * (jetty.length - 0.6) + gearCos(jetty.bearing) * 1.3];
       put({ id, kind: 'motif', part: 'day', by: 'motif', at: boatAt, reach: 0, motif, name: MOTIFS[motif].ko, facing: QUARTER - jetty.bearing }, false);
       continue;
     }
@@ -522,7 +528,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
     if (!placeAt) continue;
     if (motif === 'pond') ponds.push({ x: placeAt[0], z: placeAt[1], rx: 1.8, rz: 1.35 });
     if (motif === 'bonfire' || motif === 'mushrooms') bare.push({ x: placeAt[0], z: placeAt[1], rx: reach * 0.9, rz: reach * 0.9 });
-    put({ id, kind: 'motif', part: 'day', by: 'motif', at: placeAt, reach, motif, name: MOTIFS[motif].ko, facing: Math.atan2(yard[0] - placeAt[0], yard[1] - placeAt[1]) });
+    put({ id, kind: 'motif', part: 'day', by: 'motif', at: placeAt, reach, motif, name: MOTIFS[motif].ko, facing: gearAtan2(yard[0] - placeAt[0], yard[1] - placeAt[1]) });
   }
 
   // The pillars' own things, as the plan places them.
@@ -562,7 +568,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
       const kind = placed.motif === 'boat' ? 'harbour' : placed.motif === 'sandbank' || placed.motif === 'goldSand' ? 'beach' : 'point';
       const feature = kind === 'point' ? coast.features.filter((item) => item.kind === 'point').sort((a, b) => Math.abs(wrapAngle(a.bearing - Math.PI / 4)) - Math.abs(wrapAngle(b.bearing - Math.PI / 4)))[0]! : coast.feature(kind);
       if (placed.motif === 'boat') {
-        put({ ...base, at: [jetty.x + Math.cos(jetty.bearing) * (jetty.length - 0.6) - Math.sin(jetty.bearing) * 1.3, jetty.z + Math.sin(jetty.bearing) * (jetty.length - 0.6) + Math.cos(jetty.bearing) * 1.3], reach: 0, facing: QUARTER - jetty.bearing }, false);
+        put({ ...base, at: [jetty.x + gearCos(jetty.bearing) * (jetty.length - 0.6) - gearSin(jetty.bearing) * 1.3, jetty.z + gearSin(jetty.bearing) * (jetty.length - 0.6) + gearCos(jetty.bearing) * 1.3], reach: 0, facing: QUARTER - jetty.bearing }, false);
         continue;
       }
       prefer = coast.at(feature.bearing, kind === 'beach' ? 1.6 : 1.9);
@@ -592,7 +598,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
     } else {
       // The hour's thing by the path, east of it and south of the lawn kept for the tree: what the pillars put by the path.
       const { at: point, heading } = pointAlong(main.line, 0.66);
-      prefer = [point[0] + Math.sin(heading) * 1.9, point[1] - Math.cos(heading) * 1.9];
+      prefer = [point[0] + gearSin(heading) * 1.9, point[1] - gearCos(heading) * 1.9];
       facing = QUARTER - heading + Math.PI / 2;
     }
     const reach = reachOf(placed.motif);
@@ -613,7 +619,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
         const along = (column - 1 + (row % 2) * 0.5) * spacing;
         const across = (row - (rows - 1) / 2) * spacing;
         const turn = 0.22;
-        const prefer: V2 = [orchard.at[0] + along * Math.cos(turn) - across * Math.sin(turn), orchard.at[1] + along * Math.sin(turn) + across * Math.cos(turn)];
+        const prefer: V2 = [orchard.at[0] + along * gearCos(turn) - across * gearSin(turn), orchard.at[1] + along * gearSin(turn) + across * gearCos(turn)];
         const placeAt = ground.fit(prefer, 1.1, random, 1.2);
         if (!placeAt) continue;
         put({ id: `hour:orchard:${index}`, kind: 'fruitTree', part: 'hour', by: 'estate', at: placeAt, reach: 1.1, fruit, ...(corner.state ? { state: corner.state } : {}), name: corner.name, scale: 0.86 + random() * 0.24, facing: random() * TAU });
@@ -683,7 +689,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   for (const [index, share] of [0.18, 0.4, 0.64].entries()) {
     const { at: point, heading } = pointAlong(streamLine, share);
     const side = index === 1 ? -1 : 1;
-    const prefer: V2 = [point[0] - Math.sin(heading) * side * 2.4, point[1] + Math.cos(heading) * side * 2.4];
+    const prefer: V2 = [point[0] - gearSin(heading) * side * 2.4, point[1] + gearCos(heading) * side * 2.4];
     const placeAt = ground.fit(prefer, 1.0, random, 1.5);
     if (!placeAt) continue;
     const species: Species = index === 1 ? 'willow' : yearElement === 'metal' ? 'birch' : 'zelkova';
@@ -693,7 +699,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   for (let index = 0; index < 9; index++) {
     const { at: point, heading } = pointAlong(streamLine, 0.08 + (index / 8) * 0.8);
     const side = index % 2 ? 1 : -1;
-    const spot: V2 = [point[0] - Math.sin(heading) * side * 1.25, point[1] + Math.cos(heading) * side * 1.25];
+    const spot: V2 = [point[0] - gearSin(heading) * side * 1.25, point[1] + gearCos(heading) * side * 1.25];
     put({ id: `year:waterside:${index}`, kind: index % 3 === 0 ? 'reeds' : 'ferns', part: 'year', by: 'estate', at: spot, reach: 0, scale: 0.7 }, false);
   }
 
@@ -709,7 +715,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
       const { at: point, heading } = pointAlong(path.line, step / steps);
       const side = random() < 0.5 ? 1 : -1;
       const away = path.width / 2 + 0.9;
-      const spot: V2 = [point[0] - Math.sin(heading) * side * away, point[1] + Math.cos(heading) * side * away];
+      const spot: V2 = [point[0] - gearSin(heading) * side * away, point[1] + gearCos(heading) * side * away];
       if (!ground.free(spot[0], spot[1], 0.55, 1.4)) continue;
       const kind: PlacementKind = random() < 0.62 ? 'bush' : 'rocks';
       put({ id: `path:${kind}:${path.id}:${step}`, kind, part: null, by: 'estate', at: spot, reach: 0.55, scale: 0.45 + random() * 0.25 });
@@ -738,7 +744,7 @@ export function estateOf(reading: Reading, options: EstateOptions = {}): Estate 
   for (const share of [0.09, 0.17, 0.25, 0.33]) {
     const { at: point, heading } = pointAlong(main.line, share);
     for (const side of [-1, 1]) {
-      const spot: V2 = [point[0] - Math.sin(heading) * side * 1.25, point[1] + Math.cos(heading) * side * 1.25];
+      const spot: V2 = [point[0] - gearSin(heading) * side * 1.25, point[1] + gearCos(heading) * side * 1.25];
       if (!ground.free(spot[0], spot[1], 0.5, 1.5)) continue;
       put({ id: `day:border:${share}:${side}`, kind: 'wildflowers', part: 'day', by: 'estate', at: spot, reach: 0.5, scale: 0.6 });
     }
@@ -814,3 +820,5 @@ export function partAt(estate: Estate, x: number, z: number): Part {
 
 /** Every placement of `kind`. */
 export const placementsOf = (estate: Estate, kind: PlacementKind) => estate.placements.filter((placement) => placement.kind === kind);
+
+const sampledCoasts = new WeakMap<Reading, Coast>();

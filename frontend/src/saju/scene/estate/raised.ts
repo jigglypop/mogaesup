@@ -1,4 +1,4 @@
-import { Color } from 'three';
+import { Color } from 'thousand/three';
 
 import type { TerrainBlock, TerrainCell } from '../../../api/types';
 import { BLOCK_HEIGHT, levelsOf } from '../../tiles';

@@ -1,3 +1,4 @@
+import { gearAtan2, gearCos, gearHypot, gearPowRatio, gearSin } from 'thousand/gear';
 import type { Builder, Finish, PaneStyle, V3 } from './build';
 import { rock, toned, type Palette } from './plants';
 
@@ -21,10 +22,10 @@ export type Cover =
  * y = 0, `width` along the ridge.
  */
 export function slope(b: Builder, width: number, run: number, rise: number, cover: Cover): void {
-  const length = Math.hypot(run, rise);
-  const pitch = Math.atan2(rise, run);
-  const sin = Math.sin(pitch);
-  const cos = Math.cos(pitch);
+  const length = gearHypot(run, rise);
+  const pitch = gearAtan2(rise, run);
+  const sin = gearSin(pitch);
+  const cos = gearCos(pitch);
   const deck = cover.kind === 'barrel' ? cover.pan : cover.kind === 'shingle' ? toned(cover.shingles[0]!, 0.5) : cover.color;
   b.box([width, 0.08, length], [0, rise / 2, run / 2], deck, { surface: 'clay', rough: 0.9 }, [pitch, 0, 0]);
   /** A point `along` metres down the slope from the ridge, `proud` of the deck. */
@@ -97,8 +98,8 @@ export function gableRoof(b: Builder, at: V3, look: RoofLook, turn = 0): void {
   const run = depth / 2 + over;
   const full = (rise * run) / (depth / 2);
   const drop = full - rise;
-  const pitch = Math.atan2(full, run);
-  const length = Math.hypot(run, full);
+  const pitch = gearAtan2(full, run);
+  const length = gearHypot(run, full);
   const ridgeColor = look.ridge ?? (cover.kind === 'barrel' ? cover.tiles[0]! : cover.kind === 'shingle' ? cover.shingles[0]! : cover.color);
   b.group(
     at,
@@ -148,7 +149,7 @@ export type GiwaLook = {
 /** How far down the ends' slopes the gables (합각) stand, as a share of the way from the ridge's height to the eaves. */
 const GABLE = 0.52;
 /** How the slopes fall: steep at the ridge, flatter toward the eaves (a 기와지붕's 물매). */
-const SAG = 1.35;
+const SAG = [27, 20] as const;
 /** How far the eaves' corners lift (처마의 앙곡), and how thick the eaves are where the tiles end. */
 const CORNER_LIFT = 0.34;
 const EAVE = 0.15;
@@ -164,7 +165,7 @@ export function giwaRoof(b: Builder, at: V3, look: GiwaLook): void {
   // The ends' slopes rise from the eaves as the long ones do, to the gables' foot.
   const gableX = long - deep * GABLE;
   const gableZ = deep * (1 - GABLE);
-  const fall = (share: number) => rise * Math.max(0, Math.min(1, share)) ** SAG;
+  const fall = (share: number) => rise * gearPowRatio(Math.max(0, Math.min(1, share)), ...SAG);
   /** The roof's height over its eaves' top at (x, z), and the corners' lift. */
   const heightAt = (x: number, z: number) => {
     const ax = Math.abs(x);
@@ -183,7 +184,7 @@ export function giwaRoof(b: Builder, at: V3, look: GiwaLook): void {
   const rowsDown = 16;
   const longRows = (side: 1 | -1) =>
     Array.from({ length: rowsDown + 1 }, (_, row) => {
-      const z = deep * (row / rowsDown) ** 0.85;
+      const z = deep * gearPowRatio(row / rowsDown, 17, 20);
       const end = Math.max(gableX, long - deep + z);
       return Array.from({ length: columns + 1 }, (_, column) => point(side * end * (-1 + (2 * column) / columns), side * z));
     });
@@ -193,7 +194,7 @@ export function giwaRoof(b: Builder, at: V3, look: GiwaLook): void {
   const endColumns = 24;
   const endRows = (side: 1 | -1) =>
     Array.from({ length: 9 }, (_, row) => {
-      const x = gableX + (long - gableX) * (row / 8) ** 0.85;
+      const x = gableX + (long - gableX) * gearPowRatio(row / 8, 17, 20);
       const width = x - long + deep;
       return Array.from({ length: endColumns + 1 }, (_, column) => point(side * x, side * width * (1 - (2 * column) / endColumns)));
     });
@@ -387,7 +388,7 @@ export function railing(b: Builder, from: V3, to: V3, look: RailLook): void {
   const { height = 0.42, color, every = 0.1, metal = 0.6, rough = 0.5, thick = 0.016 } = look;
   const dx = to[0] - from[0];
   const dz = to[2] - from[2];
-  const length = Math.hypot(dx, dz);
+  const length = gearHypot(dx, dz);
   const finish: Finish = { metal, rough };
   b.group(
     from,
@@ -398,7 +399,7 @@ export function railing(b: Builder, from: V3, to: V3, look: RailLook): void {
       for (let index = 1; index < count; index++) b.box([thick, height - 0.05, thick], [(length * index) / count, height / 2 + 0.02, 0], color, finish);
       for (const end of [0, length]) b.box([thick * 2.6, height + 0.05, thick * 2.6], [end, (height + 0.05) / 2, 0], color, finish);
     },
-    [0, Math.atan2(-dz, dx), 0],
+    [0, gearAtan2(-dz, dx), 0],
   );
 }
 
@@ -471,7 +472,7 @@ export function fence(b: Builder, from: [number, number], to: [number, number], 
   const { kind, height = 0.42, color } = look;
   const dx = to[0] - from[0];
   const dz = to[1] - from[1];
-  const length = Math.hypot(dx, dz);
+  const length = gearHypot(dx, dz);
   const wood: Finish = { surface: 'wood', rough: 0.85, vary: 0.1 };
   b.group(
     [from[0], 0, from[1]],
@@ -490,13 +491,13 @@ export function fence(b: Builder, from: [number, number], to: [number, number], 
         for (const y of [0.3, 0.78]) b.box([length, 0.035, 0.03], [length / 2, height * y, -0.02], toned(color, 0.8), wood);
       }
     },
-    [0, Math.atan2(-dz, dx), 0],
+    [0, gearAtan2(-dz, dx), 0],
   );
 }
 
 /** 돌담: stones stacked dry in courses from one point on the ground to another, a cap of tiles over them when `cap` is given. */
 export function stoneWall(b: Builder, from: [number, number], to: [number, number], height: number, colors: Palette, cap?: string): void {
-  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  const length = gearHypot(to[0] - from[0], to[1] - from[1]);
   const courses = Math.max(1, Math.round(height / 0.19));
   const across = Math.max(2, Math.round(length / 0.3));
   for (let course = 0; course < courses; course++) {
@@ -507,7 +508,7 @@ export function stoneWall(b: Builder, from: [number, number], to: [number, numbe
     }
   }
   if (cap) {
-    const turn = Math.atan2(-(to[1] - from[1]), to[0] - from[0]);
+    const turn = gearAtan2(-(to[1] - from[1]), to[0] - from[0]);
     b.group(
       [(from[0] + to[0]) / 2, height + 0.04, (from[1] + to[1]) / 2],
       () => {
@@ -545,8 +546,8 @@ export function pot(b: Builder, at: V3, scale: number, leaves: Palette, blooms?:
       for (let spray = 0; spray < 9; spray++) {
         const angle = b.between(0, TAU);
         const away = b.between(0, 0.1);
-        b.sprig('leaf', [Math.cos(angle) * away, 0.26 + b.between(0, 0.12), Math.sin(angle) * away], b.between(0.2, 0.28), b.pick(leaves), [Math.cos(angle) * 0.5, 1, Math.sin(angle) * 0.5], b.between(0, TAU), [0, 1, 0], b.between(0.8, 1.05));
-        if (blooms) b.sprig('bloom', [Math.cos(angle) * away * 1.3, 0.36 + b.between(0, 0.1), Math.sin(angle) * away * 1.3], b.between(0.09, 0.13), b.pick(blooms), [Math.cos(angle) * 0.3, 1, Math.sin(angle) * 0.3], b.between(0, TAU));
+        b.sprig('leaf', [gearCos(angle) * away, 0.26 + b.between(0, 0.12), gearSin(angle) * away], b.between(0.2, 0.28), b.pick(leaves), [gearCos(angle) * 0.5, 1, gearSin(angle) * 0.5], b.between(0, TAU), [0, 1, 0], b.between(0.8, 1.05));
+        if (blooms) b.sprig('bloom', [gearCos(angle) * away * 1.3, 0.36 + b.between(0, 0.1), gearSin(angle) * away * 1.3], b.between(0.09, 0.13), b.pick(blooms), [gearCos(angle) * 0.3, 1, gearSin(angle) * 0.3], b.between(0, TAU));
       }
     },
     0,
@@ -586,7 +587,7 @@ export function tableSet(b: Builder, at: V3, chairs: number, look: { wood?: stri
       for (let chair = 0; chair < chairs; chair++) {
         const angle = (chair / chairs) * TAU + 0.5;
         b.group(
-          [Math.cos(angle) * 0.46, 0, Math.sin(angle) * 0.46],
+          [gearCos(angle) * 0.46, 0, gearSin(angle) * 0.46],
           () => {
             b.box([0.2, 0.02, 0.2], [0, 0.21, 0], wood, finish);
             for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) b.box([0.02, 0.21, 0.02], [x * 0.085, 0.105, z * 0.085], wood, finish);
@@ -708,12 +709,12 @@ export function bench(b: Builder, at: V3, turn = 0, color = '#8a6648', length = 
 export function clothesline(b: Builder, from: [number, number], to: [number, number], cloths: Palette, post = '#7a5a42'): void {
   const wood: Finish = { surface: 'wood', rough: 0.8 };
   const height = 1.55;
-  const turn = Math.atan2(-(to[1] - from[1]), to[0] - from[0]);
+  const turn = gearAtan2(-(to[1] - from[1]), to[0] - from[0]);
   for (const [x, z] of [from, to]) {
     b.box([0.05, height + 0.08, 0.05], [x, (height + 0.08) / 2, z], post, wood);
     b.box([0.04, 0.04, 0.4], [x, height - 0.02, z], post, wood, turn);
   }
-  const sag = (t: number): V3 => [from[0] + (to[0] - from[0]) * t, height - 0.03 - Math.sin(t * Math.PI) * 0.12, from[1] + (to[1] - from[1]) * t];
+  const sag = (t: number): V3 => [from[0] + (to[0] - from[0]) * t, height - 0.03 - gearSin(t * Math.PI) * 0.12, from[1] + (to[1] - from[1]) * t];
   b.limb(Array.from({ length: 9 }, (_, index) => sag(index / 8)), [0.006], '#e9e2d4', { sides: 4, shadowless: true });
   cloths.forEach((color, index) => {
     const t = (index + 0.7) / (cloths.length + 0.4);
@@ -721,7 +722,7 @@ export function clothesline(b: Builder, from: [number, number], to: [number, num
     const wide = 0.3 + (index % 3) * 0.09;
     const tall = 0.36 + ((index + 1) % 2) * 0.18;
     b.box([wide, tall, 0.014], [x, y - tall / 2 - 0.01, z], color, { rough: 0.95, vary: 0.05 }, turn);
-    for (const side of [-1, 1]) b.box([0.016, 0.06, 0.03], [x + Math.cos(turn) * side * wide * 0.4, y - 0.01, z - Math.sin(turn) * side * wide * 0.4], '#c9a66b', wood, turn);
+    for (const side of [-1, 1]) b.box([0.016, 0.06, 0.03], [x + gearCos(turn) * side * wide * 0.4, y - 0.01, z - gearSin(turn) * side * wide * 0.4], '#c9a66b', wood, turn);
   });
 }
 
@@ -780,7 +781,7 @@ export function hanging(b: Builder, at: V3, length: number, kind: 'pepper' | 'ga
   for (let index = 0; index < count; index++) {
     const y = at[1] - 0.06 - (index / count) * (length - 0.06);
     const turn = index * 2.4;
-    const [x, z] = [Math.cos(turn), Math.sin(turn)];
+    const [x, z] = [gearCos(turn), gearSin(turn)];
     if (kind === 'pepper') b.sprig('puff', [at[0] + x * 0.04, y, at[2] + z * 0.04], [0.032, 0.12, 0.032], b.pick(['#d6362a', '#c22a22', '#b5231e']), [x * 0.6, -1, z * 0.6]);
     else b.sprig('puff', [at[0] + x * 0.045, y, at[2] + z * 0.045], [0.075, 0.068, 0.075], b.pick(['#f1ead9', '#e8dcc6', '#f6f0e4']));
   }

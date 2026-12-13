@@ -1,8 +1,9 @@
-import { Color } from 'three';
+import { gearAtan2, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
+import { Color } from 'thousand/three';
 
 import type { Builder, Finish } from './build';
 import { HOME_HALF } from './estate/coast';
-import { WATER_LEVEL } from './mood';
+import { WATER_LEVEL } from './waterLevel';
 import { noise2 } from './noise';
 import { BED_SAND } from './ocean/shore';
 import { reeds, rock, type Palette } from './plants';
@@ -61,15 +62,15 @@ export const GROUND_STEP: Record<IslandKind, number> = { home: 0.3, neighbour: 0
  * straight side's `half` square on, more toward a corner.
  */
 export function shoreAt(shape: IslandShape, bearing: number): number {
-  const a = Math.abs(Math.cos(bearing));
-  const b = Math.abs(Math.sin(bearing));
+  const a = Math.abs(gearCos(bearing));
+  const b = Math.abs(gearSin(bearing));
   const flat = shape.half - shape.corner;
   const [near, far] = a > b ? [a, b] : [b, a];
   const side = shape.half / near;
   if (side * far <= flat) return side;
   // Past the straight side, on the corner's arc about (flat, flat).
   const mid = flat * (a + b);
-  return mid + Math.sqrt(Math.max(0, mid * mid - 2 * flat * flat + shape.corner * shape.corner));
+  return mid + gearSqrt(Math.max(0, mid * mid - 2 * flat * flat + shape.corner * shape.corner));
 }
 
 /** A small island's ground (the flag's) is cut as finely as the page's own once was: it is looked at as closely. */
@@ -96,10 +97,10 @@ export class Site {
     const { half, corner } = this.shape;
     const qx = Math.abs(x) - (half - corner);
     const qz = Math.abs(z) - (half - corner);
-    const outside = Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - corner;
-    const angle = Math.atan2(z, x);
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
+    const outside = gearHypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - corner;
+    const angle = gearAtan2(z, x);
+    const cos = gearCos(angle);
+    const sin = gearSin(angle);
     const wander = (noise2(cos * 1.9 + this.seed * 3.7, sin * 1.9 + this.seed) - 0.5) * 0.7 + (noise2(cos * 5 + this.seed, sin * 5 - this.seed) - 0.5) * 0.24;
     return wander - outside;
   }
@@ -107,7 +108,7 @@ export class Site {
   /** How far into a pond (x, z) lies: 1 at its middle, 0 at its edge, less outside. */
   pond(x: number, z: number): number {
     let most = -9;
-    for (const pond of this.ponds) most = Math.max(most, 1 - Math.hypot((x - pond.x) / pond.rx, (z - pond.z) / pond.rz));
+    for (const pond of this.ponds) most = Math.max(most, 1 - gearHypot((x - pond.x) / pond.rx, (z - pond.z) / pond.rz));
     return most;
   }
 
@@ -139,7 +140,7 @@ export class Site {
   bareness(x: number, z: number): number {
     let most = 0;
     const ragged = (noise2(x * 1.3 + this.seed, z * 1.3) - 0.5) * 0.3;
-    for (const yard of this.bared) most = Math.max(most, smooth(1.08, 0.84, Math.hypot((x - yard.x) / yard.rx, (z - yard.z) / yard.rz) + ragged));
+    for (const yard of this.bared) most = Math.max(most, smooth(1.08, 0.84, gearHypot((x - yard.x) / yard.rx, (z - yard.z) / yard.rz) + ragged));
     return most;
   }
 
@@ -219,7 +220,7 @@ export function ground(b: Builder, site: Site, look: GroundLook, step = STEP, be
       const z = place(row);
       const dx = at(column - 1, row) - at(column + 1, row);
       const dz = at(column, row - 1) - at(column, row + 1);
-      const length = Math.hypot(dx, 2 * step, dz);
+      const length = gearHypot(dx, 2 * step, dz);
       const grain = noise2(x * 2.4 + site.seed, z * 2.4);
       if (height > -0.03) {
         const patch = noise2(x * 0.5 + site.seed * 9, z * 0.5);
@@ -247,8 +248,8 @@ export function ground(b: Builder, site: Site, look: GroundLook, step = STEP, be
 
 /** Where the waterline is, going out from the island's middle at `angle`. */
 function waterline(site: Site, angle: number): [number, number] {
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
+  const cos = gearCos(angle);
+  const sin = gearSin(angle);
   let near = 2;
   let far = site.shape.reach + 1.6;
   for (let step = 0; step < 14; step++) {
@@ -282,15 +283,15 @@ export function dressShore(
     const size = big ? b.between(0.5, 0.9) : b.between(0.14, 0.36);
     // Up the bank, at the water's edge, or just out in the shallows.
     const inland = big ? b.between(-0.1, 0.2) : b.between(-0.25, 0.5);
-    const px = x - Math.cos(angle) * inland;
-    const pz = z - Math.sin(angle) * inland;
+    const px = x - gearCos(angle) * inland;
+    const pz = z - gearSin(angle) * inland;
     rock(b, [px, Math.max(site.height(px, pz), WATER_LEVEL - 0.08) - 0.03, pz], size, b.pick(look.rocks), b.between(0.55, 0.85));
   }
   for (let clump = 0; clump < clumps; clump++) {
     const angle = b.between(0, Math.PI * 2);
     const [x, z] = waterline(site, angle);
     if (reedless(x, z)) continue;
-    reeds(b, [x + Math.cos(angle) * 0.15, WATER_LEVEL - 0.05, z + Math.sin(angle) * 0.15], 11, 0.5);
+    reeds(b, [x + gearCos(angle) * 0.15, WATER_LEVEL - 0.05, z + gearSin(angle) * 0.15], 11, 0.5);
   }
 }
 
@@ -300,8 +301,8 @@ export function dressPond(b: Builder, pond: Pond, colors: Palette, clear: (x: nu
   for (let index = 0; index < stones; index++) {
     const angle = (index / stones) * Math.PI * 2 + b.between(-0.06, 0.06);
     const out = b.between(0.98, 1.12);
-    const x = pond.x + Math.cos(angle) * pond.rx * out;
-    const z = pond.z + Math.sin(angle) * pond.rz * out;
+    const x = pond.x + gearCos(angle) * pond.rx * out;
+    const z = pond.z + gearSin(angle) * pond.rz * out;
     if (clear(x, z) || b.random() < 0.15) continue;
     rock(b, [x, WATER_LEVEL + 0.02, z], b.random() < 0.2 ? b.between(0.45, 0.65) : b.between(0.2, 0.38), b.pick(colors), b.between(0.6, 0.85));
   }

@@ -15,10 +15,18 @@ import {
   MAX_ISLAND_COMPANIONS,
   getPetCatalog,
   registerCustomPetModel,
-  type MountedIslandPet,
   type PetCatalogEntry,
 } from '../../pets/flypet/petRoster';
+import type { EcoConnectionStatus, EcoIslandState } from '../../pets/flypet/ecoWsClient';
+import type { EcoIslandActions, SyncedIslandPet } from '../../pets/flypet/useEcoIsland';
 import { careApi, growthStep, plantNames, plantStage, type HomeCare, type PlantSpecies, type useHomeCare } from '../care';
+import {
+  MAX_YARD_ITEMS,
+  YARD_ITEM_CATALOG,
+  yardItemMeta,
+  type IslandYardLayout,
+  type YardPlacementKind,
+} from '../scene/yardPlayground';
 
 export function CareCard({
   id,
@@ -40,6 +48,23 @@ export function CareCard({
   peerPrimarch = 1,
   onTogglePeer,
   onPeerPrimarchChange,
+  ecoState = null,
+  ecoStatus = 'disconnected',
+  ecoActions,
+  yardLayout,
+  yardPlacing = null,
+  onStartYardPlace,
+  onRemoveYardItem,
+  onResetYard,
+  walkTogether = false,
+  onToggleWalkTogether,
+  onAccompanyToilet,
+  tempC = null,
+  snowActive = false,
+  onToggleSnow,
+  canBringVisitorPet = false,
+  bringVisitorPet = false,
+  onToggleBringVisitorPet,
 }: {
   id?: string;
   /** Which section(s) to render: dedicated `'pet'` tab, `'plant'` card in Home, or `'all'` combined. */
@@ -48,12 +73,12 @@ export function CareCard({
   ownerId: string | null;
   viewerId?: string | null;
   care: ReturnType<typeof useHomeCare>;
-  /** Full island multi-pet roster (primary + any mounted companion pets). */
-  mountedPets?: readonly MountedIslandPet[];
+  /** Full island multi-pet roster (primary + any mounted companion pets + 24/7 eco dogs). */
+  mountedPets?: readonly SyncedIslandPet[];
   /** Currently selected pet ID in the Left Pet Panel. */
   activePetId?: string | null;
   onSelectPet?: (petId: string) => void;
-  onAddCompanion?: (entry: PetCatalogEntry, name: string) => void;
+  onAddCompanion?: (entry: PetCatalogEntry, name: string, stage?: 0 | 1) => void;
   onRemoveCompanion?: (petId: string) => void;
   onRenameCompanion?: (petId: string, nextName: string) => void;
   onSwapAppearance?: (petId: string, isPrimary: boolean, entry: PetCatalogEntry) => void;
@@ -64,6 +89,23 @@ export function CareCard({
   peerPrimarch?: PrimarchId;
   onTogglePeer?: () => void;
   onPeerPrimarchChange?: (presetId: PrimarchId) => void;
+  ecoState?: EcoIslandState | null;
+  ecoStatus?: EcoConnectionStatus;
+  ecoActions?: EcoIslandActions;
+  yardLayout?: IslandYardLayout;
+  yardPlacing?: YardPlacementKind | null;
+  onStartYardPlace?: (kind: YardPlacementKind | null) => void;
+  onRemoveYardItem?: (itemId: string) => void;
+  onResetYard?: () => void;
+  walkTogether?: boolean;
+  onToggleWalkTogether?: () => void;
+  onAccompanyToilet?: () => void;
+  tempC?: number | null;
+  snowActive?: boolean;
+  onToggleSnow?: () => void;
+  canBringVisitorPet?: boolean;
+  bringVisitorPet?: boolean;
+  onToggleBringVisitorPet?: () => void;
 }) {
   const showPet = mode !== 'plant';
   const showPlant = mode !== 'pet';
@@ -72,6 +114,7 @@ export function CareCard({
   const [breedId, setBreedId] = useState('');
   const [name, setName] = useState('');
   const [manageOpen, setManageOpen] = useState(false);
+  const [yardOpen, setYardOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameText, setRenameText] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -79,6 +122,7 @@ export function CareCard({
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [pickedSlug, setPickedSlug] = useState<string>('bichon-frise');
   const [companionName, setCompanionName] = useState('');
+  const [companionStage, setCompanionStage] = useState<0 | 1>(0);
   const [customName, setCustomName] = useState('');
   const [customUrl, setCustomUrl] = useState('');
   const [pickerError, setPickerError] = useState('');
@@ -95,15 +139,16 @@ export function CareCard({
   }, []);
 
   const primaryPet = state?.pet ?? null;
-  const rosterPets = useMemo<readonly MountedIslandPet[]>(() => {
+  const rosterPets = useMemo<readonly SyncedIslandPet[]>(() => {
     if (mountedPets && mountedPets.length > 0) return mountedPets;
     if (primaryPet) return [{ ...primaryPet, isPrimary: true }];
     return [];
   }, [mountedPets, primaryPet]);
 
-  const activePet: MountedIslandPet | null =
+  const activePet: SyncedIslandPet | null =
     rosterPets.find((p) => p.id === activePetId) ?? rosterPets[0] ?? null;
   const companionCount = rosterPets.filter((p) => !p.isPrimary).length;
+  const ecoLive = Boolean(ecoState && ecoStatus === 'connected');
 
   const catalog = useMemo(() => {
     void catalogVersion;
@@ -176,7 +221,7 @@ export function CareCard({
     if (!selectedEntry || !onAddCompanion) return;
     try {
       setPickerError('');
-      onAddCompanion(selectedEntry, companionName.trim() || selectedEntry.name);
+      onAddCompanion(selectedEntry, companionName.trim() || selectedEntry.name, companionStage);
       setCompanionName('');
       setPickerOpen(false);
     } catch (err) {
@@ -217,10 +262,36 @@ export function CareCard({
             data-pet-mount-toggle
             onClick={() => {
               setPickerOpen((v) => !v);
+              setYardOpen(false);
               setPickerError('');
             }}
           >
-            + 다른 펫
+            + 펫 추가
+          </button>
+        )}
+        {showPet && ownerId && onStartYardPlace && (
+          <button
+            type="button"
+            className={yardOpen || yardPlacing ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            aria-expanded={yardOpen}
+            data-yard-drawer-toggle
+            onClick={() => {
+              setYardOpen((v) => !v);
+              setPickerOpen(false);
+            }}
+          >
+            마당 소품
+          </button>
+        )}
+        {showPet && !ownerId && canBringVisitorPet && onToggleBringVisitorPet && (
+          <button
+            type="button"
+            className={bringVisitorPet ? 'mg-btn is-small is-active' : 'mg-btn is-small is-primary'}
+            aria-pressed={bringVisitorPet}
+            data-bring-visitor-pet
+            onClick={onToggleBringVisitorPet}
+          >
+            {bringVisitorPet ? '🐾 내 펫 함께 중' : '🐾 내 펫 데려오기'}
           </button>
         )}
         {showPet && activePet && onFocusPet && (
@@ -231,7 +302,103 @@ export function CareCard({
       </div>
     </div>
 
-    {!state && !problem && <p role="status">돌봄 기록 불러오는 중…</p>}
+    {/* Interactive 3D Yard Playground Drawer: Food Bowl, Pee Pad, 장독, 사과, 풀덤불, 공, 장난감, 박스, 방석 */}
+    {showPet && ownerId && (yardOpen || yardPlacing) && onStartYardPlace && (
+      <div className="mg-care-mount-drawer mg-yard-drawer" data-yard-drawer>
+        <div className="mg-care-mount-head">
+          <strong>밥그릇 · 마당 놀이 소품 배치</strong>
+          <small>
+            {yardLayout ? `${yardLayout.items.length}/${MAX_YARD_ITEMS}개 배치됨` : '바닥을 눌러 놓기'}
+          </small>
+        </div>
+
+        <div className="mg-yard-place-grid" role="group" aria-label="마당 소품 선택">
+          <button
+            type="button"
+            className={yardPlacing === 'bowl' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            aria-pressed={yardPlacing === 'bowl'}
+            data-yard-pick="bowl"
+            onClick={() => onStartYardPlace(yardPlacing === 'bowl' ? null : 'bowl')}
+          >
+            🍽️ 밥그릇 놓기
+          </button>
+          <button
+            type="button"
+            className={yardPlacing === 'pad' ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+            aria-pressed={yardPlacing === 'pad'}
+            data-yard-pick="pad"
+            onClick={() => onStartYardPlace(yardPlacing === 'pad' ? null : 'pad')}
+          >
+            🚽 패드 놓기
+          </button>
+          {YARD_ITEM_CATALOG.map((item) => {
+            const full = (yardLayout?.items.length ?? 0) >= MAX_YARD_ITEMS;
+            const active = yardPlacing === item.kind;
+            return (
+              <button
+                key={item.kind}
+                type="button"
+                className={active ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                aria-pressed={active}
+                disabled={full && !active}
+                data-yard-pick={item.kind}
+                onClick={() => onStartYardPlace(active ? null : item.kind)}
+              >
+                {item.emoji} {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {yardPlacing && (
+          <div className="mg-yard-hint-row" role="status">
+            <span>
+              섬 바닥을 눌러{' '}
+              <b>
+                {yardPlacing === 'bowl'
+                  ? '밥그릇'
+                  : yardPlacing === 'pad'
+                    ? '화장실 패드'
+                    : yardItemMeta(yardPlacing).label}
+              </b>
+              을 놓아 주세요!
+            </span>
+            <button type="button" className="mg-btn is-small" onClick={() => onStartYardPlace(null)}>
+              배치 완료
+            </button>
+          </div>
+        )}
+
+        {yardLayout && yardLayout.items.length > 0 && onRemoveYardItem && (
+          <div className="mg-yard-placed-list" aria-label="놓여 있는 소품">
+            {yardLayout.items.map((item) => {
+              const meta = yardItemMeta(item.kind);
+              return (
+                <span key={item.id} className="mg-yard-chip">
+                  <span>
+                    {meta.emoji} {meta.label}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={`${meta.label} 치우기`}
+                    onClick={() => onRemoveYardItem(item.id)}
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            })}
+            {onResetYard && (
+              <button type="button" className="mg-btn is-small" onClick={onResetYard}>
+                기본 소품으로
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    )}
+
+    {!state && !problem && !ecoState && <p role="status">돌봄 기록 불러오는 중…</p>}
     {problem && <p className="mg-error" role="alert">{problem} <button type="button" className="mg-btn is-small" disabled={busy} onClick={refresh}>다시 확인</button></p>}
     {mode === 'pet' && state && !ownerId && rosterPets.length === 0 && <p className="mg-muted">아직 이 섬에 펫이 없어요.</p>}
 
@@ -249,7 +416,10 @@ export function CareCard({
             onClick={() => onSelectPet?.(entry.id)}
           >
             <span className="mg-care-breed-thumb"><BreedPicture breed={entry} /></span>
-            <span>{entry.name}</span>
+            <span>
+              {entry.name}
+              {entry.ecoDog ? ` (${entry.ecoDog.stage_label})` : ''}
+            </span>
           </button>
         ))}
       </div>
@@ -259,8 +429,8 @@ export function CareCard({
     {showPet && ownerId && pickerOpen && (
       <div className="mg-care-mount-drawer" data-pet-mount-drawer>
         <div className="mg-care-mount-head">
-          <strong>다른 강아지 탑재 · 3D 외형 선택</strong>
-          <small>총 {catalog.length}종 · 동시 {rosterPets.length}/{1 + MAX_ISLAND_COMPANIONS}마리</small>
+          <strong>새 강아지 추가 · 3D 외형 선택</strong>
+          <small>총 {catalog.length}종 · 현재 {rosterPets.length}마리 (계속 추가 가능)</small>
         </div>
 
         <div className="flypet-seg" role="tablist" aria-label="강아지 도감 분류">
@@ -349,15 +519,26 @@ export function CareCard({
                 onKeyDown={(e) => e.stopPropagation()}
                 onChange={(e) => setCompanionName(e.target.value)}
               />
+              {ecoLive && (
+                <select
+                  className="mg-field"
+                  aria-label="성장 단계"
+                  value={companionStage}
+                  onChange={(e) => setCompanionStage(Number(e.target.value) === 1 ? 1 : 0)}
+                >
+                  <option value={0}>유년기 (η 1.8×)</option>
+                  <option value={1}>성체기</option>
+                </select>
+              )}
               {onAddCompanion && (
                 <button
                   type="button"
                   className="mg-btn is-small is-primary"
                   data-mount-add-btn
-                  disabled={!selectedEntry || companionCount >= MAX_ISLAND_COMPANIONS}
+                  disabled={!selectedEntry || (!ecoLive && companionCount >= MAX_ISLAND_COMPANIONS)}
                   onClick={handleAddMountedPet}
                 >
-                  섬에 추가 ({companionCount}/{MAX_ISLAND_COMPANIONS})
+                  섬에 추가 ({rosterPets.length}마리)
                 </button>
               )}
               {activePet && onSwapAppearance && selectedEntry && (
@@ -446,11 +627,13 @@ export function CareCard({
             </div>
           )}
           <p>
-            {activePet.isPrimary
-              ? `돌본 날 ${activePet.careDays}일 · ${activePet.careDays >= 7 ? '단짝' : activePet.careDays >= 3 ? '친해지는 중' : '알아가는 중'}`
-              : '섬에 함께 탑재된 친구 펫 · 독립 신경망'}
+            {activePet.ecoDog
+              ? `${activePet.ecoDog.stage_label} · ${activePet.ecoDog.emotion_label} · ${activePet.ecoDog.action_label}`
+              : activePet.isPrimary
+                ? `돌본 날 ${activePet.careDays}일 · ${activePet.careDays >= 7 ? '단짝' : activePet.careDays >= 3 ? '친해지는 중' : '알아가는 중'}`
+                : '섬에서 함께 지내는 친구 강아지'}
           </p>
-          {activePet.isPrimary && (
+          {activePet.isPrimary && !activePet.ecoDog && (
             <p>{activePet.fedToday ? '오늘 먹이 먹음' : '오늘 먹이 기다리는 중'} · {activePet.pattedToday ? '오늘 쓰다듬음' : '오늘 쓰다듬기 전'}</p>
           )}
         </div>
@@ -531,6 +714,18 @@ export function CareCard({
         peerPrimarch={peerPrimarch}
         onTogglePeer={ownerId ? onTogglePeer : undefined}
         onPeerPrimarchChange={ownerId ? onPeerPrimarchChange : undefined}
+        ecoState={ecoState}
+        ecoDog={activePet.ecoDog ?? null}
+        ecoStatus={ecoStatus}
+        ecoActions={ecoActions}
+        walkTogether={walkTogether}
+        onToggleWalkTogether={ownerId ? onToggleWalkTogether : undefined}
+        onAccompanyToilet={ownerId ? onAccompanyToilet : undefined}
+        onPlaceBowl={ownerId && onStartYardPlace ? () => onStartYardPlace(yardPlacing === 'bowl' ? null : 'bowl') : undefined}
+        placingBowl={yardPlacing === 'bowl'}
+        tempC={tempC}
+        snowActive={snowActive}
+        onToggleSnow={onToggleSnow}
       />
     </div>}
 

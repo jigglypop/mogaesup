@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
-import type { Material } from 'three';
 
 import { ELEMENTS } from '../elements';
 import type { YardSymbol } from '../profile';
@@ -26,7 +25,7 @@ function pointsOf(build: Build): { built: [number, number, number][]; scattered:
   const ground = new Set([surfaceMaps('ground').map, surfaceMaps('rock').map]);
   const built: [number, number, number][] = [];
   for (const { geometry, material } of build.meshes) {
-    if (ground.has((material as Material & { map?: unknown }).map as never)) continue;
+    if (ground.has(material.map as never)) continue;
     const position = geometry.getAttribute('position');
     for (let index = 0; index < position.count; index++) built.push([position.getX(index), position.getY(index), position.getZ(index)]);
   }
@@ -35,7 +34,7 @@ function pointsOf(build: Build): { built: [number, number, number][]; scattered:
 }
 
 /** The lit panes of a build (windows, paper doors, transoms): a house's every opening. */
-const panesOf = (build: Build) => build.meshes.filter(({ material }) => !!(material as Material & { emissiveMap?: unknown }).emissiveMap).reduce((sum, { geometry }) => sum + geometry.index!.count, 0);
+const panesOf = (build: Build) => build.meshes.filter(({ material }) => !!material.emissiveMap).reduce((sum, { geometry }) => sum + geometry.index!.count, 0);
 
 beforeAll(() => {
   // A lit window's picture is drawn on a 2D canvas, which jsdom does not have: the pane is then left plain.

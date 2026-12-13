@@ -6,6 +6,7 @@
  * while each `(islandId, petId)` pair keeps its own independent `FlyPet` instance and
  * persisted memory under `mogaesup.flypet.v1.${islandId}.${petId}`.
  */
+import { gearCos, gearHypot, gearSin } from 'thousand/gear';
 import initWasm, { FlyPet } from './pkg/flypet_wasm';
 import {
   inferSpeciesFromBreed,
@@ -847,9 +848,9 @@ export interface IslandPetStepInput {
 
 const STORAGE_PREFIX = 'mogaesup.flypet.v1.';
 const CORTEX2_STORAGE_PREFIX = 'mogaesup.flypet.cortex2.v1.';
-const AUTO_SAVE_DEBOUNCE_MS = 4000;
-const UI_NOTIFY_INTERVAL_MS = 80;
-const CORTEX_STEP_INTERVAL_MS = 250;
+const AUTO_SAVE_DEBOUNCE_MS = 30000;
+const UI_NOTIFY_INTERVAL_MS = 1500;
+const CORTEX_STEP_INTERVAL_MS = 800;
 
 export const PRIMARCH_PMBF_URL = '/primarch/primarch_v1_u64.pmbf';
 
@@ -1048,6 +1049,7 @@ interface ManagedPetRecord {
   dialogueHistory: FlyPetDialogueTurn[];
   conversationSummary: string;
   cortexInitialized: boolean;
+  cortexDirty: boolean;
   cortexDecision: PetCognitionDecision | null;
   cortexSummary: PetCortexSummary | null;
   lastCortexStepMs: number;
@@ -1080,6 +1082,25 @@ export class FlyPetManager {
   private readonly pendingListeners = new Map<string, Set<() => void>>();
   private readonly lastPeerSyncMs = new Map<string, number>();
   private unloadBound = false;
+  private notifyBatchDepth = 0;
+  private readonly deferredNotifyRecords = new Set<ManagedPetRecord>();
+
+  /** Coalesce multiple synchronous state mutations (e.g. chat turn) into one React notification. */
+  beginNotifyBatch(): void {
+    this.notifyBatchDepth += 1;
+  }
+
+  /** Flush any coalesced React notifications queued during `beginNotifyBatch()`. */
+  endNotifyBatch(): void {
+    if (this.notifyBatchDepth > 0) this.notifyBatchDepth -= 1;
+    if (this.notifyBatchDepth === 0 && this.deferredNotifyRecords.size > 0) {
+      const records = Array.from(this.deferredNotifyRecords);
+      this.deferredNotifyRecords.clear();
+      for (const rec of records) {
+        for (const listener of rec.listeners) listener();
+      }
+    }
+  }
 
   private bindUnload(): void {
     if (this.unloadBound || typeof window === 'undefined') return;
@@ -1095,7 +1116,7 @@ export class FlyPetManager {
 
   async init(): Promise<void> {
     this.bindUnload();
-    await ensureFlyPetWasm();
+    await Promise.all([ensureFlyPetWasm(), fetchPrimarchBinary()]);
   }
 
   isReady(): boolean {
@@ -1189,6 +1210,7 @@ export class FlyPetManager {
       dialogueHistory: [],
       conversationSummary: '',
       cortexInitialized: false,
+      cortexDirty: false,
       cortexDecision: null,
       cortexSummary: null,
       lastCortexStepMs: -Infinity,
@@ -1205,16 +1227,16 @@ export class FlyPetManager {
   }
 
   /**
-   * Release one holder reference. Always flushes persisted JSON immediately;
-   * frees the WASM instance once the last holder unmounts or leaves the island.
+   * Release one holder reference. Flushes persisted JSON immediately on final teardown;
+   * defers via debounce timer while another holder keeps the instance alive (prevents UI toggle stalls).
    */
   release(islandId: string, petId: string): void {
     const key = this.keyOf(islandId, petId);
     const record = this.pets.get(key);
     if (!record) return;
-    this.flushRecord(record);
     record.refs = Math.max(0, record.refs - 1);
     if (record.refs === 0) {
+      if (record.dirty) this.flushRecord(record);
       if (record.saveTimer !== null) {
         clearTimeout(record.saveTimer);
         record.saveTimer = null;
@@ -1224,6 +1246,8 @@ export class FlyPetManager {
       }
       record.pet.free();
       this.pets.delete(key);
+    } else if (record.dirty) {
+      this.scheduleSave(record);
     }
   }
 
@@ -1254,7 +1278,6 @@ export class FlyPetManager {
     let userIdHash = input.userIdHash;
 
     const pulse = record.pulse;
-    let pulseExpired = false;
     if (pulse) {
       if (nowMs < pulse.untilMs) {
         if (actionCode === ACTION.IDLE) {
@@ -1270,7 +1293,6 @@ export class FlyPetManager {
         }
       } else {
         record.pulse = null;
-        pulseExpired = true;
       }
     }
     if (record.ownerAbsent && actionCode === ACTION.IDLE) {
@@ -1282,8 +1304,8 @@ export class FlyPetManager {
     if (record.toyWiggle) {
       if (nowMs < record.toyWiggle.untilMs) {
         record.toyWiggle.phase += input.dt * 9.0;
-        const wx = record.toyWiggle.centerX + Math.cos(record.toyWiggle.phase) * 0.42;
-        const wy = record.toyWiggle.centerY + Math.sin(record.toyWiggle.phase * 1.4) * 0.34;
+        const wx = record.toyWiggle.centerX + gearCos(record.toyWiggle.phase) * 0.42;
+        const wy = record.toyWiggle.centerY + gearSin(record.toyWiggle.phase * 1.4) * 0.34;
         record.pet.set_toy(true, wx, wy, 2.2);
       } else {
         record.toyWiggle = null;
@@ -1307,18 +1329,20 @@ export class FlyPetManager {
     this.syncIslandPeers(islandId, nowMs);
 
     record.dirty = true;
-    if (pulseExpired) {
-      this.flushRecord(record);
-    } else {
-      this.scheduleSave(record);
-    }
+    this.scheduleSave(record);
 
     const stateChanged =
       !prev ||
       prev.behavior_state !== snap.behavior_state ||
       prev.is_sleeping !== snap.is_sleeping ||
       prev.vocal_active !== snap.vocal_active;
-    if (stateChanged || nowMs - record.lastNotifyMs >= UI_NOTIFY_INTERVAL_MS) {
+    const uiMetricChanged =
+      !prev ||
+      Math.round(prev.hunger * 100) !== Math.round(snap.hunger * 100) ||
+      Math.round(prev.bladder * 100) !== Math.round(snap.bladder * 100) ||
+      Math.round(prev.valence * 100) !== Math.round(snap.valence * 100) ||
+      Math.round(prev.food_amount * 100) !== Math.round(snap.food_amount * 100);
+    if (stateChanged || (uiMetricChanged && nowMs - record.lastNotifyMs >= UI_NOTIFY_INTERVAL_MS)) {
       record.lastNotifyMs = nowMs;
       this.notify(record);
     }
@@ -1759,7 +1783,7 @@ export class FlyPetManager {
     let bestDist = 1.5;
     for (const rec of this.pets.values()) {
       if (rec.islandId !== islandId || rec.petId === petId || !rec.snapshot) continue;
-      const d = Math.hypot(rec.snapshot.x - selfSnap.x, rec.snapshot.y - selfSnap.y);
+      const d = gearHypot(rec.snapshot.x - selfSnap.x, rec.snapshot.y - selfSnap.y);
       if (d <= bestDist) {
         bestDist = d;
         bestName = rec.displayName || rec.petId;
@@ -2018,18 +2042,27 @@ export class FlyPetManager {
     } catch {
       record.cortexSummary = null;
     }
-    // Lazily upgrade the live pet brain core to the full pruned `primarch_v1_u64.pmbf` binary in the browser.
+    // Attach preloaded `primarch_v1_u64.pmbf` synchronously during boot warmup so zero steady-state Long Tasks occur!
     const petRef = record.pet;
-    void attachPrimarchToPet(petRef).then((stats) => {
-      if (stats && this.pets.get(record.key)?.pet === petRef) {
-        try {
-          record.cortexSummary = petRef.get_pet_cortex_summary() as PetCortexSummary;
-          this.notify(record);
-        } catch {
-          // Ignore if pet was disposed while binary was loading.
-        }
+    if (cachedPrimarchBytes) {
+      try {
+        petRef.load_primarch_bytes(cachedPrimarchBytes);
+        record.cortexSummary = petRef.get_pet_cortex_summary() as PetCortexSummary;
+      } catch {
+        // Fallback cleanly to bootstrap spine
       }
-    });
+    } else {
+      void attachPrimarchToPet(petRef).then((stats) => {
+        if (stats && this.pets.get(record.key)?.pet === petRef) {
+          try {
+            record.cortexSummary = petRef.get_pet_cortex_summary() as PetCortexSummary;
+            this.notify(record);
+          } catch {
+            // Ignore if pet was disposed while binary was loading.
+          }
+        }
+      });
+    }
   }
 
   /**
@@ -2088,6 +2121,14 @@ export class FlyPetManager {
     }
   }
 
+  /** Pre-warm the embedded `gear-cortex` WASM brain asynchronously during boot so first user chat has 0 Long Task stall. */
+  warmupPetCortex(islandId: string, petId: string): boolean {
+    const record = this.pets.get(this.keyOf(islandId, petId));
+    if (!record) return false;
+    this.ensureCortexReady(record);
+    return record.cortexInitialized;
+  }
+
   /** Run the real `gear-cortex` v0.7 `/talk` closed loop with Dual-Reward self-listening & Self-Repair. */
   talkWithCortex(islandId: string, petId: string, userInput: string): PetTalkOutcome | null {
     const record = this.pets.get(this.keyOf(islandId, petId));
@@ -2097,6 +2138,7 @@ export class FlyPetManager {
       const res = record.pet.cortex_talk(userInput) as PetTalkOutcome;
       record.cortexSummary = record.pet.get_pet_cortex_summary() as PetCortexSummary;
       record.dirty = true;
+      record.cortexDirty = true;
       this.scheduleSave(record);
       this.notify(record);
       return res;
@@ -2204,7 +2246,7 @@ export class FlyPetManager {
     try {
       if (typeof window !== 'undefined') {
         window.localStorage.setItem(record.key, json);
-        if (record.cortexInitialized) {
+        if (record.cortexInitialized && record.cortexDirty) {
           const cortexJson = record.pet.export_cortex_json();
           if (cortexJson && cortexJson.length > 2) {
             window.localStorage.setItem(
@@ -2212,6 +2254,7 @@ export class FlyPetManager {
               cortexJson,
             );
           }
+          record.cortexDirty = false;
         }
       }
     } catch {
@@ -2223,6 +2266,10 @@ export class FlyPetManager {
   }
 
   private notify(record: ManagedPetRecord): void {
+    if (this.notifyBatchDepth > 0) {
+      this.deferredNotifyRecords.add(record);
+      return;
+    }
     for (const listener of record.listeners) {
       listener();
     }

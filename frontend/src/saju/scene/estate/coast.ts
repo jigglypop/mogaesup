@@ -1,3 +1,4 @@
+import { gearAtan2, gearCos, gearHypot, gearPowRatio, gearSin, gearSqrt } from 'thousand/gear';
 import { noise2, rng } from '../noise';
 import type { IslandShape } from '../terrain';
 
@@ -24,7 +25,7 @@ export const ESTATE_HALF = 24;
  */
 export const HOME_HALF = 30;
 /** Between a circle (2) and a square (large): a round that still has shoulders where the corners' bridges land. */
-const ROUNDNESS = 2.5;
+const ROUNDNESS = [5, 2] as const;
 /** How far a bridge's foot reaches up the bank past the waterline (as village.ts reckons a bridge). */
 export const BRIDGE_FOOT = 0.75;
 
@@ -65,7 +66,7 @@ const FEATURES: readonly CoastFeature[] = [
 /** 1 at a feature's middle, falling smoothly to 0 at `half` round from it. */
 const window = (bearing: number, middle: number, half: number) => {
   const u = Math.abs(wrap(bearing - middle)) / half;
-  return u >= 1 ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * u);
+  return u >= 1 ? 0 : 0.5 + 0.5 * gearCos(Math.PI * u);
 };
 
 /**
@@ -116,9 +117,9 @@ export class Coast {
     let nearest = Infinity;
     for (let index = 0; index < SAMPLES; index++) {
       const bearing = -Math.PI + (index * TAU) / SAMPLES;
-      const cos = Math.cos(bearing);
-      const sin = Math.sin(bearing);
-      const base = half / (Math.abs(cos) ** ROUNDNESS + Math.abs(sin) ** ROUNDNESS) ** (1 / ROUNDNESS);
+      const cos = gearCos(bearing);
+      const sin = gearSin(bearing);
+      const base = half / gearPowRatio(gearPowRatio(Math.abs(cos), ...ROUNDNESS) + gearPowRatio(Math.abs(sin), ...ROUNDNESS), ROUNDNESS[1], ROUNDNESS[0]);
       // The shore wanders: broad swings of a metre or two, smaller bights within them. Read on the unit circle, so the
       // wander closes on itself all the way round.
       const wander = (noise2(cos * 1.6 + s1, sin * 1.6 + s2) - 0.5) * 2.4 + (noise2(cos * 4.6 + s2, sin * 4.6 - s1) - 0.5) * 1.0 + (noise2(cos * 12 - s1, sin * 12 + s2) - 0.5) * 0.36;
@@ -149,11 +150,11 @@ export class Coast {
     const harbour = this.feature('harbour');
     // The planks leave the bank where the ground has come up to the lawn's height, and run out along the cove.
     const head = this.radius(harbour.bearing) - 0.7;
-    this.jetty = { x: Math.cos(harbour.bearing) * head, z: Math.sin(harbour.bearing) * head, bearing: harbour.bearing, length: 5.4, width: 1.15 };
+    this.jetty = { x: gearCos(harbour.bearing) * head, z: gearSin(harbour.bearing) * head, bearing: harbour.bearing, length: 5.4, width: 1.15 };
     this.landings = LANDINGS.map((bearing, index) => {
       const radius = this.radius(bearing);
       const foot = radius - BRIDGE_FOOT;
-      return { index, bearing, radius, foot: [Math.cos(bearing) * foot, Math.sin(bearing) * foot] };
+      return { index, bearing, radius, foot: [gearCos(bearing) * foot, gearSin(bearing) * foot] };
     });
   }
 
@@ -174,10 +175,10 @@ export class Coast {
    * not along the bearing: where the coast turns sharply (a cove's sides) the bearing's distance is shortened by the turn.
    */
   inside(x: number, z: number): number {
-    const bearing = Math.atan2(z, x);
+    const bearing = gearAtan2(z, x);
     const radius = this.sample(this.radii, bearing);
     const turn = this.sample(this.slopes, bearing) / Math.max(radius, 1);
-    return (radius - Math.hypot(x, z)) / Math.sqrt(1 + turn * turn);
+    return (radius - gearHypot(x, z)) / gearSqrt(1 + turn * turn);
   }
 
   /** How much the coast at `bearing` is the given kind of stretch: 1 in its middle, 0 away from it. */
@@ -201,7 +202,7 @@ export class Coast {
   /** The point `back` metres inland of the waterline's line at `bearing`. */
   at(bearing: number, back = 0): [number, number] {
     const radius = this.radius(bearing) - back;
-    return [Math.cos(bearing) * radius, Math.sin(bearing) * radius];
+    return [gearCos(bearing) * radius, gearSin(bearing) * radius];
   }
 
   /** The waterline's distance from the middle at every quarter degree round from the west (-π): what a shader reads it from. */

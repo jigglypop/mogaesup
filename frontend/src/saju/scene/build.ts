@@ -1,27 +1,23 @@
+import { gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
+import { Color, Euler, Matrix3, Matrix4, Quaternion, Vector3 } from 'thousand/three';
 import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
-  Color,
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
-  Euler,
-  Matrix3,
-  Matrix4,
   MeshStandardMaterial,
   PlaneGeometry,
-  Quaternion,
   SphereGeometry,
   SRGBColorSpace,
   TorusGeometry,
-  Vector3,
-  type Material,
-} from 'three';
+} from 'thousand/three';
 
 import { rng } from './noise';
-import { surfaceMaps, type Surface } from './surfaces';
+import { surfaceSize, type Surface } from './surfaceRecipes';
+import { surfaceMaps } from './surfaces';
 
 // A home is tens of thousands of small shapes: every roof tile, baluster, stone and leaf. They are not mounted one by
 // one; a Builder is handed them in plain calls and piles them up by what they are made of, so a whole home ends as a
@@ -72,7 +68,7 @@ export type Life =
 export type PaneStyle = 'room' | 'paper' | 'lantern';
 
 type Template = { positions: ArrayLike<number>; normals: ArrayLike<number>; uvs: ArrayLike<number>; indices: ArrayLike<number>; wrap: boolean };
-type Pile = { material: Material; look: Finishing; cast: boolean; tile: number; grain: boolean; positions: number[]; normals: number[]; uvs: number[]; colors: number[]; indices: number[] };
+type Pile = { material: MeshStandardMaterial; look: Finishing; cast: boolean; tile: number; grain: boolean; positions: number[]; normals: number[]; uvs: number[]; colors: number[]; indices: number[] };
 type Sprigs = { matrices: number[]; colors: number[]; outs: number[] };
 
 /**
@@ -80,8 +76,22 @@ type Sprigs = { matrices: number[]; colors: number[]; outs: number[] };
  * A build kept between visits (see shelf) is kept with these, and its materials found again from them.
  */
 export type Finishing = { finish: Required<Pick<Finish, 'surface' | 'rough' | 'metal' | 'power' | 'opacity' | 'twoSided'>> & { glow: string | null } } | { pane: PaneStyle; power: number };
+// Completed builder batches always carry these three attributes. A crown
+// expansion can remove UVs and the index, so keep both optional.
+export class BuiltGeometry extends BufferGeometry {
+  override getAttribute(name: 'position' | 'normal' | 'color'): BufferAttribute;
+  override getAttribute(name: string): BufferAttribute | undefined;
+  override getAttribute(name: string): BufferAttribute | undefined {
+    const attr = super.getAttribute(name);
+    if (!attr && (name === 'position' || name === 'normal' || name === 'color')) {
+      throw new Error('Incomplete built geometry, missing ' + name);
+    }
+    return attr;
+  }
+}
+
 /** A mesh of a build: `look` is what its material is made from (a build that has none for a mesh is not kept between visits). */
-export type BuiltMesh = { geometry: BufferGeometry; material: Material; cast: boolean; look?: Finishing };
+export type BuiltMesh = { geometry: BuiltGeometry; material: MeshStandardMaterial; cast: boolean; look?: Finishing };
 export type BuiltSprigs = { kind: SprigKind; count: number; matrices: Float32Array; colors: Float32Array; outs: Float32Array };
 export type Build = { meshes: BuiltMesh[]; sprigs: BuiltSprigs[]; lamps: Lamp[]; lives: Life[] };
 
@@ -92,12 +102,12 @@ function templateOf(key: string, make: () => BufferGeometry, wrap: boolean): Tem
   if (!template) {
     const geometry = make();
     const indexed = geometry.index ? geometry : geometry.clone();
-    if (!indexed.index) indexed.setIndex(Array.from({ length: indexed.getAttribute('position').count }, (_, index) => index));
+    if (!indexed.index) indexed.setIndex(Array.from({ length: indexed.getAttribute('position')!.count }, (_, index) => index));
     if (!indexed.getAttribute('normal')) indexed.computeVertexNormals();
-    const count = indexed.getAttribute('position').count;
+    const count = indexed.getAttribute('position')!.count;
     template = {
-      positions: indexed.getAttribute('position').array,
-      normals: indexed.getAttribute('normal').array,
+      positions: indexed.getAttribute('position')!.array,
+      normals: indexed.getAttribute('normal')!.array,
       uvs: indexed.getAttribute('uv')?.array ?? new Float32Array(count * 2),
       indices: indexed.index!.array,
       wrap,
@@ -138,15 +148,29 @@ function colorOf(hex: string): Color {
 
 const materials = new Map<string, MeshStandardMaterial>();
 /** Materials that glow, and how strongly by day's last light: the hour turns them all up or down together. */
-const glowing = new Map<MeshStandardMaterial, number>();
+const glowing = new Map<{ emissiveIntensity: number }, number>();
+
+/** The optional React Three Fiber material follows the same light control. */
+export function shareLampGain(source: MeshStandardMaterial, target: { emissiveIntensity: number }): void {
+  const power = glowing.get(source);
+  target.emissiveIntensity = source.emissiveIntensity;
+  if (power !== undefined) glowing.set(target, power);
+}
+
 let lampGain = 1;
+/** When true (native ce-optics geometry extraction), skip allocating unused Three.js procedural canvas/worker textures. */
+let headlessBuildMode = false;
+
+export function setHeadlessBuildMode(enabled: boolean): void {
+  headlessBuildMode = enabled;
+}
 
 /**
  * How bright a glowing thing of `power` is drawn. The film (look's darkroom) turns whatever is much brighter than a
  * sunlit white wall to plain white, its colour and whatever is drawn on it gone: a paper window's lattice, a lantern's
  * amber. Faint glows are drawn as asked; brighter ones are pressed under that, in the order they were asked.
  */
-export const glowOf = (power: number): number => Math.min(power, 0.75 * Math.sqrt(power));
+export const glowOf = (power: number): number => Math.min(power, 0.75 * gearSqrt(power));
 
 /** Turns every lit thing up or down: `gain` 1 at sunset, more after dark. */
 export function setLampGain(gain: number): void {
@@ -158,10 +182,13 @@ function materialOf(finish: Finish): { material: MeshStandardMaterial; key: stri
   const { surface = 'plain', rough = 0.85, metal = 0, glow, power = 1, opacity = 1, twoSided = false } = finish;
   const key = `${surface}|${rough}|${metal}|${glow ?? ''}|${power}|${opacity}|${twoSided}`;
   const look: Finishing = { finish: { surface, rough, metal, glow: glow ?? null, power, opacity, twoSided } };
-  let material = materials.get(key);
+  // Scene extraction does not need textures. Do not publish a textureless
+  // material to a later interactive mount of the same house.
+  const cacheKey = headlessBuildMode ? 'world|' + key : key;
+  let material = materials.get(cacheKey);
   if (!material) {
-    material = new MeshStandardMaterial({ vertexColors: true, roughness: rough, metalness: metal });
-    if (surface !== 'plain') {
+    material = new MeshStandardMaterial({ roughness: rough, metalness: metal });
+    if (surface !== 'plain' && !headlessBuildMode) {
       const maps = surfaceMaps(surface);
       material.map = maps.map;
       material.normalMap = maps.normalMap;
@@ -177,13 +204,13 @@ function materialOf(finish: Finish): { material: MeshStandardMaterial; key: stri
       material.depthWrite = false;
     }
     if (twoSided) material.side = DoubleSide;
-    materials.set(key, material);
+    materials.set(cacheKey, material);
   }
   return { material, key, look };
 }
 
 /** The material a kept mesh's `look` calls for: the same one its build was made with. */
-export function materialFor(look: Finishing): Material {
+export function materialFor(look: Finishing): MeshStandardMaterial {
   if ('pane' in look) return paneMaterial(look.pane, look.power);
   const { glow, ...finish } = look.finish;
   return materialOf(glow === null ? finish : { ...finish, glow }).material;
@@ -260,12 +287,17 @@ function paneTexture(style: PaneStyle): CanvasTexture {
 
 function paneMaterial(style: PaneStyle, power: number): MeshStandardMaterial {
   const key = `${style}|${power}`;
-  let material = panes.get(key);
+  const cacheKey = headlessBuildMode ? 'world|' + key : key;
+  let material = panes.get(cacheKey);
   if (!material) {
-    const texture = paneTexture(style);
-    material = new MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: glowOf(power) * lampGain, roughness: 0.25, vertexColors: true });
+    if (headlessBuildMode) {
+      material = new MeshStandardMaterial({ emissive: '#ffdf9a', emissiveIntensity: glowOf(power) * lampGain, roughness: 0.25 });
+    } else {
+      const texture = paneTexture(style);
+      material = new MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: '#ffffff', emissiveIntensity: glowOf(power) * lampGain, roughness: 0.25 });
+    }
     glowing.set(material, power);
-    panes.set(key, material);
+    panes.set(cacheKey, material);
   }
   return material;
 }
@@ -274,11 +306,11 @@ const UP = new Vector3(0, 1, 0);
 
 /** The attributes a Builder's pile carries; a mesh with these alone can be joined to another of its material. */
 const PILE_ATTRIBUTES = ['position', 'normal', 'uv', 'color'] as const;
-const joinable = (geometry: BufferGeometry) =>
+const joinable = (geometry: BuiltGeometry) =>
   geometry.index !== null && Object.keys(geometry.attributes).length === PILE_ATTRIBUTES.length && PILE_ATTRIBUTES.every((name) => geometry.getAttribute(name)?.itemSize === { position: 3, normal: 3, uv: 2, color: 3 }[name]);
 
 /** `geometries` (Builder piles of one material), each moved by its `at`, as one. */
-function joined(items: readonly { geometry: BufferGeometry; at: V3 }[]): BufferGeometry {
+function joined(items: readonly { geometry: BuiltGeometry; at: V3 }[]): BuiltGeometry {
   const vertices = items.reduce((sum, { geometry }) => sum + geometry.getAttribute('position').count, 0);
   const corners = items.reduce((sum, { geometry }) => sum + geometry.index!.count, 0);
   const arrays = { position: new Float32Array(vertices * 3), normal: new Float32Array(vertices * 3), uv: new Float32Array(vertices * 2), color: new Float32Array(vertices * 3) };
@@ -288,7 +320,7 @@ function joined(items: readonly { geometry: BufferGeometry; at: V3 }[]): BufferG
   for (const { geometry, at } of items) {
     const count = geometry.getAttribute('position').count;
     for (const name of PILE_ATTRIBUTES) {
-      const source = geometry.getAttribute(name).array as Float32Array;
+      const source = geometry.getAttribute(name)!.array as Float32Array;
       const size = name === 'uv' ? 2 : 3;
       arrays[name].set(source.subarray(0, count * size), vertex * size);
     }
@@ -304,7 +336,7 @@ function joined(items: readonly { geometry: BufferGeometry; at: V3 }[]): BufferG
     vertex += count;
     corner += source.length;
   }
-  const geometry = new BufferGeometry();
+  const geometry = new BuiltGeometry();
   for (const name of PILE_ATTRIBUTES) geometry.setAttribute(name, new BufferAttribute(arrays[name], name === 'uv' ? 2 : 3));
   geometry.setIndex(new BufferAttribute(index, 1));
   return geometry;
@@ -319,7 +351,7 @@ const moved = (at: V3, by: V3): V3 => [at[0] + by[0], at[1] + by[1], at[2] + by[
  * own geometries are let go.
  */
 export function mergeBuilds(parts: readonly { build: Build; at: V3 }[]): Build {
-  const piles = new Map<string, { material: Material; cast: boolean; look: Finishing | undefined; items: { geometry: BufferGeometry; at: V3 }[] }>();
+  const piles = new Map<string, { material: MeshStandardMaterial; cast: boolean; look: Finishing | undefined; items: { geometry: BuiltGeometry; at: V3 }[] }>();
   const meshes: BuiltMesh[] = [];
   const scattered = new Map<SprigKind, { matrices: Float32Array[]; colors: Float32Array[]; outs: Float32Array[]; count: number }>();
   const lamps: Lamp[] = [];
@@ -331,7 +363,7 @@ export function mergeBuilds(parts: readonly { build: Build; at: V3 }[]): Build {
         meshes.push(mesh);
         continue;
       }
-      const key = `${mesh.material.uuid}|${mesh.cast}`;
+      const key = `${mesh.material.id}|${mesh.cast}`;
       const pile = piles.get(key) ?? { material: mesh.material, cast: mesh.cast, look: mesh.look, items: [] };
       pile.items.push({ geometry: mesh.geometry, at });
       piles.set(key, pile);
@@ -427,7 +459,7 @@ export class Builder {
     let pile = this.piles.get(pileKey);
     if (!pile) {
       const surface = finish.surface ?? 'plain';
-      pile = { material, look, cast, tile: surface === 'plain' ? 1 : surfaceMaps(surface).size, grain: surface === 'wood', positions: [], normals: [], uvs: [], colors: [], indices: [] };
+      pile = { material, look, cast, tile: surface === 'plain' ? 1 : surfaceSize(surface), grain: surface === 'wood', positions: [], normals: [], uvs: [], colors: [], indices: [] };
       this.piles.set(pileKey, pile);
     }
     return pile;
@@ -501,7 +533,7 @@ export class Builder {
   cone(radius: number, height: number, at: V3, color: string, finish: Finish & { sides?: number } = {}, turn: V3 | number = 0): this {
     const { sides = 14 } = finish;
     const template = templateOf(`cone|${sides}`, () => new ConeGeometry(1, 1, sides), true);
-    this.add(template, at, turn, [radius, height, radius], color, finish, [Math.PI * 2 * radius, Math.hypot(radius, height)]);
+    this.add(template, at, turn, [radius, height, radius], color, finish, [Math.PI * 2 * radius, gearHypot(radius, height)]);
     return this;
   }
 
@@ -557,7 +589,7 @@ export class Builder {
       const before = points[Math.max(0, ring - 1)]!;
       const after = points[Math.min(points.length - 1, ring + 1)]!;
       const at = points[ring]!;
-      if (ring > 0) along += Math.hypot(at[0] - before[0], at[1] - before[1], at[2] - before[2]);
+      if (ring > 0) along += gearHypot(at[0] - before[0], at[1] - before[1], at[2] - before[2]);
       tangent.set(after[0] - before[0], after[1] - before[1], after[2] - before[2]).normalize();
       side.set(0, 0, 1);
       if (Math.abs(tangent.z) > 0.9) side.set(1, 0, 0);
@@ -566,8 +598,8 @@ export class Builder {
       const radius = radii[ring] ?? radii[radii.length - 1]!;
       for (let step = 0; step <= sides; step++) {
         const angle = (step / sides) * Math.PI * 2;
-        const cos = Math.cos(angle);
-        const sin = Math.sin(angle);
+        const cos = gearCos(angle);
+        const sin = gearSin(angle);
         here.set(side.x * cos + other.x * sin, side.y * cos + other.y * sin, side.z * cos + other.z * sin);
         this.point.set(at[0] + here.x * radius, at[1] + here.y * radius, at[2] + here.z * radius).applyMatrix4(this.matrix);
         pile.positions.push(this.point.x, this.point.y, this.point.z);
@@ -613,7 +645,7 @@ export class Builder {
       return cells[Math.min(count - 1, Math.max(0, column))]!;
     };
     const towards = (into: Vector3, from: V3, to: V3) => into.set(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-    const apart = (one: V3, other: V3) => Math.hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]);
+    const apart = (one: V3, other: V3) => gearHypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]);
     const fallen = new Float32Array(drawn);
     for (let row = 0; row < rows.length; row++) {
       let run = 0;
@@ -724,7 +756,7 @@ export class Builder {
     const meshes: BuiltMesh[] = [];
     for (const pile of this.piles.values()) {
       if (pile.indices.length === 0) continue;
-      const geometry = new BufferGeometry();
+      const geometry = new BuiltGeometry();
       geometry.setAttribute('position', new BufferAttribute(new Float32Array(pile.positions), 3));
       geometry.setAttribute('normal', new BufferAttribute(new Float32Array(pile.normals), 3));
       geometry.setAttribute('uv', new BufferAttribute(new Float32Array(pile.uvs), 2));

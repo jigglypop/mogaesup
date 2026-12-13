@@ -1132,7 +1132,7 @@
   border-top: 1px solid var(--mg-hair);
 }
 
-/* 3D Island Pet Screen-Space Speech Bubble (high-DPI crisp DOM overlay over CareGarden) */
+/* 3D Island Pet Screen-Space Speech Bubble (distinct warm cream-honey tint so pet talk never blends with white human balloons) */
 .mg-pet-bubble {
   position: absolute;
   left: 0;
@@ -1149,18 +1149,23 @@
 }
 
 .mg-pet-bubble-body {
-  max-width: 268px;
-  min-width: 74px;
-  padding: 9px 14px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.97);
-  color: #18181b;
-  border: 1.5px solid rgba(24, 24, 27, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 272px;
+  min-width: 82px;
+  padding: 7px 14px 9px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 251, 235, 0.97) 0%, rgba(254, 243, 199, 0.97) 100%);
+  color: #451a03;
+  border: 1.5px solid rgba(217, 119, 6, 0.52);
   box-shadow:
-    0 8px 22px rgba(15, 23, 42, 0.18),
-    0 1px 3px rgba(15, 23, 42, 0.1);
+    0 8px 22px rgba(146, 64, 14, 0.17),
+    0 1px 3px rgba(146, 64, 14, 0.11),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
   font-family: var(--mg-font, 'Pretendard', 'Noto Sans KR', system-ui, -apple-system, sans-serif);
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   line-height: 1.38;
   letter-spacing: -0.01em;
@@ -1171,6 +1176,17 @@
   -webkit-font-smoothing: antialiased;
 }
 
+.mg-pet-bubble-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #b45309;
+  letter-spacing: 0.01em;
+}
+
 .mg-pet-bubble-text {
   display: block;
 }
@@ -1179,9 +1195,615 @@
   width: 11px;
   height: 11px;
   margin-top: -6px;
-  background: rgba(255, 255, 255, 0.97);
-  border-right: 1.5px solid rgba(24, 24, 27, 0.16);
-  border-bottom: 1.5px solid rgba(24, 24, 27, 0.16);
+  background: rgba(254, 243, 199, 0.97);
+  border-right: 1.5px solid rgba(217, 119, 6, 0.52);
+  border-bottom: 1.5px solid rgba(217, 119, 6, 0.52);
   transform: rotate(45deg);
   border-radius: 0 0 2px 0;
+}
+
+.mg-pet-bubble[data-visitor-pet='true'] .mg-pet-bubble-body {
+  background: linear-gradient(180deg, rgba(240, 253, 244, 0.97) 0%, rgba(220, 252, 231, 0.97) 100%);
+  color: #14532d;
+  border-color: rgba(22, 163, 74, 0.52);
+  box-shadow:
+    0 8px 22px rgba(21, 128, 61, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.mg-pet-bubble[data-visitor-pet='true'] .mg-pet-bubble-name {
+  color: #15803d;
+}
+
+.mg-pet-bubble[data-visitor-pet='true'] .mg-pet-bubble-tail {
+  background: rgba(220, 252, 231, 0.97);
+  border-right-color: rgba(22, 163, 74, 0.52);
+  border-bottom-color: rgba(22, 163, 74, 0.52);
+}
+
+:root[data-theme='dark'] .mg-pet-bubble-body {
+  background: linear-gradient(180deg, rgba(66, 42, 18, 0.96) 0%, rgba(50, 31, 12, 0.96) 100%);
+  color: #fef3c7;
+  border-color: rgba(251, 191, 36, 0.56);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+:root[data-theme='dark'] .mg-pet-bubble-name {
+  color: #fcd34d;
+}
+
+:root[data-theme='dark'] .mg-pet-bubble-tail {
+  background: rgba(50, 31, 12, 0.96);
+  border-right-color: rgba(251, 191, 36, 0.56);
+  border-bottom-color: rgba(251, 191, 36, 0.56);
+}
+
+:root[data-theme='dark'] .mg-pet-bubble[data-visitor-pet='true'] .mg-pet-bubble-body {
+  background: linear-gradient(180deg, rgba(20, 56, 36, 0.96) 0%, rgba(16, 44, 28, 0.96) 100%);
+  color: #dcfce7;
+  border-color: rgba(74, 222, 128, 0.52);
+}
+
+:root[data-theme='dark'] .mg-pet-bubble[data-visitor-pet='true'] .mg-pet-bubble-name {
+  color: #86efac;
+}
+
+:root[data-theme='dark'] .mg-pet-bubble[data-visitor-pet='true'] .mg-pet-bubble-tail {
+  background: rgba(16, 44, 28, 0.96);
+  border-right-color: rgba(74, 222, 128, 0.52);
+  border-bottom-color: rgba(74, 222, 128, 0.52);
+}
+
+/* v5.2 6-Emotion Control Bar, External AI Teacher (Luna) Panel & Peer Dialogue Log */
+.flypet-tutor-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--mg-glass-strong);
+  backdrop-filter: var(--mg-blur);
+  border: 1px solid var(--mg-hair);
+  border-radius: var(--mg-r-card);
+  box-shadow: var(--mg-shadow-soft);
+}
+
+.flypet-tutor-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.flypet-emotion-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+  border: 1px solid var(--mg-primary);
+}
+
+.flypet-emotion-badge.is-alert {
+  background: var(--mg-warn-soft);
+  color: var(--mg-warn);
+  border-color: var(--mg-warn);
+}
+
+.flypet-emotion-badge.is-good {
+  background: var(--mg-good-soft);
+  color: var(--mg-good);
+  border-color: var(--mg-good);
+}
+
+.flypet-neuro-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  color: var(--mg-muted);
+}
+
+.flypet-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-log-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--mg-tint);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--mg-ink);
+}
+
+.flypet-log-tag {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--mg-card);
+  border: 1px solid var(--mg-hair);
+  color: var(--mg-primary);
+  white-space: nowrap;
+}
+
+.flypet-log-meta {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  color: var(--mg-muted);
+  margin-left: auto;
+}
+
+/* v5.3 200 MB Segregated Brain Telemetry Strip, Luna API Config & Multi-Turn Discourse Stream */
+.flypet-memory-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--mg-tint);
+  border: 1px solid var(--mg-hair);
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  color: var(--mg-muted);
+}
+
+.flypet-memory-strip strong {
+  color: var(--mg-ink);
+  font-weight: 700;
+}
+
+.flypet-api-config-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--mg-card);
+  border: 1px solid var(--mg-hair-strong);
+}
+
+.flypet-api-input {
+  flex: 1 1 180px;
+  min-width: 140px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--mg-hair-strong);
+  background: var(--mg-bg);
+  color: var(--mg-ink);
+  font-size: 12px;
+  font-family: var(--mg-mono);
+}
+
+.flypet-api-input.is-model {
+  flex: 0 1 150px;
+}
+
+.flypet-dialogue-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--mg-hair);
+}
+
+.flypet-dialogue-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--mg-hair);
+  background: var(--mg-tint);
+}
+
+.flypet-dialogue-row.is-luna {
+  background: var(--mg-card);
+  border-color: var(--mg-hair-strong);
+}
+
+.flypet-dialogue-row.is-dog {
+  background: var(--mg-good-soft);
+  border-color: var(--mg-good);
+}
+
+.flypet-dialogue-row.is-owner {
+  background: var(--mg-primary-soft);
+  border-color: var(--mg-primary);
+}
+
+.flypet-dialogue-row.is-error {
+  background: var(--mg-bad-soft);
+  border-color: var(--mg-bad);
+}
+
+.flypet-luna-error {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--mg-bad);
+  background: var(--mg-bad-soft);
+  color: var(--mg-bad);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.flypet-api-proxy-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-family: var(--mg-mono);
+  color: var(--mg-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.flypet-dialogue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.flypet-dialogue-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--mg-ink);
+  word-break: keep-all;
+}
+
+/* Multi-Dog 24/7 WebSocket Private Island Workspace (single-scroll layout) */
+.eco-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.eco-status-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--mg-r-card);
+  background: var(--mg-glass-strong);
+  border: 1px solid var(--mg-hair-strong);
+  box-shadow: var(--mg-shadow-soft);
+}
+
+.eco-status-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.eco-badge-label {
+  font-family: var(--mg-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--mg-muted);
+}
+
+.eco-ok {
+  color: var(--mg-good);
+}
+
+.eco-warn {
+  color: var(--mg-bad);
+}
+
+.eco-connecting-card {
+  padding: 16px;
+  border-radius: var(--mg-r-card);
+  background: var(--mg-glass-strong);
+  border: 1px solid var(--mg-hair-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.eco-stage-shell {
+  position: relative;
+  width: 100%;
+  height: clamp(320px, 46vh, 480px);
+  border-radius: var(--mg-r-card);
+  overflow: hidden;
+  border: 1px solid var(--mg-hair-strong);
+  box-shadow: var(--mg-shadow);
+}
+
+.eco-island-3d {
+  position: relative !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  aspect-ratio: auto !important;
+  pointer-events: auto !important;
+  border: none !important;
+  border-radius: 0 !important;
+}
+
+.eco-stage-loading {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mg-muted);
+  font-size: 13px;
+}
+
+.eco-stage-overlay-top {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.eco-pill-active {
+  background: var(--mg-primary-soft);
+  border-color: var(--mg-primary);
+  color: var(--mg-primary);
+}
+
+.eco-pill-notice {
+  background: var(--mg-good-soft);
+  border-color: var(--mg-good);
+  color: var(--mg-good);
+}
+
+.eco-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--mg-r-card);
+  background: var(--mg-glass-strong);
+  border: 1px solid var(--mg-hair);
+}
+
+.eco-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.eco-toolbar-chat {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  gap: 6px;
+}
+
+.eco-name-input {
+  width: 150px;
+}
+
+.eco-chat-input {
+  flex: 1 1 auto;
+  min-width: 180px;
+}
+
+.eco-inspector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.eco-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--mg-r-card);
+  background: var(--mg-glass-strong);
+  border: 1px solid var(--mg-hair);
+  box-shadow: var(--mg-shadow-soft);
+}
+
+.eco-card h2,
+.eco-card h3 {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--mg-ink);
+}
+
+.eco-card-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eco-dog-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.eco-dog-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eco-dog-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.eco-gauges {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.eco-gauge-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.eco-gauge-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-family: var(--mg-mono);
+  color: var(--mg-ink);
+}
+
+.eco-gauge-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--mg-tint);
+  overflow: hidden;
+  border: 1px solid var(--mg-hair);
+}
+
+.eco-gauge-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 160ms ease;
+}
+
+.eco-neuro-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--mg-tint);
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  color: var(--mg-muted);
+}
+
+.eco-last-utterance {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--mg-primary-soft);
+  border: 1px solid var(--mg-primary);
+  font-size: 12.5px;
+  color: var(--mg-ink);
+}
+
+.eco-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.eco-memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.eco-memory-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--mg-tint);
+}
+
+.eco-day-chip {
+  font-family: var(--mg-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--mg-primary-soft);
+  color: var(--mg-primary);
+}
+
+.eco-trace-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 190px;
+  overflow-y: auto;
+  font-family: var(--mg-mono);
+  font-size: 11px;
+}
+
+.eco-trace-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--mg-tint);
+}
+
+.eco-event-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 230px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+
+.eco-event-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--mg-tint);
+}
+
+.eco-ev-dog_chat {
+  background: var(--mg-good-soft);
+}
+
+.eco-ev-owner_chat {
+  background: var(--mg-primary-soft);
+}
+
+.eco-muted {
+  color: var(--mg-muted);
+  font-size: 11.5px;
+  margin: 0;
 }

@@ -1,3 +1,4 @@
+import { gearCos, gearHypot, gearSin } from 'thousand/gear';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, problemText } from '../api/client';
@@ -119,7 +120,7 @@ export function slotPlace(slot: number): SlotPlace {
   const { hem, radius } = tierOf(tier);
   const angle = (index / count) * Math.PI * 2 + tier * 0.7;
   const reach = radius + HANG_OUT;
-  return { at: [Math.cos(angle) * reach, hem + (index % 2 ? -0.14 : 0.08), Math.sin(angle) * reach], out: [Math.cos(angle), Math.sin(angle)] };
+  return { at: [gearCos(angle) * reach, hem + (index % 2 ? -0.14 : 0.08), gearSin(angle) * reach], out: [gearCos(angle), gearSin(angle)] };
 }
 
 /** The free place nearest `point` (about the tree's foot) among `slots` places, or null when every one is taken. */
@@ -129,7 +130,7 @@ export function nearestFreeSlot(point: readonly [number, number, number], taken:
   for (let slot = 0; slot < slots; slot++) {
     if (taken.has(slot)) continue;
     const { at } = slotPlace(slot);
-    const away = Math.hypot(at[0] - point[0], at[1] - point[1], at[2] - point[2]);
+    const away = gearHypot(at[0] - point[0], at[1] - point[1], at[2] - point[2]);
     if (away < least) {
       least = away;
       best = slot;

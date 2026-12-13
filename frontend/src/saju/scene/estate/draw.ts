@@ -1,4 +1,4 @@
-import type { Material } from 'three';
+import { gearAtan, gearAtan2, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
 
 import { MOTIFS } from '../../motifs';
 import { surfCamp } from '../surfBeach';
@@ -7,9 +7,8 @@ import { bench, boat, clothesline, fence, jar, jetty, lantern, pot, stoneWall, w
 import { Builder, type Build, type Finish, type V3 } from '../build';
 import { buildHome, HOUSE } from '../homes';
 import { terrainPlant } from './terrainPlants';
-import { WATER_LEVEL } from '../mood';
+import { WATER_LEVEL } from '../waterLevel';
 import { bamboo, birch, bush, conifer, crown, flowerBed, lilies, pine, reeds, rock, steppingStones, toned, tree, willow, type Palette } from '../plants';
-import { surfaceMaps } from '../surfaces';
 import { dressPond } from '../terrain';
 import { guestBoard } from '../guestboard';
 import { emblem, keepsake } from '../yard';
@@ -30,6 +29,8 @@ export type EstatePartKey = 'ground' | 'paths' | 'water' | 'year' | 'month' | 'd
 export type EstatePart = { key: EstatePartKey | `ground:${number}`; at: V3; make: () => Build };
 
 export type DrawOptions = {
+  /** Use sewn panels and support ribs for cameras at beach level. */
+  detailedParasol?: boolean;
   /** Every leaf and flower (a laptop), or thinned as a phone's gardens are (homes' THIN). */
   lush?: boolean;
   /** The house, about its own foot (the houses builder's); today's house stands in for it. */
@@ -106,7 +107,7 @@ function leavesOf(species: Species, season: Season): { leaves: Palette; density:
 function leanConifer(b: Builder, at: V3, look: { height: number; radius: number; needles: Palette; tiers?: number }): void {
   const { height, radius, needles, tiers = 4 } = look;
   const thin = Math.min(1, b.density);
-  const grow = 1 / Math.sqrt(Math.max(0.25, thin));
+  const grow = 1 / gearSqrt(Math.max(0.25, thin));
   const levels = Math.max(3, Math.min(4, Math.round(tiers * 0.72)));
   b.group(at, () => {
     const girth = height * 0.034;
@@ -126,16 +127,16 @@ function leanConifer(b: Builder, at: V3, look: { height: number; radius: number;
         const dy = b.between(-1, 1);
         const ny = dy < -0.3 ? -0.3 + (-0.3 - dy) * 0.5 : dy;
         const turn = b.between(0, TAU);
-        const horiz = Math.sqrt(Math.max(0, 1 - ny * ny));
-        const wx = Math.cos(turn) * horiz;
-        const wz = Math.sin(turn) * horiz;
-        const depth = Math.sqrt(b.random());
+        const horiz = gearSqrt(Math.max(0, 1 - ny * ny));
+        const wx = gearCos(turn) * horiz;
+        const wz = gearSin(turn) * horiz;
+        const depth = gearSqrt(b.random());
         const shell = 0.66 + depth * 0.28;
-        const outLen = Math.hypot(wx, ny / flat, wz) || 1;
+        const outLen = gearHypot(wx, ny / flat, wz) || 1;
         const ox = wx / outLen;
         const oy = ny / flat / outLen;
         const oz = wz / outLen;
-        const upLen = Math.hypot(ox, oy + 0.45, oz) || 1;
+        const upLen = gearHypot(ox, oy + 0.45, oz) || 1;
         const shade = (0.74 + depth * 0.26) * (0.84 + (ny * 0.5 + 0.5) * 0.24);
         b.sprig(
           'needle',
@@ -167,7 +168,7 @@ function plantTree(b: Builder, at: V3, spec: { species: Species; height: number;
   else if (species === 'birch') birch(b, at, { height, leaves });
   else if (species === 'willow') willow(b, at, { height, spread, leaves });
   else if (species === 'bamboo') bamboo(b, at, { canes: 11, height, reach: spread / 2 });
-  else tree(b, at, { height, spread, bark: species === 'persimmon' ? '#4f4036' : '#5a4636', leaves, lobes: 5, density, leaf: 0.56 / Math.sqrt(thin), ...(species === 'persimmon' && season.key === 'autumn' ? { fruit: '#f08a2a' } : {}) });
+  else tree(b, at, { height, spread, bark: species === 'persimmon' ? '#4f4036' : '#5a4636', leaves, lobes: 5, density, leaf: 0.56 / gearSqrt(thin), ...(species === 'persimmon' && season.key === 'autumn' ? { fruit: '#f08a2a' } : {}) });
   b.density = before;
 }
 
@@ -217,9 +218,9 @@ function fruitTree(b: Builder, at: V3, kind: FruitKind, state: TreeState | undef
   // What has fallen under it: petals in blossom, a fruit or two when it is hung with them.
   for (let fallen = 0; fallen < (state === 'blossom' ? 22 : 4); fallen++) {
     const angle = b.between(0, TAU);
-    const away = Math.sqrt(b.random()) * 1.4 * scale;
-    const x = at[0] + Math.cos(angle) * away;
-    const z = at[2] + Math.sin(angle) * away;
+    const away = gearSqrt(b.random()) * 1.4 * scale;
+    const x = at[0] + gearCos(angle) * away;
+    const z = at[2] + gearSin(angle) * away;
     if (state === 'blossom') b.sprig('pad', [x, 0.02, z], b.between(0.05, 0.08), b.pick(look.blossom), [0, 1, 0], b.between(0, TAU));
     else b.sprig('puff', [x, 0.07, z], 0.14, look.fruit);
   }
@@ -228,7 +229,7 @@ function fruitTree(b: Builder, at: V3, kind: FruitKind, state: TreeState | undef
 function fern(b: Builder, x: number, z: number, size = 0.46): void {
   for (let blade = 0; blade < 7; blade++) {
     const turn = (blade / 7) * TAU + b.between(-0.2, 0.2);
-    b.sprig('frond', [x, 0.02, z], size * b.between(0.8, 1.15), b.pick(FERNS), [Math.cos(turn) * 0.75, 0.6, Math.sin(turn) * 0.75], b.between(0, TAU), [0, 1, 0], b.between(0.8, 1.05));
+    b.sprig('frond', [x, 0.02, z], size * b.between(0.8, 1.15), b.pick(FERNS), [gearCos(turn) * 0.75, 0.6, gearSin(turn) * 0.75], b.between(0, TAU), [0, 1, 0], b.between(0.8, 1.05));
   }
 }
 
@@ -243,7 +244,7 @@ function fenceAbout(b: Builder, box: { minX: number; maxX: number; minZ: number;
   for (let side = 0; side < 4; side++) {
     const from = corners[side]!;
     const to = corners[(side + 1) % 4]!;
-    const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const length = gearHypot(to[0] - from[0], to[1] - from[1]);
     const steps = Math.max(1, Math.round(length / 0.5));
     let run: V2 | null = null;
     for (let step = 0; step <= steps; step++) {
@@ -253,7 +254,7 @@ function fenceAbout(b: Builder, box: { minX: number; maxX: number; minZ: number;
       if (!gap && !run) run = point;
       if ((gap || step === steps) && run) {
         const end: V2 = gap ? [from[0] + (to[0] - from[0]) * ((step - 1) / steps), from[1] + (to[1] - from[1]) * ((step - 1) / steps)] : point;
-        if (Math.hypot(end[0] - run[0], end[1] - run[1]) > 0.9) fence(b, run, end, look);
+        if (gearHypot(end[0] - run[0], end[1] - run[1]) > 0.9) fence(b, run, end, look);
         run = null;
       }
     }
@@ -273,7 +274,7 @@ function flowerBedOf(b: Builder, placement: Placement, season: Season): void {
       flowerBed(b, [x, z], [0.8 * grow, 0.7 * grow], many(34), blooms, { size: 0.12 });
       for (let index = 0; index < 18; index++) {
         const angle = (index / 18) * TAU;
-        bush(b, [x + Math.cos(angle) * 1.1 * grow, 0, z + Math.sin(angle) * 0.98 * grow], 0.2, GREENS, undefined, 0.9);
+        bush(b, [x + gearCos(angle) * 1.1 * grow, 0, z + gearSin(angle) * 0.98 * grow], 0.2, GREENS, undefined, 0.9);
       }
       break;
     case 'tall':
@@ -293,7 +294,7 @@ function flowerBedOf(b: Builder, placement: Placement, season: Season): void {
     case 'edged':
       for (let index = 0; index < 22; index++) {
         const angle = (index / 22) * TAU;
-        rock(b, [x + Math.cos(angle) * 1.1 * grow, 0, z + Math.sin(angle) * 0.98 * grow], 0.2, b.pick(['#c9c2b4', '#b7ad9d']), 0.5);
+        rock(b, [x + gearCos(angle) * 1.1 * grow, 0, z + gearSin(angle) * 0.98 * grow], 0.2, b.pick(['#c9c2b4', '#b7ad9d']), 0.5);
       }
       flowerBed(b, [x, z], [0.9 * grow, 0.8 * grow], many(34), blooms, { size: 0.12 });
       break;
@@ -306,9 +307,9 @@ function flowerBedOf(b: Builder, placement: Placement, season: Season): void {
       b.cyl(0.62, 0.02, [x, 0.012, z], '#2a4563', { rough: 0.05, metal: 0.9, sides: 26 });
       for (let index = 0; index < 16; index++) {
         const angle = (index / 16) * TAU + b.between(-0.1, 0.1);
-        rock(b, [x + Math.cos(angle) * 0.72, 0, z + Math.sin(angle) * 0.66], 0.18, b.pick(ROCKS), 0.55);
+        rock(b, [x + gearCos(angle) * 0.72, 0, z + gearSin(angle) * 0.66], 0.18, b.pick(ROCKS), 0.55);
       }
-      flowerBed(b, [x, z], [1.05, 0.95], 18, ['#7a5fd0', '#9a7fe8', '#5f4fb8'], { height: [0.32, 0.5], keep: (px, pz) => Math.hypot((px - x) / 0.9, (pz - z) / 0.84) > 1 });
+      flowerBed(b, [x, z], [1.05, 0.95], 18, ['#7a5fd0', '#9a7fe8', '#5f4fb8'], { height: [0.32, 0.5], keep: (px, pz) => gearHypot((px - x) / 0.9, (pz - z) / 0.84) > 1 });
       break;
     case 'moss':
       for (let mound = 0; mound < 9; mound++) b.sprig('puff', [x + b.between(-0.8, 0.8), 0.04, z + b.between(-0.7, 0.7)], [b.between(0.35, 0.6), 0.16, b.between(0.35, 0.6)], b.pick(['#5f8a3c', '#6f9a45', '#4f7a34']));
@@ -349,8 +350,8 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
         const to = line[index]!;
         if (placement.motif === 'stoneWall') stoneWall(b, from, to, 0.55, ['#b7ad9d', '#a39988', '#c7bdac', '#958b7b'], cap);
         else {
-          const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-          const turn = Math.atan2(-(to[1] - from[1]), to[0] - from[0]);
+          const length = gearHypot(to[0] - from[0], to[1] - from[1]);
+          const turn = gearAtan2(-(to[1] - from[1]), to[0] - from[0]);
           b.box([length + 0.02, 0.7, 0.34], [(from[0] + to[0]) / 2, 0.35, (from[1] + to[1]) / 2], '#d2a66c', { surface: 'plaster', rough: 0.95 }, turn);
           b.prism([length + 0.1, 0.16, 0.5], [(from[0] + to[0]) / 2, 0.7, (from[1] + to[1]) / 2], '#5a4a3e', { surface: 'clay', rough: 0.8 }, turn);
         }
@@ -361,8 +362,8 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
       tree(b, at, { height: 6.4, spread: 4.6, bark: '#5a4636', leaves: leavesOf('zelkova', season).leaves, lobes: 6, girth: 0.34, lean: 0.05, fork: 0.4, density: leavesOf('zelkova', season).density });
       b.group(at, () => {
         b.ring(0.42, 0.04, [0, 1.3, 0], '#d9c08a', { surface: 'thatch', rough: 1 }, [QUARTER, 0, 0]);
-        for (let strip = 0; strip < 8; strip++) b.box([0.06, 0.22, 0.01], [Math.cos((strip / 8) * TAU) * 0.44, 1.16, Math.sin((strip / 8) * TAU) * 0.44], '#f6f2ea', { rough: 0.9 }, -(strip / 8) * TAU + QUARTER);
-        for (let seat = 0; seat < 9; seat++) b.cyl(0.24, 0.16, [Math.cos((seat / 9) * TAU) * 1.2, 0.08, Math.sin((seat / 9) * TAU) * 1.2], '#c9c2b4', { ...STONE, sides: 10 });
+        for (let strip = 0; strip < 8; strip++) b.box([0.06, 0.22, 0.01], [gearCos((strip / 8) * TAU) * 0.44, 1.16, gearSin((strip / 8) * TAU) * 0.44], '#f6f2ea', { rough: 0.9 }, -(strip / 8) * TAU + QUARTER);
+        for (let seat = 0; seat < 9; seat++) b.cyl(0.24, 0.16, [gearCos((seat / 9) * TAU) * 1.2, 0.08, gearSin((seat / 9) * TAU) * 1.2], '#c9c2b4', { ...STONE, sides: 10 });
       });
       return;
     case 'birches':
@@ -454,7 +455,7 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
         b.ring(0.62, 0.05, [0.75, 0.62, 0], '#6b4a35', WOOD, QUARTER);
         for (let paddle = 0; paddle < 8; paddle++) {
           const angle = (paddle / 8) * TAU;
-          b.box([0.22, 0.14, 0.04], [0.75, 0.62 + Math.sin(angle) * 0.55, Math.cos(angle) * 0.55], '#7a5a42', WOOD, [angle, QUARTER, 0]);
+          b.box([0.22, 0.14, 0.04], [0.75, 0.62 + gearSin(angle) * 0.55, gearCos(angle) * 0.55], '#7a5a42', WOOD, [angle, QUARTER, 0]);
         }
       });
       return;
@@ -465,7 +466,7 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
       const line = along ?? estate.stream.line;
       for (const share of [0.3, 0.55]) {
         const { at: spot, heading } = pointAlong(line, share);
-        for (let stone = -1; stone <= 1; stone++) rock(b, [spot[0] - Math.sin(heading) * stone * 0.45, WATER_LEVEL + 0.12, spot[1] + Math.cos(heading) * stone * 0.45], 0.32, '#a39988', 0.35);
+        for (let stone = -1; stone <= 1; stone++) rock(b, [spot[0] - gearSin(heading) * stone * 0.45, WATER_LEVEL + 0.12, spot[1] + gearCos(heading) * stone * 0.45], 0.32, '#a39988', 0.35);
       }
       return;
     }
@@ -501,7 +502,7 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
         rock(b, [0, 0, 0], 0.7, '#4f4a5a', 0.6);
         for (let shard = 0; shard < 6; shard++) {
           const angle = (shard / 6) * TAU;
-          b.cone(0.07, b.between(0.35, 0.7), [Math.cos(angle) * 0.18, 0.4, Math.sin(angle) * 0.18], shard % 2 ? '#d9c8ff' : '#f2f2ff', { glow: '#c9b8ff', power: 0.5, sides: 6, rough: 0.15 }, [Math.sin(angle) * 0.4, 0, -Math.cos(angle) * 0.4]);
+          b.cone(0.07, b.between(0.35, 0.7), [gearCos(angle) * 0.18, 0.4, gearSin(angle) * 0.18], shard % 2 ? '#d9c8ff' : '#f2f2ff', { glow: '#c9b8ff', power: 0.5, sides: 6, rough: 0.15 }, [gearSin(angle) * 0.4, 0, -gearCos(angle) * 0.4]);
         }
       });
       return;
@@ -522,8 +523,8 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
     case 'bonfire':
       b.group(at, () => {
         b.cyl(1.3, 0.04, [0, 0.012, 0], '#cdbfa8', { sides: 36, surface: 'gravel', rough: 0.95, shadowless: true });
-        for (let stone = 0; stone < 11; stone++) rock(b, [Math.cos((stone / 11) * TAU) * 0.42, 0.02, Math.sin((stone / 11) * TAU) * 0.42], 0.22, b.pick(['#8f867c', '#a0968a']), 0.75);
-        for (const turn of [0, 2.1, 4.2]) b.cyl(0.045, 0.56, [Math.cos(turn) * 0.12, 0.25, Math.sin(turn) * 0.12], '#3d2c22', { sides: 7, surface: 'bark' }, [Math.sin(turn) * 0.55, 0, -Math.cos(turn) * 0.55]);
+        for (let stone = 0; stone < 11; stone++) rock(b, [gearCos((stone / 11) * TAU) * 0.42, 0.02, gearSin((stone / 11) * TAU) * 0.42], 0.22, b.pick(['#8f867c', '#a0968a']), 0.75);
+        for (const turn of [0, 2.1, 4.2]) b.cyl(0.045, 0.56, [gearCos(turn) * 0.12, 0.25, gearSin(turn) * 0.12], '#3d2c22', { sides: 7, surface: 'bark' }, [gearSin(turn) * 0.55, 0, -gearCos(turn) * 0.55]);
         for (const [sx, sz] of [[-1.0, 0.6], [0.95, 0.85], [0, -1.05]] as const) b.cyl(0.17, 0.24, [sx, 0.12, sz], '#8b6444', { sides: 12, surface: 'bark' });
         b.life({ kind: 'fire', at: [0, 0.12, 0] });
         b.lamp([0, 0.6, 0], '#ff9a4a', 3.4, 6, true);
@@ -610,7 +611,7 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
       return;
     case 'stringLights': {
       const color = placement.variant === 'lotus' ? '#ffb3c8' : placement.variant === 'pearls' ? '#fff4ec' : placement.variant === 'silk' ? '#e8566a' : '#ffe7b5';
-      const strung = (t: number): V3 => [x - 1.6 + 3.2 * t, 1.9 - Math.sin(t * Math.PI) * 0.3, z];
+      const strung = (t: number): V3 => [x - 1.6 + 3.2 * t, 1.9 - gearSin(t * Math.PI) * 0.3, z];
       for (const t of [0, 1]) b.cyl(0.035, 1.95, [strung(t)[0], 0.975, z], '#4a372b', { sides: 6, surface: 'wood' });
       for (let bulb = 0; bulb < 10; bulb++) {
         const spot = strung((bulb + 0.5) / 10);
@@ -635,7 +636,7 @@ function motifStandIn(b: Builder, placement: Placement, estate: Estate): void {
       return;
     case 'signpost':
       b.cyl(0.05, 1.5, [x, 0.75, z], '#7a5a42', { sides: 8, surface: 'wood' });
-      for (const [y, turn] of [[1.3, 0.4], [1.1, -0.9], [0.9, 2.2]] as const) b.box([0.6, 0.12, 0.03], [x + Math.cos(turn) * 0.2, y, z - Math.sin(turn) * 0.2], '#a98458', WOOD, turn);
+      for (const [y, turn] of [[1.3, 0.4], [1.1, -0.9], [0.9, 2.2]] as const) b.box([0.6, 0.12, 0.03], [x + gearCos(turn) * 0.2, y, z - gearSin(turn) * 0.2], '#a98458', WOOD, turn);
       return;
     case 'cart':
       b.group(
@@ -755,7 +756,7 @@ function drawPlacements(b: Builder, estate: Estate, options: DrawOptions, keep: 
           const angle = (drift / 7) * TAU + b.between(-0.3, 0.3);
           const away = b.between(0.82, 1.0);
           const size = b.between(0.7, 1.2);
-          flowerBed(b, [x + Math.cos(angle) * rx * away, z + Math.sin(angle) * rz * away], [size, size * 0.7], Math.round(size * size * 16), season.blooms, { height: [0.1, 0.26], size: 0.11, leaves: season.grass });
+          flowerBed(b, [x + gearCos(angle) * rx * away, z + gearSin(angle) * rz * away], [size, size * 0.7], Math.round(size * size * 16), season.blooms, { height: [0.1, 0.26], size: 0.11, leaves: season.grass });
         }
         flowerBed(b, [x, z], [rx * 0.7, rz * 0.7], 26, season.blooms, { height: [0.08, 0.18], size: 0.09, leaves: season.grass });
         break;
@@ -814,11 +815,11 @@ function footbridge(b: Builder, placement: Placement, estate: Estate): void {
   b.group(
     [placement.at[0], 0, placement.at[1]],
     () => {
-      const deck = (t: number): V3 => [0, 0.05 + Math.sin(t * Math.PI) * rise, -span / 2 + span * t];
+      const deck = (t: number): V3 => [0, 0.05 + gearSin(t * Math.PI) * rise, -span / 2 + span * t];
       const planks = 14;
       for (let plank = 0; plank < planks; plank++) {
         const t = (plank + 0.5) / planks;
-        b.box([wide, 0.04, span / planks - 0.015], deck(t), b.pick(['#9a7350', '#8f6a48', '#a37b55']), { ...WOOD, vary: 0.06 }, [-Math.atan((rise * Math.PI * Math.cos(t * Math.PI)) / span), 0, 0]);
+        b.box([wide, 0.04, span / planks - 0.015], deck(t), b.pick(['#9a7350', '#8f6a48', '#a37b55']), { ...WOOD, vary: 0.06 }, [-gearAtan((rise * Math.PI * gearCos(t * Math.PI)) / span), 0, 0]);
       }
       for (const side of [-1, 1]) {
         const rail = (lift: number) => Array.from({ length: 9 }, (_, index): V3 => [side * (wide / 2 - 0.03), deck(index / 8)[1] + lift, deck(index / 8)[2]]);
@@ -839,10 +840,10 @@ function drawGround(b: Builder, estate: Estate, site: EstateSite, paint: GroundP
   const stones = Math.round(perimeter * (shore === 'rocks' ? 3.2 : shore === 'pebbles' ? 3.6 : shore === 'sand' ? 1.2 : 2.2));
   const landing = (x: number, z: number) =>
     estate.landings.some((item) => {
-      const cos = Math.cos(item.bearing);
-      const sin = Math.sin(item.bearing);
+      const cos = gearCos(item.bearing);
+      const sin = gearSin(item.bearing);
       return x * cos + z * sin > item.radius - 1.8 && Math.abs(z * cos - x * sin) < 1.3;
-    }) || Math.hypot(x - estate.jetty.x, z - estate.jetty.z) < 1.4;
+    }) || gearHypot(x - estate.jetty.x, z - estate.jetty.z) < 1.4;
   for (let index = 0; index < stones; index++) {
     const bearing = -Math.PI + (index / stones) * TAU + b.between(-0.004, 0.004);
     if (coast.share(bearing, 'beach') > 0.35 || coast.share(bearing, 'mouth') > 0.4) continue;
@@ -883,8 +884,8 @@ function drawWater(b: Builder, estate: Estate, site: EstateSite): void {
     for (const side of [-1, 1]) {
       if (b.random() < 0.35) continue;
       const away = half + b.between(0.05, 0.3);
-      const x = point[0] - Math.sin(heading) * side * away;
-      const z = point[1] + Math.cos(heading) * side * away;
+      const x = point[0] - gearSin(heading) * side * away;
+      const z = point[1] + gearCos(heading) * side * away;
       if (site.path(x, z).share > 0.05) continue;
       rock(b, [x, Math.max(-0.12, site.height(x, z)), z], b.between(0.18, 0.36), b.pick(ROCKS), 0.6);
     }
@@ -892,7 +893,7 @@ function drawWater(b: Builder, estate: Estate, site: EstateSite): void {
   const [sx, sz] = stream.spring;
   for (let stone = 0; stone < 9; stone++) {
     const angle = (stone / 9) * TAU + b.between(-0.2, 0.2);
-    rock(b, [sx + Math.cos(angle) * 1.05, 0, sz + Math.sin(angle) * 0.95], b.between(0.3, 0.6), b.pick(['#8f9299', '#a1a4aa', '#7e8188']), 0.75);
+    rock(b, [sx + gearCos(angle) * 1.05, 0, sz + gearSin(angle) * 0.95], b.between(0.3, 0.6), b.pick(['#8f9299', '#a1a4aa', '#7e8188']), 0.75);
   }
   for (const [dx, dz] of [[-1.4, -0.6], [1.2, -1.1], [-0.6, -1.5]] as const) fern(b, sx + dx, sz + dz);
   b.life({ kind: 'ripples', at: [sx, WATER_LEVEL, sz], reach: 0.5 });
@@ -943,8 +944,9 @@ function drawPaths(b: Builder, estate: Estate, site: EstateSite): void {
 export function standInHouse(estate: Estate, lush = true): Build {
   const { house } = estate.profile;
   const build = buildHome({ style: house.style, accent: house.accent, symbol: house.symbol, ...(house.roof ? { roof: house.roof } : {}) }, lush, 'neighbour');
-  const ground = new Set([surfaceMaps('ground').map, surfaceMaps('rock').map]);
-  const meshes = build.meshes.filter(({ material }) => !ground.has((material as Material & { map?: unknown }).map as never));
+  // Match the finish even if the native scene never uploaded a texture.
+  const meshes = build.meshes.filter(({ look }) => !look || !('finish' in look)
+    || (look.finish.surface !== 'ground' && look.finish.surface !== 'rock'));
   for (const { geometry } of meshes) geometry.translate(-HOUSE[0], 0, -HOUSE[2]);
   const sprigs = build.sprigs
     .filter(({ kind }) => kind !== 'rock' && kind !== 'pebble' && kind !== 'frond')
@@ -1003,7 +1005,7 @@ export function estateParts(estate: Estate, options: DrawOptions = {}): EstatePa
       drawWater(b, estate, site);
       const bearing = estate.coast.feature('beach').bearing;
       const [x, z] = estate.coast.at(bearing, 3.65);
-      surfCamp(b, [x, site.height(x, z), z], bearing);
+      surfCamp(b, [x, site.height(x, z), z], bearing, options.detailedParasol);
     }),
     part('month', (b) => {
       drawGarden(b, estate, site);

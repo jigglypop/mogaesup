@@ -1,4 +1,5 @@
-import { Color } from 'three';
+import { gearCos, gearHypot, gearPowRatio, gearSin, gearSqrt } from 'thousand/gear';
+import { Color } from 'thousand/three';
 
 import type { Builder, SprigKind, V3 } from './build';
 import { noise3 } from './noise';
@@ -13,7 +14,7 @@ const TAU = Math.PI * 2;
 const BARK = { surface: 'bark', rough: 0.95 } as const;
 
 const unit = (x: number, y: number, z: number): V3 => {
-  const length = Math.hypot(x, y, z) || 1;
+  const length = gearHypot(x, y, z) || 1;
   return [x / length, y / length, z / length];
 };
 
@@ -26,8 +27,8 @@ export function toned(hex: string, by: number): string {
 function anyWay(b: Builder): V3 {
   const y = b.between(-1, 1);
   const turn = b.between(0, TAU);
-  const flat = Math.sqrt(1 - y * y);
-  return [Math.cos(turn) * flat, y, Math.sin(turn) * flat];
+  const flat = gearSqrt(1 - y * y);
+  return [gearCos(turn) * flat, y, gearSin(turn) * flat];
 }
 
 /**
@@ -41,7 +42,7 @@ export function crown(b: Builder, centre: V3, radii: V3, kind: SprigKind, colors
     const way = anyWay(b);
     if (way[1] < floor) way[1] = floor + (floor - way[1]) * 0.6;
     const lump = 0.84 + noise3(way[0] * 1.8 + seed, way[1] * 1.8, way[2] * 1.8, 3) * 0.34;
-    const depth = Math.sqrt(b.random());
+    const depth = gearSqrt(b.random());
     const shell = (0.5 + depth * 0.5) * lump;
     const at: V3 = [centre[0] + way[0] * radii[0] * shell, centre[1] + way[1] * radii[1] * shell, centre[2] + way[2] * radii[2] * shell];
     const out = unit(way[0] / radii[0], way[1] / radii[1], way[2] / radii[2]);
@@ -82,7 +83,7 @@ export function tree(b: Builder, at: V3, look: TreeLook): void {
   b.group(at, () => {
     const turn = b.between(0, TAU);
     const forkAt = height * fork;
-    const top: V3 = [Math.cos(turn) * lean * height * 0.5, forkAt, Math.sin(turn) * lean * height * 0.5];
+    const top: V3 = [gearCos(turn) * lean * height * 0.5, forkAt, gearSin(turn) * lean * height * 0.5];
     b.limb(
       [[0, -0.2, 0], [top[0] * 0.1, forkAt * 0.12, top[2] * 0.1], [top[0] * 0.55, forkAt * 0.62, top[2] * 0.55], top],
       [girth * 1.9, girth * 1.15, girth * 0.92, girth * 0.82],
@@ -96,7 +97,7 @@ export function tree(b: Builder, at: V3, look: TreeLook): void {
       const first = index === 0;
       const angle = turn + (index / Math.max(1, lobes - 1)) * TAU + b.between(-0.3, 0.3);
       const away = first ? 0.08 : b.between(0.42, 0.58);
-      const centre: V3 = [top[0] + Math.cos(angle) * reach * away, forkAt + tall * (first ? 0.66 : b.between(0.28, 0.52)), top[2] + Math.sin(angle) * reach * away];
+      const centre: V3 = [top[0] + gearCos(angle) * reach * away, forkAt + tall * (first ? 0.66 : b.between(0.28, 0.52)), top[2] + gearSin(angle) * reach * away];
       const radius = reach * (first ? 0.66 : b.between(0.48, 0.6));
       const radii: V3 = [radius, radius * flat, radius];
       const elbow: V3 = [(top[0] + centre[0]) / 2 + b.between(-0.1, 0.1), (top[1] + centre[1]) / 2 + tall * 0.07, (top[2] + centre[2]) / 2 + b.between(-0.1, 0.1)];
@@ -138,7 +139,7 @@ export function conifer(b: Builder, at: V3, look: { height: number; radius: numb
       for (let index = 0; index < tufts; index++) {
         const way = anyWay(b);
         if (way[1] < -0.3) way[1] = -0.3 + (-0.3 - way[1]) * 0.5;
-        const depth = Math.sqrt(b.random());
+        const depth = gearSqrt(b.random());
         const shell = 0.66 + depth * 0.28;
         const px = way[0] * r * shell;
         const py = y + way[1] * r * flat * shell;
@@ -157,8 +158,8 @@ export function pine(b: Builder, at: V3, look: { height: number; spread: number;
   const { height, spread, bark = '#9b5b3d', needles } = look;
   b.group(at, () => {
     const turn = b.between(0, TAU);
-    const cos = Math.cos(turn);
-    const sin = Math.sin(turn);
+    const cos = gearCos(turn);
+    const sin = gearSin(turn);
     const sway = spread * 0.2;
     const girth = height * 0.03;
     const spine: V3[] = [
@@ -175,7 +176,7 @@ export function pine(b: Builder, at: V3, look: { height: number; spread: number;
       const angle = turn + 1.2 + index * 1.7 + b.between(-0.3, 0.3);
       const from = spine[joint]!;
       const away = spread * b.between(0.34, 0.48);
-      pads.push({ from, centre: [from[0] + Math.cos(angle) * away, from[1] + height * b.between(0.02, 0.1), from[2] + Math.sin(angle) * away], radius: spread * b.between(0.22, 0.3) });
+      pads.push({ from, centre: [from[0] + gearCos(angle) * away, from[1] + height * b.between(0.02, 0.1), from[2] + gearSin(angle) * away], radius: spread * b.between(0.22, 0.3) });
     }
     for (const { from, centre, radius } of pads) {
       const under: V3 = [centre[0], centre[1] - radius * 0.2, centre[2]];
@@ -199,8 +200,8 @@ export function willow(b: Builder, at: V3, look: { height: number; spread: numbe
     const limbs = 6;
     for (let index = 0; index < limbs; index++) {
       const angle = (index / limbs) * TAU + b.between(-0.25, 0.25);
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
+      const cos = gearCos(angle);
+      const sin = gearSin(angle);
       const reach = (spread / 2) * b.between(0.8, 1.05);
       const crest: V3 = [top[0] + cos * reach * 0.55, height * b.between(0.9, 1), top[2] + sin * reach * 0.55];
       const end: V3 = [top[0] + cos * reach, height * 0.78, top[2] + sin * reach];
@@ -236,7 +237,7 @@ export function birch(b: Builder, at: V3, look: { height: number; leaves: Palett
     for (let mark = 0; mark < 7; mark++) {
       const angle = b.between(0, TAU);
       const radius = height * 0.021;
-      b.box([0.07, 0.022, 0.012], [Math.cos(angle) * radius, height * b.between(0.08, 0.52), Math.sin(angle) * radius], '#3d3a36', { rough: 0.9 }, Math.PI / 2 - angle);
+      b.box([0.07, 0.022, 0.012], [gearCos(angle) * radius, height * b.between(0.08, 0.52), gearSin(angle) * radius], '#3d3a36', { rough: 0.9 }, Math.PI / 2 - angle);
     }
   });
 }
@@ -247,12 +248,12 @@ export function bamboo(b: Builder, at: V3, look: { canes: number; height: number
   b.group(at, () => {
     for (let index = 0; index < canes; index++) {
       const angle = b.between(0, TAU);
-      const away = Math.sqrt(b.random()) * reach;
-      const x = Math.cos(angle) * away;
-      const z = Math.sin(angle) * away;
+      const away = gearSqrt(b.random()) * reach;
+      const x = gearCos(angle) * away;
+      const z = gearSin(angle) * away;
       const tall = height * b.between(0.68, 1);
       const lean = b.between(0.05, 0.16) * tall;
-      const point = (t: number): V3 => [x + Math.cos(angle) * lean * t * t, tall * t, z + Math.sin(angle) * lean * t * t];
+      const point = (t: number): V3 => [x + gearCos(angle) * lean * t * t, tall * t, z + gearSin(angle) * lean * t * t];
       b.limb([point(0), point(0.35), point(0.7), point(1)], [0.036, 0.032, 0.026, 0.012], cane, { rough: 0.45, sides: 6 });
       for (let joint = 1; joint < 9; joint++) {
         const t = joint / 9;
@@ -261,7 +262,7 @@ export function bamboo(b: Builder, at: V3, look: { canes: number; height: number
         if (t < 0.42) continue;
         for (let spray = 0; spray < 4; spray++) {
           const turn = b.between(0, TAU);
-          b.sprig('frond', [here[0], here[1], here[2]], b.between(0.34, 0.5), b.pick(leaves), unit(Math.cos(turn), b.between(-0.1, 0.5), Math.sin(turn)), b.between(0, TAU), [0, 1, 0], b.between(0.85, 1.1));
+          b.sprig('frond', [here[0], here[1], here[2]], b.between(0.34, 0.5), b.pick(leaves), unit(gearCos(turn), b.between(-0.1, 0.5), gearSin(turn)), b.between(0, TAU), [0, 1, 0], b.between(0.85, 1.1));
         }
       }
     }
@@ -301,9 +302,9 @@ export function flowerBed(
   const { leaves = ['#4f8a45', '#5f9a50', '#447a3e'], height = [0.16, 0.34], size = 0.1, y = 0, kind = 'bloom', keep } = look;
   for (let index = 0; index < count; index++) {
     const angle = b.between(0, TAU);
-    const away = Math.sqrt(b.random());
-    const x = centre[0] + Math.cos(angle) * away * reach[0];
-    const z = centre[1] + Math.sin(angle) * away * reach[1];
+    const away = gearSqrt(b.random());
+    const x = centre[0] + gearCos(angle) * away * reach[0];
+    const z = centre[1] + gearSin(angle) * away * reach[1];
     if (keep && !keep(x, z)) continue;
     const tall = b.between(height[0], height[1]);
     b.sprig('leaf', [x, y + tall * 0.25, z], [0.2, tall * 1.5, 0.2], b.pick(leaves), [0, 1, 0], b.between(0, TAU), [0, 1, 0], b.between(0.75, 1));
@@ -318,9 +319,9 @@ export function flowerBed(
 export function reeds(b: Builder, at: V3, count: number, reach: number, colors: Palette = ['#7d9a55', '#8fae62', '#6c8a4a'], heads = true): void {
   for (let index = 0; index < count; index++) {
     const angle = b.between(0, TAU);
-    const away = Math.sqrt(b.random()) * reach;
-    const x = at[0] + Math.cos(angle) * away;
-    const z = at[2] + Math.sin(angle) * away;
+    const away = gearSqrt(b.random()) * reach;
+    const x = at[0] + gearCos(angle) * away;
+    const z = at[2] + gearSin(angle) * away;
     const tall = b.between(0.55, 1.05);
     const lean = unit(b.between(-0.22, 0.22), 1, b.between(-0.22, 0.22));
     b.sprig('frond', [x, at[1], z], [0.6, tall, 0.6], b.pick(colors), lean, b.between(0, TAU), [0, 1, 0], b.between(0.8, 1.1));
@@ -332,9 +333,9 @@ export function reeds(b: Builder, at: V3, count: number, reach: number, colors: 
 export function lilies(b: Builder, centre: [number, number], y: number, reach: [number, number], count: number, flowers: Palette = ['#ffd0dc', '#fff4f2', '#f6a9c0']): void {
   for (let index = 0; index < count; index++) {
     const angle = b.between(0, TAU);
-    const away = Math.sqrt(b.random());
-    const x = centre[0] + Math.cos(angle) * away * reach[0];
-    const z = centre[1] + Math.sin(angle) * away * reach[1];
+    const away = gearSqrt(b.random());
+    const x = centre[0] + gearCos(angle) * away * reach[0];
+    const z = centre[1] + gearSin(angle) * away * reach[1];
     const wide = b.between(0.2, 0.36);
     b.sprig('pad', [x, y + 0.012, z], wide, b.pick(['#4f8f4a', '#5b9c52', '#447f45']), [0, 1, 0], b.between(0, TAU), [0, 1, 0], b.between(0.85, 1.1));
     if (index % 3 === 0) b.sprig('bloom', [x + wide * 0.2, y + 0.05, z], b.between(0.14, 0.2), b.pick(flowers), [0, 1, 0], b.between(0, TAU));
@@ -350,7 +351,7 @@ export function vine(b: Builder, foot: V3, width: number, height: number, leaves
   const seed = foot[0] * 5.1 + foot[1] * 3.3 + foot[2] * 1.7;
   for (let index = 0; index < count; index++) {
     const across = b.between(-0.5, 0.5);
-    const up = b.random() ** 1.25;
+    const up = gearPowRatio(b.random(), 5, 4);
     const cover = noise3(across * 2.4 + seed, up * 2.8, seed, 7) + Math.abs(across) * 0.25 - up * 0.2;
     if (cover < 0.46) continue;
     const at: V3 = [foot[0] + across * width, foot[1] + up * height, foot[2] + b.between(0.02, 0.1)];
@@ -370,7 +371,7 @@ export function steppingStones(b: Builder, points: readonly [number, number][], 
   for (let leg = 0; leg < points.length - 1; leg++) {
     const from = points[leg]!;
     const to = points[leg + 1]!;
-    const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const length = gearHypot(to[0] - from[0], to[1] - from[1]);
     const stones = Math.max(1, Math.round(length / (width * 0.82)));
     for (let index = 0; index < stones; index++) {
       const t = (index + 0.5) / stones;

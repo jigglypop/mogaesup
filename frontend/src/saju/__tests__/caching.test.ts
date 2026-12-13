@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { DataTexture } from 'three';
 
 import { Builder, materialFor, mergeBuilds } from '../scene/build';
 import { keepEstate, keptBuild, keptEstate } from '../scene/kept';
@@ -67,8 +66,8 @@ describe('타일 칠하기', () => {
   it('표면의 무늬와 결은 받은 그대로 텍스처에 들어간다', () => {
     const maps = surfaceMaps('brick');
     const painted = paintSurface('brick');
-    expect((maps.map as DataTexture).image.data).toEqual(painted.colors);
-    expect((maps.normalMap as DataTexture).image.data).toEqual(painted.normals);
+    expect(maps.map.image?.data).toEqual(painted.colors);
+    expect(maps.normalMap.image?.data).toEqual(painted.normals);
     expect(painted.colors).toHaveLength(TILE * TILE * 4);
     expect(surfaceMaps('brick')).toBe(maps);
   });

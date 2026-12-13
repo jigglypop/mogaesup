@@ -1,3 +1,4 @@
+import { gearCos, gearExp, gearHypot, gearSin, gearTan } from 'thousand/gear';
 import type { Camera } from 'three';
 
 import { ISLANDS, type IslandKind } from './terrain';
@@ -42,7 +43,7 @@ const SIDE_MARGIN = 0.6;
  * metres: seen from the side it counts in full, from overhead not at all. A neighbour's island seen from the untouched
  * camera then reaches seven metres up and down the picture from the middle of the view.
  */
-const STANDING = (7 - ISLANDS.neighbour.reach * Math.sin(ELEVATION)) / Math.cos(ELEVATION);
+const STANDING = (7 - ISLANDS.neighbour.reach * gearSin(ELEVATION)) / gearCos(ELEVATION);
 /** The view's middle is this far above the island's ground, between the treetops and the rock below. */
 const EYE_HEIGHT = 1.5;
 
@@ -54,24 +55,24 @@ function reachOf({ x, z, kind, reach }: Spot): number {
 /** How far an island that reaches `reach` metres spreads across the picture from its middle, to either side. */
 const halfWidthOf = (reach: number) => reach + SIDE_MARGIN;
 /** How far it spreads up and down the picture from the middle of the view, seen from `tilt` above the ground. */
-const halfHeightOf = (reach: number, tilt: number) => reach * Math.sin(tilt) + STANDING * Math.cos(tilt);
+const halfHeightOf = (reach: number, tilt: number) => reach * gearSin(tilt) + STANDING * gearCos(tilt);
 
 /**
  * Where a spot on the ground falls on screen, in metres right and up of the world's origin, seen from the untouched
  * camera's side and `tilt` above the ground.
  */
 export function onScreen({ x, z }: Spot, tilt = ELEVATION): { right: number; up: number } {
-  const across = x * Math.cos(AZIMUTH) - z * Math.sin(AZIMUTH);
-  const away = x * Math.sin(AZIMUTH) + z * Math.cos(AZIMUTH);
-  return { right: across, up: -away * Math.sin(tilt) };
+  const across = x * gearCos(AZIMUTH) - z * gearSin(AZIMUTH);
+  const away = x * gearSin(AZIMUTH) + z * gearCos(AZIMUTH);
+  return { right: across, up: -away * gearSin(tilt) };
 }
 
 /** The spot on the ground that falls at `right` and `up` on screen: {@link onScreen} the other way. */
 function onGround({ right, up }: { right: number; up: number }): Spot {
-  const away = -up / Math.sin(ELEVATION);
+  const away = -up / gearSin(ELEVATION);
   // A whole number of metres comes back as one, not a hair off it (and nothing as 0, not -0).
   const whole = (value: number) => Math.round(value * 1e9) / 1e9 + 0;
-  return { x: whole(right * Math.cos(AZIMUTH) + away * Math.sin(AZIMUTH)), z: whole(away * Math.cos(AZIMUTH) - right * Math.sin(AZIMUTH)) };
+  return { x: whole(right * gearCos(AZIMUTH) + away * gearSin(AZIMUTH)), z: whole(away * gearCos(AZIMUTH) - right * gearSin(AZIMUTH)) };
 }
 
 /**
@@ -91,15 +92,15 @@ export function frameOf(homes: readonly Spot[]): Frame {
   const centre = { right: (Math.min(...rights) + Math.max(...rights)) / 2, up: (Math.min(...ups) + Math.max(...ups)) / 2 };
   const middle = homes.length === 1 ? homes[0]! : onGround(centre);
   // However the camera turns, an island reaches no further from the middle than its own middle's distance and its reach.
-  const apart = homes.map((home) => Math.hypot(home.x - middle.x, home.z - middle.z));
+  const apart = homes.map((home) => gearHypot(home.x - middle.x, home.z - middle.z));
   const farthest = Math.max(...apart);
   const reach = Math.max(...homes.map((home, index) => reachOf(home) - (farthest - apart[index]!)));
   const across = (Math.max(...rights) - Math.min(...rights)) / 2;
-  const away = (Math.max(...ups) - Math.min(...ups)) / 2 / Math.sin(ELEVATION);
+  const away = (Math.max(...ups) - Math.min(...ups)) / 2 / gearSin(ELEVATION);
   return {
     target: [middle.x, EYE_HEIGHT, middle.z],
     halfWidth: across + halfWidthOf(reach),
-    halfHeight: away * Math.sin(ELEVATION) + halfHeightOf(reach, ELEVATION),
+    halfHeight: away * gearSin(ELEVATION) + halfHeightOf(reach, ELEVATION),
     across,
     away,
     reach,
@@ -112,11 +113,11 @@ export function frameOf(homes: readonly Spot[]): Frame {
  * runs partly away from the camera, and the other way about, and what runs away from it is foreshortened by the tilt.
  */
 export function turnedExtent(frame: Pick<Frame, 'across' | 'away' | 'reach'>, turn: number, tilt = ELEVATION): Pick<Frame, 'halfWidth' | 'halfHeight'> {
-  const cos = Math.abs(Math.cos(turn));
-  const sin = Math.abs(Math.sin(turn));
+  const cos = Math.abs(gearCos(turn));
+  const sin = Math.abs(gearSin(turn));
   return {
     halfWidth: halfWidthOf(frame.reach) + frame.across * cos + frame.away * sin,
-    halfHeight: halfHeightOf(frame.reach, tilt) + (frame.across * sin + frame.away * cos) * Math.sin(tilt),
+    halfHeight: halfHeightOf(frame.reach, tilt) + (frame.across * sin + frame.away * cos) * gearSin(tilt),
   };
 }
 
@@ -166,7 +167,7 @@ export function wheelZoom(pixels: number, pinch: boolean): number {
   // One event zooms a notch and a half at most: a wheel spun hard, or a mouse that sends a page's worth at once, would
   // otherwise jump the picture several times closer in a single step.
   const most = pinch ? notch : notch * 1.5;
-  return Math.exp(Math.min(most, Math.max(-most, -pixels * (pinch ? WHEEL_PINCH : WHEEL_ZOOM))));
+  return gearExp(Math.min(most, Math.max(-most, -pixels * (pinch ? WHEEL_PINCH : WHEEL_ZOOM))));
 }
 
 /** How many pixels a metre takes for `frame` to fit a view `width` by `height` pixels. */
@@ -182,8 +183,8 @@ export function zoomOf(frame: Pick<Frame, 'halfWidth' | 'halfHeight'>, width: nu
 export function dragShift(right: number, down: number, zoom: number, azimuth: number, tilt: number): Spot {
   const across = -right / zoom;
   // A metre of ground away from the camera rises on screen by the sine of the tilt.
-  const away = down / zoom / Math.sin(tilt);
-  return { x: across * Math.cos(azimuth) - away * Math.sin(azimuth), z: -across * Math.sin(azimuth) - away * Math.cos(azimuth) };
+  const away = down / zoom / gearSin(tilt);
+  return { x: across * gearCos(azimuth) - away * gearSin(azimuth), z: -across * gearSin(azimuth) - away * gearCos(azimuth) };
 }
 
 /**
@@ -205,7 +206,7 @@ const CAMERA_BEYOND = 280;
  * the point the water is.
  */
 export function waterDepth(up: number, drop: number, tilt = ELEVATION): number {
-  return up / Math.tan(tilt) + drop / Math.sin(tilt);
+  return up / gearTan(tilt) + drop / gearSin(tilt);
 }
 
 /**
@@ -234,7 +235,7 @@ export function cameraRange(height: number, shift: number, zoom: number, drop: n
  */
 export function stand(camera: Camera, target: readonly [number, number, number], azimuth: number, distance: number, tilt = ELEVATION): void {
   const [x, y, z] = target;
-  camera.position.set(x + Math.cos(tilt) * Math.sin(azimuth) * distance, y + Math.sin(tilt) * distance, z + Math.cos(tilt) * Math.cos(azimuth) * distance);
+  camera.position.set(x + gearCos(tilt) * gearSin(azimuth) * distance, y + gearSin(tilt) * distance, z + gearCos(tilt) * gearCos(azimuth) * distance);
   camera.lookAt(x, y, z);
   camera.updateMatrixWorld();
 }

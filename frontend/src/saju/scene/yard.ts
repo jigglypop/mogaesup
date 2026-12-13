@@ -1,3 +1,4 @@
+import { gearCos, gearSin } from 'thousand/gear';
 import type { Element } from '../elements';
 import type { YardSymbol } from '../profile';
 import { jar } from './arch';
@@ -32,7 +33,7 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
     }
     for (let rung = 0; rung < 9; rung++) {
       const angle = (rung / 8) * Math.PI;
-      b.box([0.03, 0.03, 0.44], [-Math.cos(angle) * 0.55, 1.25 + Math.sin(angle) * 0.55, 0], white, WOOD);
+      b.box([0.03, 0.03, 0.44], [-gearCos(angle) * 0.55, 1.25 + gearSin(angle) * 0.55, 0], white, WOOD);
     }
     for (const x of [-0.55, 0.55]) for (const y of [0.3, 0.62, 0.94]) b.box([0.03, 0.03, 0.44], [x, y, 0], white, WOOD);
     const pinks: Palette = ['#f7a8c4', '#fbd0de', '#e87aa4', '#fff0f4'];
@@ -42,15 +43,15 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
       let y: number;
       if (along < 1.25) [x, y] = [-0.55, along];
       else if (along < 2.5) [x, y] = [0.55, along - 1.25];
-      else [x, y] = [-Math.cos((along - 2.5) / 0.55) * 0.55, 1.25 + Math.sin((along - 2.5) / 0.55) * 0.55];
+      else [x, y] = [-gearCos((along - 2.5) / 0.55) * 0.55, 1.25 + gearSin((along - 2.5) / 0.55) * 0.55];
       const at: V3 = [x + b.between(-0.1, 0.1), y + b.between(-0.05, 0.08), b.between(-0.27, 0.27)];
       b.sprig('leaf', at, b.between(0.17, 0.26), b.pick(GREENS), [x * 0.8, 0.6, at[2] * 2], b.between(0, TAU), [x, 0.5, at[2] * 2], b.between(0.78, 1.05));
       if (spray % 3 === 0) b.sprig('bloom', [at[0] * 1.06, at[1] + 0.03, at[2] * 1.15], b.between(0.09, 0.14), b.pick(pinks), [x * 0.6, 0.6, at[2] * 3], b.between(0, TAU));
     }
     for (let hung = 0; hung < 11; hung++) {
       const angle = b.between(0.25, Math.PI - 0.25);
-      const x = -Math.cos(angle) * 0.5;
-      const top = 1.25 + Math.sin(angle) * 0.5;
+      const x = -gearCos(angle) * 0.5;
+      const top = 1.25 + gearSin(angle) * 0.5;
       const z = b.between(-0.18, 0.18);
       for (let bead = 0; bead < 5; bead++) b.sprig('puff', [x, top - 0.06 - bead * 0.055, z], 0.075 - bead * 0.009, b.pick(['#b79cf0', '#c9b2f7', '#9f84e0']));
     }
@@ -69,7 +70,7 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
       b.limb([[x, 0, z], [x + 0.02, tall * 0.6, z + 0.01], [x - 0.03, tall, z + 0.08]], [0.022, 0.018, 0.014], '#5f8a3c', { rough: 0.8, sides: 6 });
       for (let pair = 0; pair < 5; pair++) {
         const turn = pair * 2.4;
-        b.sprig('leaf', [x + Math.cos(turn) * 0.08, tall * (0.2 + pair * 0.14), z + Math.sin(turn) * 0.08], 0.36, b.pick(GREENS), [Math.cos(turn), 0.25, Math.sin(turn)], turn, [0, 1, 0], 0.92);
+        b.sprig('leaf', [x + gearCos(turn) * 0.08, tall * (0.2 + pair * 0.14), z + gearSin(turn) * 0.08], 0.36, b.pick(GREENS), [gearCos(turn), 0.25, gearSin(turn)], turn, [0, 1, 0], 0.92);
       }
       const face: V3 = [-0.42, 0.5, 0.76];
       b.sprig('bloom', [x - 0.03, tall, z + 0.1], b.between(0.36, 0.46), b.pick(['#ffc21f', '#ffb30f', '#ffd040']), face, stalk);
@@ -80,7 +81,7 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
     b.cyl(0.2, 0.035, [0.85, 2.36, -0.15], '#f2c55c', { ...gold, sides: 24 }, [QUARTER, 0, 0]);
     for (let ray = 0; ray < 12; ray++) {
       const angle = (ray / 12) * TAU;
-      b.box([0.035, ray % 2 ? 0.1 : 0.15, 0.02], [0.85 + Math.cos(angle) * 0.29, 2.36 + Math.sin(angle) * 0.29, -0.15], '#f2c55c', gold, [0, 0, angle - QUARTER]);
+      b.box([0.035, ray % 2 ? 0.1 : 0.15, 0.02], [0.85 + gearCos(angle) * 0.29, 2.36 + gearSin(angle) * 0.29, -0.15], '#f2c55c', gold, [0, 0, angle - QUARTER]);
     }
     b.lamp([0.85, 2.36, 0.1], '#ffd27a', 1.1, 3.2);
   },
@@ -106,7 +107,7 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
     for (let moss = 0; moss < 46; moss++) {
       const angle = b.between(0, TAU);
       const away = b.between(0.1, 0.75);
-      b.sprig('leaf', [Math.cos(angle) * away, 0.55 + b.between(0, 0.85) * (1 - away), Math.sin(angle) * away + 0.2], 0.15, b.pick(['#5a8a45', '#6b9a50', '#4c7a3c']), [Math.cos(angle) * 0.4, 1, Math.sin(angle) * 0.4], b.between(0, TAU), [0, 1, 0], 0.9);
+      b.sprig('leaf', [gearCos(angle) * away, 0.55 + b.between(0, 0.85) * (1 - away), gearSin(angle) * away + 0.2], 0.15, b.pick(['#5a8a45', '#6b9a50', '#4c7a3c']), [gearCos(angle) * 0.4, 1, gearSin(angle) * 0.4], b.between(0, TAU), [0, 1, 0], 0.9);
     }
     pine(b, [0.68, 0.95, 0.22], { height: 1.35, spread: 1.05, needles: ['#3f6b4a', '#4a7a55', '#335c40'] });
     pine(b, [-0.75, 0.5, 0.45], { height: 0.9, spread: 0.7, needles: ['#3f6b4a', '#4a7a55', '#335c40'] });
@@ -120,7 +121,7 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
         const x = -0.72 + plant * 0.29;
         if (row === 0) {
           b.sprig('puff', [x, 0.2, z], [0.2, 0.15, 0.2], '#b5d68a');
-          for (let leaf = 0; leaf < 3; leaf++) b.sprig('leaf', [x, 0.14, z], 0.3, b.pick(['#8fbf6a', '#7aae5c']), [Math.cos(leaf * 2.1) * 0.6, 0.6, Math.sin(leaf * 2.1) * 0.6], leaf * 2, [0, 1, 0]);
+          for (let leaf = 0; leaf < 3; leaf++) b.sprig('leaf', [x, 0.14, z], 0.3, b.pick(['#8fbf6a', '#7aae5c']), [gearCos(leaf * 2.1) * 0.6, 0.6, gearSin(leaf * 2.1) * 0.6], leaf * 2, [0, 1, 0]);
         } else if (row === 1) {
           b.sprig('leaf', [x, 0.22, z], [0.26, 0.34, 0.26], b.pick(GREENS), [0, 1, 0], plant, [0, 1, 0]);
           for (let pod = 0; pod < 3; pod++) b.sprig('puff', [x + b.between(-0.07, 0.07), 0.2 + b.between(0, 0.1), z + b.between(-0.07, 0.07)], [0.035, 0.1, 0.035], '#d6362a');
@@ -160,7 +161,7 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
     b.ring(0.08, 0.016, [0.4, 0.02, 0.42], '#6b6f7a', { ...IRON, arc: Math.PI * 1.25 }, [QUARTER, 0, 0.4]);
     for (let stone = 0; stone < 8; stone++) {
       const angle = (stone / 8) * TAU;
-      rock(b, [-0.75 + Math.cos(angle) * 0.24, 0, -0.4 + Math.sin(angle) * 0.24], 0.16, b.pick(['#7d7870', '#8f8a80']), 0.8);
+      rock(b, [-0.75 + gearCos(angle) * 0.24, 0, -0.4 + gearSin(angle) * 0.24], 0.16, b.pick(['#7d7870', '#8f8a80']), 0.8);
     }
     for (let coal = 0; coal < 5; coal++) b.ball(0.05, [-0.75 + b.between(-0.1, 0.1), 0.1, -0.4 + b.between(-0.1, 0.1)], '#ff8a3d', { glow: '#ff5a1f', power: 3.2, detail: 6 });
     b.life({ kind: 'fire', at: [-0.75, 0.12, -0.4], scale: 0.34 });
@@ -212,7 +213,7 @@ const SYMBOLS: Record<YardSymbol, (b: Builder) => void> = {
     b.life({ kind: 'mist', at: [0, 0.45, 0.1], reach: 1.0 });
     for (const [x, z, size] of [[0.6, 0.35, 0.3], [-0.45, 0.5, 0.24], [0.1, 0.62, 0.2], [0.7, -0.3, 0.22]] as const) rock(b, [x, 0, z], size, b.pick(['#5f646b', '#6d7279', '#555a61']), 0.6);
     bush(b, [0.85, 0, 0.05], 0.36, GREENS, { colors: ['#7f9cf0', '#9aa8f5', '#b79cf0', '#6f8ae0'], count: 9, kind: 'puff', size: 0.16 });
-    for (let fern = 0; fern < 9; fern++) b.sprig('frond', [-0.5, 0.02, 0.55], b.between(0.36, 0.5), b.pick(GREENS), [Math.cos(fern * 0.7) * 0.7, 0.6, Math.sin(fern * 0.7) * 0.7], fern, [0, 1, 0]);
+    for (let fern = 0; fern < 9; fern++) b.sprig('frond', [-0.5, 0.02, 0.55], b.between(0.36, 0.5), b.pick(GREENS), [gearCos(fern * 0.7) * 0.7, 0.6, gearSin(fern * 0.7) * 0.7], fern, [0, 1, 0]);
     b.sprig('puff', [0.3, 0.33, 0.28], [0.11, 0.07, 0.13], '#5f9a45');
   },
 };
@@ -232,7 +233,7 @@ const KEEPSAKES: Record<Element, (b: Builder) => void> = {
   },
   /** 화: a 화로, its coals alight. */
   fire: (b) => {
-    for (const turn of [0, 2.1, 4.2]) b.box([0.04, 0.3, 0.04], [Math.cos(turn) * 0.2, 0.14, Math.sin(turn) * 0.2], '#34363d', IRON, [Math.sin(turn) * 0.25, 0, -Math.cos(turn) * 0.25]);
+    for (const turn of [0, 2.1, 4.2]) b.box([0.04, 0.3, 0.04], [gearCos(turn) * 0.2, 0.14, gearSin(turn) * 0.2], '#34363d', IRON, [gearSin(turn) * 0.25, 0, -gearCos(turn) * 0.25]);
     b.cyl(0.2, 0.2, [0, 0.36, 0], '#3f424a', { ...IRON, top: 0.31, sides: 18 });
     b.ring(0.31, 0.016, [0, 0.46, 0], '#55585f', IRON, [QUARTER, 0, 0]);
     for (let coal = 0; coal < 7; coal++) b.ball(0.055, [b.between(-0.15, 0.15), 0.45, b.between(-0.15, 0.15)], '#ff8a3d', { glow: '#ff5a1f', power: 3.4, detail: 6 });

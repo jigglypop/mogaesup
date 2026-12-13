@@ -214,6 +214,18 @@ describe('주인이 옮긴 크리스마스 트리', () => {
     }
   });
 
+  it('트리 위치가 달라도 해안 표본은 공유하고 배치는 따로 만든다', () => {
+    const original = estateHomeOf(reading);
+    for (const point of [[8, 8], [-8, 8], [12, 4], [-12, 4], [8, -8], [-8, -8]] as const) {
+      const moved = estateHomeOf(reading, undefined, undefined, [point[0], point[1]]);
+      if (moved === original) continue;
+      expect(moved.coast).toBe(original.coast);
+      expect(moved.placements).not.toBe(original.placements);
+      return;
+    }
+    throw new Error('No valid tree position in fixture');
+  });
+
   it('빈 땅으로 옮기면 거기 서고, 둘레에 심고 놓인 것들이 자리를 내준다', () => {
     const stood: [number, number][] = [];
     for (let x = -24; x <= 24; x += 4) {

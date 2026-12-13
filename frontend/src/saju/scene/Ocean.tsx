@@ -85,7 +85,7 @@ function lightOf(mood: Mood): SurfaceLight {
 }
 
 /** The water itself (see lightOf), as light's own red, green and blue. */
-const WATER = { deep: [0.0042, 0.04, 0.09], scatter: [0.014, 0.085, 0.1], absorb: [2.5, 0.5, 0.27] } as const;
+import { WATER } from './ocean/villageShore';
 /**
  * The bed's disc against the surface's: as much wider, and laid about the point seen at the picture's middle this many
  * metres under the water (what lies deeper is seen further off).

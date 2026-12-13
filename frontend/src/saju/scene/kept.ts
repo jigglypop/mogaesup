@@ -1,4 +1,5 @@
-import { BufferAttribute, BufferGeometry } from 'three';
+import { BufferAttribute } from 'thousand/three';
+import { BuiltGeometry } from './build';
 
 import type { Build } from './build';
 import { fromShelf, shelving, toShelf } from './shelf';
@@ -21,8 +22,8 @@ const KEEP_READINGS = 4;
 const kept = new Map<string, Build>();
 const readings = new Map<object, Map<string, Build>>();
 
-function copy(geometry: BufferGeometry): BufferGeometry {
-  const own = new BufferGeometry();
+function copy(geometry: BuiltGeometry): BuiltGeometry {
+  const own = new BuiltGeometry();
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
     own.setAttribute(name, new BufferAttribute(attribute.array, attribute.itemSize, attribute.normalized));
   }

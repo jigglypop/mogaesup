@@ -1,9 +1,10 @@
-import { Color } from 'three';
+import { gearAtan2, gearCos, gearCosQ30, gearHypot, gearPowRatio, gearSin, gearSinQ30 } from 'thousand/gear';
+import { Color } from 'thousand/three';
 
 import type { Element } from '../elements';
 import { boat, jetty, lantern, pot } from './arch';
 import { Builder, type Build, type Finish, type V3 } from './build';
-import { WATER_LEVEL } from './mood';
+import { WATER_LEVEL } from './waterLevel';
 import { hash, noise2 } from './noise';
 import { bush, flowerBed, lilies, pine, rock, steppingStones, toned, type Palette } from './plants';
 import { dressShore, ground, Site, type GroundLook, type IslandShape } from './terrain';
@@ -47,7 +48,7 @@ const LANDING: V3 = [-2.75, 0.03, 0.25];
 const JETTY = 1.7;
 
 /** The way the wind blows over the lake, east and a little north: the way the homes' smoke drifts. */
-const BLOW = Math.hypot(0.85, 0.5);
+const BLOW = gearHypot(0.85, 0.5);
 const WIND: readonly [number, number] = [0.85 / BLOW, -0.5 / BLOW];
 /** The side of the flying cloth the camera sees, from its place in the south-east. */
 const FACE: readonly [number, number] = [-WIND[1], WIND[0]];
@@ -56,21 +57,21 @@ const FACE: readonly [number, number] = [-WIND[1], WIND[0]];
 const POST_REACH = 2.72;
 const POST_TOP = 1.05;
 /** The first post's bearing: the cloth flies down the wind midway between two of the five lines, clear of both. */
-const FIRST_POST = Math.atan2(WIND[1], WIND[0]) + TAU / 10;
+const FIRST_POST = gearAtan2(WIND[1], WIND[0]) + TAU / 10;
 /** The tops of the posts round the shore, five as the elements are, where the lines of pennants come down. */
 export const POSTS: readonly V3[] = Array.from({ length: 5 }, (_, index): V3 => {
   const angle = FIRST_POST + (index / 5) * TAU;
-  return [Math.cos(angle) * POST_REACH, POST_TOP, Math.sin(angle) * POST_REACH];
+  return [gearCos(angle) * POST_REACH, POST_TOP, gearSin(angle) * POST_REACH];
 });
 
 /** The flag's island: a round shore where a home's is a rounded square. Its bank and bed fall as a home's do. */
 class Islet extends Site {
   override shore(x: number, z: number): number {
-    const angle = Math.atan2(z, x);
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
+    const angle = gearAtan2(z, x);
+    const cos = gearCos(angle);
+    const sin = gearSin(angle);
     const wander = (noise2(cos * 1.9 + this.seed * 3.7, sin * 1.9 + this.seed) - 0.5) * 0.5 + (noise2(cos * 5 + this.seed, sin * 5 - this.seed) - 0.5) * 0.2;
-    return SHORE + wander - Math.hypot(x, z);
+    return SHORE + wander - gearHypot(x, z);
   }
 }
 
@@ -83,7 +84,7 @@ function court(b: Builder): void {
   const kerbs = 30;
   for (let kerb = 0; kerb < kerbs; kerb++) {
     const angle = (kerb / kerbs) * TAU;
-    b.box([0.33, 0.1, 0.15], [Math.cos(angle) * COURT, 0.045, Math.sin(angle) * COURT], b.pick(STONES), { ...STONE, vary: 0.05 }, -angle - QUARTER);
+    b.box([0.33, 0.1, 0.15], [gearCos(angle) * COURT, 0.045, gearSin(angle) * COURT], b.pick(STONES), { ...STONE, vary: 0.05 }, -angle - QUARTER);
   }
   for (const [step, radius] of STEPS.entries()) b.cyl(radius, RISE, [0, RISE * (step + 0.5), 0], STONES[step % STONES.length]!, { ...STONE, sides: 40 });
 }
@@ -120,14 +121,14 @@ function mast(b: Builder): void {
   // The halyard, down the mast's lee side to its cleat.
   const out = 0.1;
   b.limb([[WIND[0] * 0.07, HEAD[1] - 0.12, WIND[1] * 0.07], [WIND[0] * out, 3.6, WIND[1] * out], [WIND[0] * out, 1.75, WIND[1] * out]], [0.007], '#e9dcc0', { sides: 4, shadowless: true });
-  b.box([0.05, 0.035, 0.14], [WIND[0] * out, 1.72, WIND[1] * out], '#7d6032', BRONZE, Math.atan2(-WIND[1], WIND[0]) + QUARTER);
+  b.box([0.05, 0.035, 0.14], [WIND[0] * out, 1.72, WIND[1] * out], '#7d6032', BRONZE, gearAtan2(-WIND[1], WIND[0]) + QUARTER);
 }
 
 /** The posts the lines come down to, a paper lantern hung from each. */
 function posts(b: Builder, site: Site): void {
   for (const [x, top, z] of POSTS) {
     const foot = site.height(x, z) - 0.25;
-    const turn = Math.atan2(-z, x);
+    const turn = gearAtan2(-z, x);
     b.cyl(0.05, top - foot, [x, (top + foot) / 2, z], '#6b4a35', { top: 0.04, sides: 8, surface: 'wood', rough: 0.8 });
     b.ball(0.055, [x, top + 0.03, z], '#c79a4a', { ...BRONZE, detail: 8 });
     // The lantern hangs inside the line, off a short arm.
@@ -151,7 +152,7 @@ export function buildFlagIsland(lush = true): Build {
   const between = (gap: number) => FIRST_POST + (gap + 0.5) * (TAU / 5);
   ground(b, site, LOOK);
   // A small pine at the back, between two posts. It is planted first, so it grows the same whatever else is added.
-  const pineAt: V3 = [Math.cos(between(3)) * 2.45, 0, Math.sin(between(3)) * 2.45];
+  const pineAt: V3 = [gearCos(between(3)) * 2.45, 0, gearSin(between(3)) * 2.45];
   pine(b, pineAt, { height: 2.5, spread: 1.6, needles: ['#3f6b4a', '#4a7a55', '#335c40', '#5a8a62'] });
   court(b);
   mast(b);
@@ -163,7 +164,7 @@ export function buildFlagIsland(lush = true): Build {
   b.life({ kind: 'ripples', at: [LANDING[0] - JETTY + 0.3, WATER_LEVEL, LANDING[2] + 1.3], reach: 0.8 });
   steppingStones(b, [[LANDING[0] + 0.1, LANDING[2]], [-COURT - 0.05, LANDING[2] - 0.08]], 0.44, STONES);
   // On the court: a stone lantern to either side of the dais as the camera sees it, and flowers in pots where the path comes in.
-  for (const bearing of [Math.PI / 4 - 0.66, Math.PI / 4 + 0.66]) lantern(b, [Math.cos(bearing) * 1.46, 0.03, Math.sin(bearing) * 1.46], { kind: 'stone', light: '#ffe2b0' });
+  for (const bearing of [Math.PI / 4 - 0.66, Math.PI / 4 + 0.66]) lantern(b, [gearCos(bearing) * 1.46, 0.03, gearSin(bearing) * 1.46], { kind: 'stone', light: '#ffe2b0' });
   pot(b, [-1.42, 0.03, LANDING[2] + 0.62], 1, GREENS, ['#ff8fa3', '#ffffff', '#ffd9d9']);
   pot(b, [-1.42, 0.03, LANDING[2] - 0.62], 1, GREENS, ['#ffd95a', '#fff0a0', '#ffffff']);
 
@@ -173,17 +174,17 @@ export function buildFlagIsland(lush = true): Build {
     [between(1), 2.45, 0.36, ['#ffffff', '#fbe9f0']],
     [between(4), 2.5, 0.38, ['#ffd95a', '#fff0a0']],
   ];
-  for (const [bearing, away, radius, blooms] of shrubs) bush(b, [Math.cos(bearing) * away, 0, Math.sin(bearing) * away], radius, GREENS, { colors: blooms, count: Math.round(radius * 34) });
+  for (const [bearing, away, radius, blooms] of shrubs) bush(b, [gearCos(bearing) * away, 0, gearSin(bearing) * away], radius, GREENS, { colors: blooms, count: Math.round(radius * 34) });
   const planted = (x: number, z: number) =>
-    Math.hypot(x - pineAt[0], z - pineAt[2]) < 0.3 || shrubs.some(([bearing, away, radius]) => Math.hypot(x - Math.cos(bearing) * away, z - Math.sin(bearing) * away) < radius + 0.1);
+    gearHypot(x - pineAt[0], z - pineAt[2]) < 0.3 || shrubs.some(([bearing, away, radius]) => gearHypot(x - gearCos(bearing) * away, z - gearSin(bearing) * away) < radius + 0.1);
   const wreath = (x: number, z: number) => {
-    const away = Math.hypot(x, z);
+    const away = gearHypot(x, z);
     return away > COURT + 0.2 && away < COURT + 0.62 && !landing(x, z) && !planted(x, z) && site.shore(x, z) > 0.55;
   };
   flowerBed(b, [0, 0], [COURT + 0.62, COURT + 0.62], Math.round(360 * b.density), ['#ffffff', '#ffd95a', '#ff8fa3', '#c9a0ff', '#fff0a0'], { height: [0.14, 0.3], keep: wreath });
   for (const [x, z, size] of [[-1.45, -2.2, 0.5], [-2.8, -1.2, 0.34], [1.55, 2.3, 0.32]] as const) rock(b, [x, 0, z], size, b.pick(LOOK.rocks), 0.7);
   // Lilies afloat off the near shore.
-  for (const [bearing, count] of [[between(1) - 0.2, 6], [between(0) - 0.45, 4]] as const) lilies(b, [Math.cos(bearing) * 4.05, Math.sin(bearing) * 4.05], WATER_LEVEL, [0.5, 0.36], count);
+  for (const [bearing, count] of [[between(1) - 0.2, 6], [between(0) - 0.45, 4]] as const) lilies(b, [gearCos(bearing) * 4.05, gearSin(bearing) * 4.05], WATER_LEVEL, [0.5, 0.36], count);
   b.life({ kind: 'fireflies', at: [-1.2, 0.6, -1.9], reach: 1.2, count: 6 });
   b.life({ kind: 'fireflies', at: [1.7, 0.5, 1.6], reach: 1.1, count: 4 });
   b.life({ kind: 'butterfly', at: [1.5, 0.55, 1.75], color: '#fff3b0', phase: 0.8 });
@@ -209,7 +210,7 @@ function bendAt(u: number, v: number, time: number): number {
   // Slack toward the fly and along the foot, taut at the hoist and the head.
   const reach = (0.3 + 0.7 * u) * (1.25 - 0.25 * v);
   // Three trains of waves running from hoist to fly, their crests leaning: broad folds, the ripples over them, a flutter.
-  return reach * (0.6 * Math.sin(11.5 * u - 4.2 * time + 1.6 * v) + 0.32 * Math.sin(19 * u - 7.9 * time - 2.3 * v + 1.3) + 0.16 * Math.sin(31 * u - 13.5 * time + 1.1 * v + 4));
+  return reach * (0.6 * gearSinQ30(11.5 * u - 4.2 * time + 1.6 * v) + 0.32 * gearSinQ30(19 * u - 7.9 * time - 2.3 * v + 1.3) + 0.16 * gearSinQ30(31 * u - 13.5 * time + 1.1 * v + 4));
 }
 
 /**
@@ -221,8 +222,8 @@ export function fly(time: number, positions: Float32Array, normals: Float32Array
   const step = length / columns;
   const wide = columns + 1;
   // The wind veers a little and drops a little, slowly: the whole cloth swings about the mast and sinks with it.
-  const swing = 0.1 * Math.sin(time * 0.47) + 0.06 * Math.sin(time * 1.07 + 2.1);
-  const lull = 0.04 * Math.sin(time * 0.6 + 0.5);
+  const swing = 0.1 * gearSinQ30(time * 0.47) + 0.06 * gearSinQ30(time * 1.07 + 2.1);
+  const lull = 0.04 * gearSinQ30(time * 0.6 + 0.5);
   for (let row = 0; row <= rows; row++) {
     const v = row / rows;
     let x = WIND[0] * HOIST_OUT;
@@ -237,10 +238,10 @@ export function fly(time: number, positions: Float32Array, normals: Float32Array
       const bend = swing + bendAt(u, v, time);
       // Its own weight draws it down, more the farther from the mast.
       const droop = 0.1 + 0.26 * u + lull;
-      const flat = Math.cos(bend) * Math.cos(droop);
-      x += step * (flat * WIND[0] + Math.sin(bend) * FACE[0]);
-      y -= step * Math.cos(bend) * Math.sin(droop);
-      z += step * (flat * WIND[1] + Math.sin(bend) * FACE[1]);
+      const flat = gearCosQ30(bend) * gearCosQ30(droop);
+      x += step * (flat * WIND[0] + gearSinQ30(bend) * FACE[0]);
+      y -= step * gearCosQ30(bend) * gearSinQ30(droop);
+      z += step * (flat * WIND[1] + gearSinQ30(bend) * FACE[1]);
       at += 3;
       positions[at] = x;
       positions[at + 1] = y;
@@ -263,7 +264,7 @@ export function fly(time: number, positions: Float32Array, normals: Float32Array
       const nx = ay * uz - az * uy;
       const ny = az * ux - ax * uz;
       const nz = ax * uy - ay * ux;
-      const size = Math.hypot(nx, ny, nz) || 1;
+      const size = gearHypot(nx, ny, nz) || 1;
       normals[at] = nx / size;
       normals[at + 1] = ny / size;
       normals[at + 2] = nz / size;
@@ -356,7 +357,7 @@ const GLYPHS: Record<Element, { weight: number; strokes: readonly Stroke[] }> = 
 
 /** How thick the brush is `along` a stroke (0 its start, 1 its end), against the character's weight. */
 function brush(kind: Stroke[0], along: number): number {
-  if (kind === 'h') return 0.86 + 0.24 * Math.abs(along * 2 - 1) ** 1.5;
+  if (kind === 'h') return 0.86 + 0.24 * gearPowRatio(Math.abs(along * 2 - 1), 3, 2);
   if (kind === 'v') return 1.08 - 0.3 * along;
   if (kind === 'l') return 1.1 - 0.82 * along;
   if (kind === 'd') return 0.55 + 0.75 * along;
@@ -391,7 +392,7 @@ function inkAt(marks: readonly Mark[], x: number, y: number): number {
     const dx = bx - ax;
     const dy = by - ay;
     const along = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-    nearest = Math.min(nearest, Math.hypot(x - ax - dx * along, y - ay - dy * along) - (ra + (rb - ra) * along));
+    nearest = Math.min(nearest, gearHypot(x - ax - dx * along, y - ay - dy * along) - (ra + (rb - ra) * along));
   }
   return nearest;
 }
@@ -437,7 +438,7 @@ export function paintCloth(colors: ClothColors, element: Element | null): Uint8A
       color[1] = colors.field[1];
       color[2] = colors.field[2];
       mix(color, colors.band, inBand);
-      const away = Math.hypot(x - DISC.x, y - middle);
+      const away = gearHypot(x - DISC.x, y - middle);
       if (away < DISC.radius + texel * 2) {
         mix(color, colors.disc, cover(DISC.radius, away, texel));
         const gx = (x - DISC.x) / DISC.radius;
@@ -487,14 +488,14 @@ type Line = {
 
 const LINES: readonly Line[] = POSTS.map((post) => {
   const run: V3 = [post[0] - HEAD[0], post[1] - HEAD[1], post[2] - HEAD[2]];
-  const length = Math.hypot(run[0], run[1], run[2]);
+  const length = gearHypot(run[0], run[1], run[2]);
   const along: V3 = [run[0] / length, run[1] / length, run[2] / length];
   // Square off the line and as far downward as that allows: the way a pennant sewn along it hangs.
-  const fall = Math.hypot(along[1] * along[0], along[1] * along[1] - 1, along[1] * along[2]);
+  const fall = gearHypot(along[1] * along[0], along[1] * along[1] - 1, along[1] * along[2]);
   const down: V3 = [(along[1] * along[0]) / fall, (along[1] * along[1] - 1) / fall, (along[1] * along[2]) / fall];
   const across: V3 = [along[1] * down[2] - along[2] * down[1], along[2] * down[0] - along[0] * down[2], along[0] * down[1] - along[1] * down[0]];
   // How nearly the line runs out the way the wind blows: 1 straight down the wind, -1 straight up it.
-  const downwind = (run[0] * WIND[0] + run[2] * WIND[1]) / Math.hypot(run[0], run[2]);
+  const downwind = (run[0] * WIND[0] + run[2] * WIND[1]) / gearHypot(run[0], run[2]);
   // The cloth flies between the two lines that run out down the wind, and the wind swings their pennants in toward it:
   // those lines are dressed only from where they have come down past the cloth's foot. On the line that runs straight
   // up the wind nothing swings the pennants aside and the wind leans the line itself on the mast: there they begin a
@@ -512,7 +513,7 @@ const spot: V3 = [0, 0, 0];
 function lineAt(line: Line, index: number, t: number, time: number): void {
   const span = 4 * t * (1 - t);
   // The wind leans on the middle of the line, harder and softer by turns, and a shiver runs down it.
-  const push = span * (0.07 + 0.045 * Math.sin(time * 0.83 + index * 1.7) + 0.02 * Math.sin(time * 1.9 + t * 6 + index));
+  const push = span * (0.07 + 0.045 * gearSinQ30(time * 0.83 + index * 1.7) + 0.02 * gearSinQ30(time * 1.9 + t * 6 + index));
   const sag = SAG * span;
   spot[0] = HEAD[0] + (line.post[0] - HEAD[0]) * t + line.down[0] * sag + WIND[0] * push;
   spot[1] = HEAD[1] + (line.post[1] - HEAD[1]) * t + line.down[1] * sag;
@@ -555,16 +556,16 @@ export function flutter(time: number, positions: Float32Array, normals: Float32A
       const by = spot[1];
       const bz = spot[2];
       // Swung round its line to leeward as the wind takes it, and fluttering about that.
-      const swung = BLOWN * line.lee * (0.82 + 0.18 * Math.sin(time * 0.9 + index)) + 0.3 * Math.sin(time * 3.3 + phase) + 0.14 * Math.sin(time * 5.9 + phase * 1.7);
-      const cos = Math.cos(swung) * PENNANT.fall;
-      const sin = Math.sin(swung) * PENNANT.fall;
+      const swung = BLOWN * line.lee * (0.82 + 0.18 * gearSinQ30(time * 0.9 + index)) + 0.3 * gearSinQ30(time * 3.3 + phase) + 0.14 * gearSinQ30(time * 5.9 + phase * 1.7);
+      const cos = gearCosQ30(swung) * PENNANT.fall;
+      const sin = gearSinQ30(swung) * PENNANT.fall;
       const cx = (ax + bx) / 2 + down[0] * cos + across[0] * sin;
       const cy = (ay + by) / 2 + down[1] * cos + across[1] * sin;
       const cz = (az + bz) / 2 + down[2] * cos + across[2] * sin;
       const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
       const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
       const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-      const size = Math.hypot(nx, ny, nz) || 1;
+      const size = gearHypot(nx, ny, nz) || 1;
       positions[at] = ax;
       positions[at + 1] = ay;
       positions[at + 2] = az;
@@ -599,9 +600,9 @@ export function buntingShape(): Shape & { threads: Uint16Array } {
     for (let ring = 0; ring < ROPE.rings; ring++) {
       for (let side = 0; side < ROPE.sides; side++) {
         const angle = (side / ROPE.sides) * TAU;
-        normals[at] = line.down[0] * Math.cos(angle) + line.across[0] * Math.sin(angle);
-        normals[at + 1] = line.down[1] * Math.cos(angle) + line.across[1] * Math.sin(angle);
-        normals[at + 2] = line.down[2] * Math.cos(angle) + line.across[2] * Math.sin(angle);
+        normals[at] = line.down[0] * gearCosQ30(angle) + line.across[0] * gearSinQ30(angle);
+        normals[at + 1] = line.down[1] * gearCosQ30(angle) + line.across[1] * gearSinQ30(angle);
+        normals[at + 2] = line.down[2] * gearCosQ30(angle) + line.across[2] * gearSinQ30(angle);
         at += 3;
         if (ring === ROPE.rings - 1) continue;
         const a = (index * ROPE.rings + ring) * ROPE.sides + side;
@@ -647,7 +648,7 @@ export const HULL = {
    * hoist's) and its head, how far it reaches to either side of the wind's line, and the turn about the mast that
    * lays it along the wind.
    */
-  cloth: { length: CLOTH.length, foot: HOIST_TOP - CLOTH.height - 0.85, head: HOIST_TOP + 0.04, half: 0.75, turn: Math.atan2(-WIND[1], WIND[0]) },
+  cloth: { length: CLOTH.length, foot: HOIST_TOP - CLOTH.height - 0.85, head: HOIST_TOP + 0.04, half: 0.75, turn: gearAtan2(-WIND[1], WIND[0]) },
 } as const;
 
 /** How long an island raised in a village already on screen takes to come up out of the lake, in seconds. */

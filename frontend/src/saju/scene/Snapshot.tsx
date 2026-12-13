@@ -1,75 +1,115 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-
+import { CeOpticsWorldEngine } from 'thousand/eye';
 import type { Profile } from '../profile';
 import { PICTURE_SIZE } from '../snapshot';
-import { heightsOf } from '../tiles';
-import { DecorLayer, type IslandDecor } from './Decor';
-import { frameOf } from './frames';
-import { HomeEstate } from './HomeEstate';
-import { GroundContext } from './levels';
-import { createRenderer, Scene, SHADOWS, type StageIsland } from './Stage';
-import { HOME_BEACH } from './surfBeach';
-import { ISLANDS } from './terrain';
-import { PhotoAssets, useMood } from './works';
+import type { IslandDecor } from './Decor';
+import { buildMogaesupIslandScene, clearMogaesupSceneCaches } from './mogaesupWorldScene';
 
-/** Frames drawn, once the canvas is ready (see Stage's Ready), before the picture is taken: the shadows cast and the lake's mirror drawn. */
-const SETTLE_FRAMES = 3;
-const FRAME = frameOf([{ x: 0, z: 0, kind: 'home' }]);
-const ORIGIN = [0, 0, 0] as const;
-const ISLAND: readonly StageIsland[] = [{ x: 0, z: 0, ...ISLANDS.home, beach: HOME_BEACH }];
+/** Frames drawn before copying the island snapshot so TAA & auto-exposure settle cleanly. */
+const SETTLE_FRAMES = 4;
+let activeSnapshots = 0;
 
 /**
- * Copies what the canvas has just drawn into a picture of its own. A WebGPU canvas gives back what it drew only in the
- * task that drew it (a WebGL one without a kept buffer, likewise), so the copy is made there and then, after the
- * darkroom has developed the frame.
+ * Draws the island off-screen using the native 0-Float `CeOpticsWorldEngine` (zero Three.js / R3F)
+ * and hands back a square `PICTURE_SIZE × PICTURE_SIZE` snapshot once settled.
  */
-function Shutter({ ready, assets, onShot }: { ready: boolean; assets: { pending: number }; onShot: (canvas: HTMLCanvasElement) => void }) {
-  const canvas = useThree((state) => state.gl.domElement);
-  const frames = useRef(0);
-  useFrame(() => {
-    if (!ready || assets.pending > 0) {
-      frames.current = 0;
-      return;
-    }
-    frames.current += 1;
-    if (frames.current !== SETTLE_FRAMES) return;
-    const picture = document.createElement('canvas');
-    picture.width = canvas.width;
-    picture.height = canvas.height;
-    picture.getContext('2d')?.drawImage(canvas, 0, 0);
-    onShot(picture);
-  }, 2);
-  return null;
-}
+export function Snapshot({
+  profile,
+  decor,
+  onShot,
+}: {
+  profile: Profile;
+  decor: IslandDecor;
+  onShot: (canvas: HTMLCanvasElement) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const onShotRef = useRef(onShot);
+  onShotRef.current = onShot;
+  const frozenRef = useRef({ profile, decor });
 
-/**
- * Draws one home alone, held still, on a square canvas off the page, and hands over a picture of it once it is drawn.
- * Mounted only while a picture is being taken.
- */
-export function Snapshot({ profile, decor, onShot }: { profile: Profile; decor: IslandDecor; onShot: (canvas: HTMLCanvasElement) => void }) {
-  const [composition] = useState(() => ({ decor, profile }));
-  const [assets] = useState(() => ({ pending: 0 }));
-  const mood = useMood();
-  const [warm, setWarm] = useState(false);
-  const warmed = useCallback(() => setWarm(true), []);
-  const [ready, setReady] = useState(false);
-  const readied = useCallback(() => setReady(true), []);
-  const ground = useMemo(() => heightsOf(composition.decor.blocks), [composition]);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof navigator === 'undefined' || !('gpu' in navigator)) return undefined;
+    let alive = true;
+    let captured = false;
+
+    // The engine takes its backing dimensions from client size times DPR.
+    // A square print target does not need a full 3x display-sized render.
+    const side = Math.max(320, Math.round(PICTURE_SIZE / Math.max(1, window.devicePixelRatio || 1)));
+    canvas.style.width = canvas.style.height = side + 'px';
+    const { profile: snapProfile, decor: snapDecor } = frozenRef.current;
+    const built = buildMogaesupIslandScene({
+      homes: [{ id: 'snapshot', x: 0, z: 0, profile: snapProfile }],
+      bridges: [],
+      flag: null,
+      terrain: snapDecor.terrain,
+      tiles: snapDecor.tiles,
+      blocks: snapDecor.blocks,
+      decorItems: snapDecor.items,
+      decorFlags: snapDecor.flags,
+    });
+
+    // A report may keep this React subtree mounted while encoding the image.
+    // Release the GPU as soon as its pixels belong to the independent canvas.
+    let engine: CeOpticsWorldEngine | undefined;
+    const release = () => {
+      if (!alive) return;
+      alive = false;
+      try {
+        engine?.dispose();
+      } finally {
+        engine = undefined;
+        activeSnapshots--;
+        // Stage owns its shared compilation cache and its 300 ms eviction timer.
+        if (!activeSnapshots && !canvas.ownerDocument.querySelector('canvas[data-engine="thousand-eye-world"]')) {
+          clearMogaesupSceneCaches();
+        }
+      }
+    };
+    engine = new CeOpticsWorldEngine(canvas, (hud) => {
+      if (hud.error) queueMicrotask(release);
+    }, undefined, {
+      onDeviceLost: () => queueMicrotask(release),
+      islandMode: true,
+      externalInput: true,
+      sunElevDeg: built.scene.sunElevDeg ?? 48,
+      sunAzimDeg: built.scene.sunAzimDeg ?? 142,
+      manualExpQ12: built.scene.manualExpQ12 ?? 3450,
+      initialCustomScene: built.scene,
+      onFrame: (cam) => {
+        if (!alive || captured || cam.frameIndex < SETTLE_FRAMES) return;
+        captured = true;
+        // onFrame runs before encoding. The engine submits synchronously in
+        // this RAF, so copy in its microtask checkpoint before presentation.
+        queueMicrotask(() => {
+          if (!alive) return;
+          try {
+            const picture = canvas.ownerDocument.createElement('canvas');
+            picture.width = picture.height = PICTURE_SIZE;
+            const ctx = picture.getContext('2d');
+            if (!ctx) return;
+            ctx.drawImage(canvas, 0, 0, PICTURE_SIZE, PICTURE_SIZE);
+            onShotRef.current(picture);
+          } finally {
+            release();
+          }
+        });
+      },
+    });
+
+    activeSnapshots++;
+    return release;
+  }, []);
+
   return (
     <div className="mg-saju-snapshot" style={{ width: PICTURE_SIZE, height: PICTURE_SIZE }} aria-hidden="true">
-      <Canvas orthographic flat shadows={SHADOWS} dpr={1} frameloop={warm ? 'always' : 'never'} gl={createRenderer} camera={{ near: 1, far: 400, position: [60, 60, 60] }}>
-        <Scene frame={FRAME} snap islands={ISLAND} mood={mood} quality="low" still onWarm={warmed} onReady={readied}>
-          <GroundContext.Provider value={ground}>
-            <HomeEstate profile={composition.profile} origin={ORIGIN} terrain={composition.decor.terrain ?? 'default'} {...(composition.decor.tiles ? { tiles: composition.decor.tiles } : {})} {...(composition.decor.blocks ? { blocks: composition.decor.blocks } : {})} />
-            <PhotoAssets.Provider value={assets}>
-              <DecorLayer {...composition.decor} selectedId={null} />
-            </PhotoAssets.Provider>
-          </GroundContext.Provider>
-        </Scene>
-        <Shutter ready={ready} assets={assets} onShot={onShot} />
-      </Canvas>
+      <canvas
+        ref={canvasRef}
+        width={PICTURE_SIZE}
+        height={PICTURE_SIZE}
+        style={{ width: PICTURE_SIZE, height: PICTURE_SIZE, display: 'block' }}
+      />
     </div>
   );
 }

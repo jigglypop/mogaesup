@@ -1,0 +1,313 @@
+import { gearAtan2, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
+import {
+  UNIT_Q14,
+  buildMortonBlas,
+  buildPineTreeTris,
+  buildGrassTuftTris,
+  buildBoulderTris,
+  cpuTrisToFixedMesh,
+  type PackedMortonBlas,
+} from 'thousand/eye';
+
+import type { DecorItem, Terrain, TerrainBlock, TerrainCell } from '../../api/types';
+import type { BuiltSprigs } from './build';
+import { CARE_YARD, CHRISTMAS_REACH, type Estate, type Placement } from './estate/layout';
+import { EstateSite } from './estate/site';
+import { WATER_LEVEL } from './waterLevel';
+import { hash, noise2, rng } from './noise';
+import { WATER_ZONE } from './petIslandEnv';
+import { ISLANDS, shoreAt } from './terrain';
+
+export type HabitatForm = 'pine' | 'fir' | 'grass' | 'rock';
+export type HabitatInstance = {
+  form: HabitatForm;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  scale: number;
+};
+
+export function worldConifer(p: Placement): boolean {
+  return p.kind === 'tree' && (p.tree?.species === 'pine' || p.tree?.species === 'fir' || p.tree?.species === 'cypress');
+}
+
+// The pet's pond uses the same continuous bank and submerged bed as the stream.
+// Keep the caller's layout immutable because other renderers reuse its cached data.
+export function withWadingCove(estate: Estate): Estate {
+  const { x, z, radius } = WATER_ZONE;
+  const pond = { x, z, rx: radius, rz: radius };
+  return {
+    ...estate,
+    ponds: [...estate.ponds, pond],
+    placements: estate.placements.filter((p) => {
+      if (p.by !== 'estate' || !['tree', 'bush', 'wildflowers', 'ferns', 'rocks'].includes(p.kind)) return true;
+      return gearHypot(p.at[0] - x, p.at[1] - z) >= radius * 1.3;
+    }),
+  };
+}
+
+export function useWorldTrees(terrain: Terrain): boolean {
+  // Preserve the snowy firs and desert flora supplied by terrainPlant.
+  return terrain !== 'snow' && terrain !== 'desert';
+}
+
+const TAU = 2 * Math.PI;
+
+/** Retain the real garden's stone locations before decorative sprigs are
+ * thinned. Vary their sizes in broad groups with one local rock shelf per
+ * cove. Leave bridge approaches and ornamental pond stones alone. */
+export function neighbourBank(sprigs: readonly BuiltSprigs[]): HabitatInstance[] {
+  const result: HabitatInstance[] = [];
+  for (const { kind, count, matrices } of sprigs) {
+    if (kind !== 'rock' && kind !== 'pebble') continue;
+    for (let i = 0; i < count; i++) {
+      const offset = i * 16;
+      const x = matrices[offset + 12]!, y = matrices[offset + 13]!, z = matrices[offset + 14]!;
+      const a = gearAtan2(z, x);
+      const r = gearHypot(x, z);
+      if (Math.abs(r - shoreAt(ISLANDS.neighbour, a)) > 0.8 || y > 0.06) continue;
+      const yaw = gearAtan2(matrices[offset + 8]!, matrices[offset + 10]!);
+      const ledge = noise2(x * 0.25, z * 0.25, 5);
+      const scale = (kind === 'rock' ? 0.78 : 0.41) * (0.57 + ledge * 0.88);
+      const delta = a - Math.round(a * 8 / TAU) * TAU / 8;
+      if (r * Math.abs(gearSin(delta)) < 0.86 + scale) continue;
+      result.push({ form: 'rock', x, y: y - scale * 0.37, z, scale, yaw });
+    }
+  }
+  return result;
+}
+
+export function worldHabitat(
+  estate: Estate,
+  terrain: Terrain,
+  tiles: readonly TerrainCell[],
+  blocks: readonly TerrainBlock[],
+  items: readonly DecorItem[],
+): HabitatInstance[] {
+  const site = new EstateSite(estate);
+  const coast = estate.coast;
+  const habitat: HabitatInstance[] = [];
+  const reserved: [number, number, number][] = [
+    [...CARE_YARD, 1.3],
+    [WATER_ZONE.x, WATER_ZONE.z, WATER_ZONE.radius + 0.2],
+    [...estate.tree, CHRISTMAS_REACH],
+    [...estate.guardian.at, estate.guardian.reach],
+  ];
+  for (const slot of estate.decor) reserved.push([...slot.at, slot.reach]);
+  for (const item of items) reserved.push([item.x, item.z, Math.max(0.55, item.scale ?? 1)]);
+  for (const landing of estate.landings) reserved.push([...landing.foot, 1.6]);
+  for (const p of estate.placements) {
+    const timber = p.kind === 'tree' || p.kind === 'fruitTree';
+    reserved.push([...p.at, timber ? 0.22 : Math.max(p.reach, 0.24)]);
+    if (!p.tree || !useWorldTrees(terrain) || !worldConifer(p)) continue;
+    const [x, z] = p.at;
+    const pine = p.tree.species === 'pine';
+    habitat.push({
+      form: pine ? 'pine' : 'fir', x, y: site.height(x, z), z,
+      yaw: rng(p.seed)() * TAU, scale: p.tree.height / 4.36,
+    });
+  }
+
+  const painted = new Set<string>();
+  for (const c of tiles) painted.add(c.x + ',' + c.z);
+  for (const c of blocks) painted.add(c.x + ',' + c.z);
+  const { at: [hx, hz], footprint: foot } = estate.house;
+  function clear(x: number, z: number, r: number): boolean {
+    if (x >= hx - foot.left - r && x <= hx + foot.right + r &&
+        z >= hz - foot.back - r && z <= hz + foot.front + r) return false;
+    for (const b of estate.bare) {
+      if (((x - b.x) / (r + b.rx)) ** 2 + ((z - b.z) / (r + b.rz)) ** 2 <= 1) return false;
+    }
+    for (const [ox, oz, reach] of reserved) {
+      if ((x - ox) ** 2 + (z - oz) ** 2 <= (reach + r) ** 2) return false;
+    }
+    if (painted.size > 0) {
+      for (let i = Math.floor(x - r); i <= Math.floor(x + r); i++) {
+        for (let j = Math.floor(z - r); j <= Math.floor(z + r); j++) {
+          if (painted.has(i + ',' + j)) return false;
+        }
+      }
+    }
+    return site.path(x, z).share === 0 && site.path(x - r, z).share === 0 && site.path(x + r, z).share === 0 &&
+      site.path(x, z - r).share === 0 && site.path(x, z + r).share === 0;
+  }
+
+  // Follow the actual waterline and preserve the beach, docks and stream mouth.
+  const wet = rng(estate.seed ^ 0x79cad);
+  const arcs = Math.ceil(coast.farthest * TAU / 1.6);
+  // Eroded headlands extend the planted shore into the sea. Each rock is
+  // anchored to the sloping floor beneath it, including the submerged toe.
+  const ledge = rng(estate.seed ^ 0xd47af);
+  for (const { bearing, half, kind } of coast.features) {
+    if (kind !== 'point') continue;
+    const skew = ledge() - 0.5;
+    for (let i = 0; i < 11; i++) {
+      const t = i / 10;
+      const angle = bearing + (t * skew + (ledge() - 0.5) * (1.5 - t)) * half;
+      const scale = (1.85 - 0.62 * t) * (0.74 + 0.57 * ledge());
+      const [x, z] = coast.at(angle, 0.24 - t * 2.7);
+      const yaw = bearing + ledge() * 2;
+      if (!clear(x, z, scale)) continue;
+      habitat.push({ form: 'rock', x, y: site.height(x, z) - scale * 0.12, z, scale, yaw });
+    }
+  }
+  for (let i = 0; i < arcs; i++) {
+    const bearing = ((i + wet()) * TAU) / arcs;
+    const point = coast.share(bearing, 'point');
+    const patch = noise2(gearCos(bearing) * 8, gearSin(bearing) * 8, estate.seed);
+    if (patch + point * 0.52 < 0.40) continue;
+    const count = 3 + Math.floor(4 * patch + 2 * point);
+    const reach = 0.43 + (patch - 0.38) * 0.65 + 0.65 * point;
+    for (let n = 0; n < count; n++) {
+      const a = bearing + (n ? (wet() - 0.5) * 0.073 : 0);
+      if (coast.share(a, 'beach') > 0 || coast.share(a, 'mouth') > 0 || coast.share(a, 'harbour') > 0) continue;
+      const scale = reach * (n === 0 ? 1 : 0.26 + wet() * 0.45);
+      const back = n === 0 ? 0.06 : 0.62 - wet() * 1.12;
+      const [x, z] = coast.at(a, back);
+      const y = site.height(x, z);
+      if (y + scale < WATER_LEVEL - 0.25 || !clear(x, z, scale)) continue;
+      habitat.push({ form: 'rock', x, y: y - 0.13 * scale, z, scale, yaw: a + (wet() - 0.5) * 1.6 });
+    }
+  }
+
+  if (terrain !== 'default' && terrain !== 'moss') return habitat;
+  function tuft(x: number, z: number, scale: number, yaw: number): void {
+    const y = site.height(x, z);
+    if (y < -0.06 || site.sand(x, z) > 0.03 || site.pond(x, z) > -0.38 || !clear(x, z, scale * 0.7)) return;
+    habitat.push({ form: 'grass', x, y, z, scale, yaw });
+  }
+
+  // The bank varies in width. Anchor tussocks just inland of the local crest.
+  const bank = rng(estate.seed ^ 0x87eaa);
+  for (let i = 0; i < arcs; i++) {
+    const a = ((i + bank()) * TAU) / arcs;
+    if (coast.share(a, 'beach') > 0 || coast.share(a, 'harbour') > 0) continue;
+    const [x0, z0] = coast.at(a, coast.bank(a).lawn + 0.12 + bank() * 0.7);
+    const density = noise2(x0 * 0.31, z0 * 0.31, estate.seed);
+    if (density < 0.35) continue;
+    const count = Math.round(3 + density * 7);
+    for (let j = 0; j < count; j++) {
+      const yaw = bank() * TAU;
+      const offset = bank() * 1.1;
+      tuft(x0 + gearCos(yaw) * offset, z0 + gearSin(yaw) * offset, 0.43 + bank() * 0.38, yaw);
+    }
+  }
+
+  const growth = rng(estate.seed ^ 0xa125b);
+  const edge = Math.ceil(coast.farthest);
+  for (let row = -edge; row < edge; row += 1.12) {
+    for (let col = -edge; col < edge; col += 1.12) {
+      const x0 = col + growth() * 1.12;
+      const z0 = row + growth() * 1.12;
+      if (site.shore(x0, z0) < 0.45) continue;
+      const nearWater = site.streamAt(x0, z0) > -1.8 || site.shore(x0, z0) < 2.7;
+      const density = noise2(x0 * 0.28, z0 * 0.28, estate.seed)
+        + (nearWater ? 0.24 : 0) + (z0 < hz - 5 ? 0.08 : 0);
+      if (density < 0.56) continue;
+      const count = Math.min(6, 2 + Math.floor(10 * (density - 0.56)));
+      for (let j = 0; j < count; j++) {
+        const a = growth() * TAU;
+        const offset = gearSqrt(growth()) * 0.93;
+        const x = x0 + offset * gearCos(a);
+        const z = z0 + offset * gearSin(a);
+        const scale = (0.39 + growth() * 0.44) * Math.min(1.2, density + 0.24);
+        tuft(x, z, scale, a);
+      }
+    }
+  }
+  return habitat;
+}
+
+// Each World pine frond has a pair of faces sharing its root-to-tip axis.
+// Break up the flat diamond into tapering sprays with open gaps between
+// their tips. The wood and the leaf root/tip light-transmission channels
+// remain those of the shared World model.
+function coniferSprays(branches: number, fronds: number): ReturnType<typeof buildPineTreeTris> {
+  const source = buildPineTreeTris(branches, fronds);
+  const output: typeof source = [];
+  type Point = (typeof source)[number]['v0'];
+  const random = rng(branches * 517);
+  for (const face of source) {
+    if (face.matId !== 2 || !face.uv1Q12 || !face.uv2Q12) {
+      output.push(face);
+      continue;
+    }
+    // The middle vertex of a frond is shaded from above. Use its normal
+    // to distinguish the two faces even when both UV values hit saturation.
+    const left = face.vn1Q14?.[1] === UNIT_Q14;
+    const root = face.v0;
+    const edge = left ? face.v1 : face.v2;
+    const end = left ? face.v2 : face.v1;
+    const point = (t: number, side: number, bend = 0): Point => {
+      const coord = (j: 0 | 1 | 2) => Math.round(root[j] + t * (end[j] - root[j]) +
+          side * (edge[j] - (root[j] + end[j]) / 2) + (j === 1 ? bend : 0));
+      return [coord(0), coord(1), coord(2)];
+    };
+    for (let k = 0; k < 3; k++) {
+      const start = k * 0.245;
+      const length = 0.41 + random() * 0.16;
+      const tip = point(start + length, (1.14 - 0.25 * k) * (0.72 + random() * 0.51), random() * 162 - 97);
+      const v0 = point(start, 0);
+      const base = point(start + length, 0);
+      const v1 = left ? tip : base, v2 = left ? base : tip;
+      const ax = v1[0] - v0[0], ay = v1[1] - v0[1], az = v1[2] - v0[2];
+      const bx = v2[0] - v0[0], by = v2[1] - v0[1], bz = v2[2] - v0[2];
+      const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
+      const scale = UNIT_Q14 / gearHypot(x, y, z);
+      const normalQ14: Point = [Math.round(x * scale), Math.round(y * scale), Math.round(z * scale)];
+      output.push({ ...face, v0, v1, v2, normalQ14,
+        vn1Q14: left ? normalQ14 : face.normalQ14,
+        vn2Q14: left ? face.normalQ14 : normalQ14 });
+    }
+  }
+  return output;
+}
+
+type HabitatModel = HabitatForm | 'slab' | 'stack';
+
+export function habitatModel(plant: HabitatInstance): HabitatModel {
+  if (plant.form !== 'rock') return plant.form;
+  const wear = hash(Math.round(plant.x * 16), Math.round(plant.z * 16), 53);
+  return wear < 0.35 ? 'slab' : wear > 0.73 ? 'stack' : 'rock';
+}
+
+let habitatBlases: Record<HabitatModel, PackedMortonBlas> | undefined;
+
+export function getHabitatBlases(): Record<HabitatModel, PackedMortonBlas> {
+  if (habitatBlases) return habitatBlases;
+  const build = (name: HabitatModel, tris: ReturnType<typeof buildPineTreeTris>, sx = 1, sy = 1, sz = 1) => {
+    const mesh = cpuTrisToFixedMesh(name, tris);
+    if (sx === 1 && sy === 1 && sz === 1) return buildMortonBlas(mesh, (id) => id);
+    for (let i = 0; i < mesh.posI32.length; i += 3) {
+      mesh.posI32[i] = Math.round(mesh.posI32[i]! * sx);
+      mesh.posI32[i + 1] = Math.round(mesh.posI32[i + 1]! * sy);
+      mesh.posI32[i + 2] = Math.round(mesh.posI32[i + 2]! * sz);
+    }
+    // Transform normals by the inverse transpose before renormalization.
+    for (const normals of [mesh.faceNormQ14, mesh.vertNormQ14]) {
+      for (let i = 0; i < normals.length; i += 3) {
+        const x = normals[i]! / sx, y = normals[i + 1]! / sy, z = normals[i + 2]! / sz;
+        const k = UNIT_Q14 / (gearHypot(x, y, z) || 1);
+        normals[i] = Math.round(x * k);
+        normals[i + 1] = Math.round(y * k);
+        normals[i + 2] = Math.round(z * k);
+      }
+    }
+    const a = mesh.localAabb;
+    return buildMortonBlas({ ...mesh, localAabb: {
+      minX: Math.floor(a.minX * sx), maxX: Math.ceil(a.maxX * sx),
+      minY: Math.floor(a.minY * sy), maxY: Math.ceil(a.maxY * sy),
+      minZ: Math.floor(a.minZ * sz), maxZ: Math.ceil(a.maxZ * sz),
+    } }, (id) => id);
+  };
+  habitatBlases = {
+    pine: build('pine', coniferSprays(19, 8)),
+    fir: build('fir', coniferSprays(26, 9), 0.62, 1, 0.62),
+    rock: build('rock', buildBoulderTris(16, 10)),
+    slab: build('slab', buildBoulderTris(12, 8), 1, 0.51, 0.81),
+    stack: build('stack', buildBoulderTris(9, 7), 0.69, 1.08, 0.90),
+    grass: build('grass', buildGrassTuftTris(24, true)),
+  };
+  return habitatBlases;
+}

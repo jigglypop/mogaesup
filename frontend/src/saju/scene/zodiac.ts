@@ -1,3 +1,4 @@
+import { gearCos, gearSin } from 'thousand/gear';
 import { BRANCHES, STEMS } from '../elements';
 import type { Builder, V3 } from './build';
 
@@ -76,7 +77,7 @@ const ANIMALS: Record<string, (b: Builder) => Neck> = {
     const coil: V3[] = Array.from({ length: 22 }, (_, index) => {
       const turn = (index / 21) * Math.PI * 3.2;
       const reach = 0.2 - index * 0.004;
-      return [Math.cos(turn) * reach, 0.07 + index * 0.017, Math.sin(turn) * reach - 0.02];
+      return [gearCos(turn) * reach, 0.07 + index * 0.017, gearSin(turn) * reach - 0.02];
     });
     coil.push([0, 0.52, 0.06], [0, 0.6, 0.1]);
     b.limb(coil, [0.06, 0.068, 0.07, 0.068, 0.064, 0.06, 0.056, 0.052, 0.05, 0.048, 0.046, 0.045, 0.044, 0.043, 0.042, 0.041, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.045, 0.05], STONE, { ...FINISH, sides: 9 });
@@ -97,7 +98,7 @@ const ANIMALS: Record<string, (b: Builder) => Neck> = {
     const coil: V3[] = Array.from({ length: 26 }, (_, index) => {
       const turn = (index / 25) * Math.PI * 4.4;
       const reach = 0.22 - index * 0.0055;
-      return [Math.cos(turn) * reach, 0.05 + index * 0.0055, Math.sin(turn) * reach];
+      return [gearCos(turn) * reach, 0.05 + index * 0.0055, gearSin(turn) * reach];
     });
     coil.push([0, 0.28, 0.06], [0, 0.4, 0.1]);
     b.limb(coil, [0.05, 0.055, 0.055, 0.052, 0.05, 0.048, 0.046, 0.044, 0.042, 0.04, 0.04, 0.04, 0.04, 0.038, 0.038, 0.037, 0.036, 0.036, 0.035, 0.035, 0.035, 0.034, 0.034, 0.034, 0.034, 0.034, 0.035, 0.036], STONE, { ...FINISH, sides: 8 });

@@ -37,6 +37,7 @@ import { useAnimation, useStill } from './parts';
 import { pickBuiltMesh } from './pickMesh';
 import { sprigGeometry, sprigMaterial, wind } from './sprigs';
 import { MOVING } from './Static';
+import { threeBuiltMesh } from './threeBuildBridge';
 
 // A built home in the canvas: its piled meshes, its scatterings of leaves and stones, what moves about it (smoke, a
 // fire, petals, fish) and the lamps it lends the village's pool of lights.
@@ -481,22 +482,22 @@ export function Built({ build, origin }: { build: Build; origin: readonly [numbe
       return [mesh];
     });
     const { glow, soft } = motesOf(build);
-    return { scattered, motes: [moteMesh(glow, true), moteMesh(soft, false)].filter((mesh): mesh is Mesh => !!mesh) };
+    return { surfaces: build.meshes.map(threeBuiltMesh), scattered, motes: [moteMesh(glow, true), moteMesh(soft, false)].filter((mesh): mesh is Mesh => !!mesh) };
   }, [build]);
   useEffect(
     () => () => {
-      for (const { geometry } of build.meshes) geometry.dispose();
+      for (const { geometry } of made.surfaces) geometry.dispose();
       for (const mesh of made.scattered) {
         mesh.geometry.dispose();
         (mesh.userData['letGo'] as (() => void) | undefined)?.();
       }
       for (const mesh of made.motes) mesh.geometry.dispose();
     },
-    [build, made],
+    [made],
   );
   return (
     <>
-      {build.meshes.map((mesh, index) => (
+      {made.surfaces.map((mesh, index) => (
         <mesh key={index} geometry={mesh.geometry} material={mesh.material} castShadow={mesh.cast} receiveShadow raycast={pickBuiltMesh} />
       ))}
       {made.scattered.map((mesh, index) => (

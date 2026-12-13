@@ -1,3 +1,4 @@
+import { gearAtan2, gearHypot } from 'thousand/gear';
 import type { Element } from './elements';
 import { ISLANDS, shoreAt } from './scene/terrain';
 
@@ -90,8 +91,8 @@ const BRIDGE_FOOT = 0.75;
 export function bridgeSpan(from: { x: number; z: number }, to: { x: number; z: number }): { middle: [number, number]; length: number } {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
-  const apart = Math.hypot(dx, dz);
-  const bearing = Math.atan2(dz, dx);
+  const apart = gearHypot(dx, dz);
+  const bearing = gearAtan2(dz, dx);
   const start = shoreAt(ISLANDS.home, bearing) - BRIDGE_FOOT;
   const end = apart - (shoreAt(ISLANDS.neighbour, bearing + Math.PI) - BRIDGE_FOOT);
   const along = (start + end) / 2 / (apart || 1);

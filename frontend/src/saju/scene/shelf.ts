@@ -1,6 +1,6 @@
-import { BufferAttribute, BufferGeometry, type TypedArray } from 'three';
+import { BufferAttribute } from 'thousand/three';
 
-import { materialFor, type Build, type BuiltSprigs, type Finishing, type Lamp, type Life } from './build';
+import { BuiltGeometry, materialFor, type Build, type BuiltSprigs, type Finishing, type Lamp, type Life } from './build';
 
 // Builds this browser has made (an estate, a neighbour's house and garden, an empty lot), kept between visits in
 // IndexedDB: the next visit lays the same island down from its numbers instead of building it again (the trees leaf by
@@ -20,6 +20,7 @@ const KEEP = 40;
 /** How long after a build is made it is put away: not while the canvas is still being made ready. */
 const PUT_AFTER_MS = 4000;
 
+type TypedArray = BufferAttribute['array'];
 type Attribute = { name: string; array: TypedArray; itemSize: number; normalized: boolean };
 type KeptMesh = { look: Finishing; cast: boolean; attributes: Attribute[]; index: TypedArray | null };
 type Kept = { meshes: KeptMesh[]; sprigs: BuiltSprigs[]; lamps: Lamp[]; lives: Life[] };
@@ -98,7 +99,7 @@ function keptOf(build: Build): Kept | null {
 /** The build kept numbers stand for, with geometries of its own and the materials it was made with. */
 function buildOf(kept: Kept): Build {
   const meshes = kept.meshes.map(({ look, cast, attributes, index }) => {
-    const geometry = new BufferGeometry();
+    const geometry = new BuiltGeometry();
     for (const { name, array, itemSize, normalized } of attributes) geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
     if (index) geometry.setIndex(new BufferAttribute(index, 1));
     return { geometry, material: materialFor(look), cast, look };

@@ -4,6 +4,7 @@
  * allocentric meter plane `(x, y)` in `[-4.0, +4.0]`.
  */
 
+import { gearAtan2, gearCos, gearHypot, gearSin, gearSqrt } from 'thousand/gear';
 export interface IslandYardBounds {
   /** World-space origin `(x, z)` mapped to FlyPet `(0, 0)`. */
   originX: number;
@@ -49,7 +50,7 @@ export function flyPetToIslandWorld(
   const rz = Math.max(0.25, bounds.radiusZ);
   const ellip = (dx * dx) / (rx * rx) + (dz * dz) / (rz * rz);
   if (ellip > 1) {
-    const scale = 1 / Math.sqrt(ellip);
+    const scale = 1 / gearSqrt(ellip);
     dx *= scale;
     dz *= scale;
   }
@@ -61,7 +62,7 @@ export function flyPetToIslandWorld(
   for (const obs of bounds.obstacles) {
     const ox = wx - obs.x;
     const oz = wz - obs.z;
-    const dist = Math.hypot(ox, oz);
+    const dist = gearHypot(ox, oz);
     if (dist < obs.radius) {
       if (dist > 1e-4) {
         const push = obs.radius / dist;
@@ -78,7 +79,7 @@ export function flyPetToIslandWorld(
   const cdz = wz - bounds.originZ;
   const ellipAfter = (cdx * cdx) / (rx * rx) + (cdz * cdz) / (rz * rz);
   if (ellipAfter > 1) {
-    const scale = 1 / Math.sqrt(ellipAfter);
+    const scale = 1 / gearSqrt(ellipAfter);
     wx = bounds.originX + cdx * scale;
     wz = bounds.originZ + cdz * scale;
   }
@@ -91,12 +92,12 @@ export function flyPetToIslandWorld(
  * about `+Y` (`0` = facing `+Z`, `+pi/2` = facing `+X`).
  */
 export function flyPetHeadingToYaw(headingRad: number): number {
-  return Math.atan2(Math.cos(headingRad), Math.sin(headingRad));
+  return gearAtan2(gearCos(headingRad), gearSin(headingRad));
 }
 
 /** Shortest signed angle delta in `[-pi, +pi]` for smooth yaw interpolation. */
 export function shortestAngleDelta(targetRad: number, currentRad: number): number {
-  return Math.atan2(Math.sin(targetRad - currentRad), Math.cos(targetRad - currentRad));
+  return gearAtan2(gearSin(targetRad - currentRad), gearCos(targetRad - currentRad));
 }
 
 export interface IslandRectObstacle {
@@ -151,7 +152,7 @@ export function clampPetToIsland(
     for (const obs of limits.circles) {
       const ox = x - obs.x;
       const oz = z - obs.z;
-      const dist = Math.hypot(ox, oz);
+      const dist = gearHypot(ox, oz);
       if (dist < obs.radius) {
         if (dist > 1e-4) {
           const push = obs.radius / dist;
@@ -165,9 +166,9 @@ export function clampPetToIsland(
   }
 
   // 3. Keep safely inside the island shoreline
-  const dist = Math.hypot(x, z);
+  const dist = gearHypot(x, z);
   if (dist > 1e-4) {
-    const bearing = Math.atan2(z, x);
+    const bearing = gearAtan2(z, x);
     const maxR = Math.max(2.0, limits.shoreRadiusAt(bearing) - limits.shoreMargin);
     if (dist > maxR) {
       const scale = maxR / dist;
@@ -223,8 +224,8 @@ export function steerAroundRects(
     const westX = r.minX - pad;
     const eastX = r.maxX + pad;
     const midZ = az > r.maxZ && bz < r.minZ ? r.minZ - pad : az < r.minZ && bz > r.maxZ ? r.maxZ + pad : (r.minZ + r.maxZ) * 0.5;
-    const westCost = Math.hypot(westX - ax, midZ - az) + Math.hypot(bx - westX, bz - midZ);
-    const eastCost = Math.hypot(eastX - ax, midZ - az) + Math.hypot(bx - eastX, bz - midZ);
+    const westCost = gearHypot(westX - ax, midZ - az) + gearHypot(bx - westX, bz - midZ);
+    const eastCost = gearHypot(eastX - ax, midZ - az) + gearHypot(bx - eastX, bz - midZ);
     return westCost <= eastCost ? [westX, midZ] : [eastX, midZ];
   }
   return [bx, bz];
@@ -245,13 +246,13 @@ export function separateFromCircle(
   if (minRadius <= 0) return [x, z];
   const dx = x - cx;
   const dz = z - cz;
-  const dist = Math.hypot(dx, dz);
+  const dist = gearHypot(dx, dz);
   if (dist >= minRadius) return [x, z];
   if (dist > 1e-4) {
     const push = minRadius / dist;
     return [cx + dx * push, cz + dz * push];
   }
-  return [cx + Math.cos(fallbackAngle) * minRadius, cz + Math.sin(fallbackAngle) * minRadius];
+  return [cx + gearCos(fallbackAngle) * minRadius, cz + gearSin(fallbackAngle) * minRadius];
 }
 
 /**
@@ -269,12 +270,12 @@ export function computeStandoffTarget(
 ): [number, number] {
   const dx = petX - targetX;
   const dz = petZ - targetZ;
-  const dist = Math.hypot(dx, dz);
+  const dist = gearHypot(dx, dz);
   if (dist > 1e-4) {
     return [targetX + (dx / dist) * standoffDist, targetZ + (dz / dist) * standoffDist];
   }
   return [
-    targetX + Math.cos(fallbackAngle) * standoffDist,
-    targetZ + Math.sin(fallbackAngle) * standoffDist,
+    targetX + gearCos(fallbackAngle) * standoffDist,
+    targetZ + gearSin(fallbackAngle) * standoffDist,
   ];
 }

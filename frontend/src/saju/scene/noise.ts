@@ -2,6 +2,7 @@
 // leaves, stones and flowers fall. Nothing here uses Math.random, so a home is drawn the same on every visit.
 
 /** A lattice point's value, 0 to 1. */
+import { gearHypot } from 'thousand/gear';
 export function hash(x: number, y: number, seed = 0): number {
   let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(seed | 0, 1274126177);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -67,7 +68,7 @@ export function worley(u: number, v: number, cells: number, seed = 0): { near: n
       const wy = wrapped(cy, cells);
       const px = cx + 0.15 + hash(wx, wy, seed) * 0.7;
       const py = cy + 0.15 + hash(wx, wy, seed + 7) * 0.7;
-      const distance = Math.hypot(px - x, py - y);
+      const distance = gearHypot(px - x, py - y);
       if (distance < near) {
         next = near;
         near = distance;

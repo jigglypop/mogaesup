@@ -52,9 +52,11 @@ export type MountedIslandPet = NonNullable<HomeCare['pet']> & {
   readonly isPrimary: boolean;
   readonly slug?: string;
   readonly primarchId?: PrimarchId;
+  readonly isVisitorPet?: boolean;
+  readonly visitorOwnerName?: string;
 };
 
-export const MAX_ISLAND_COMPANIONS = 3;
+export const MAX_ISLAND_COMPANIONS = 50;
 
 const ROSTER_STORAGE_PREFIX = 'mogaesup.island.roster.v1.';
 const CUSTOM_CATALOG_KEY = 'mogaesup.pet.customCatalog.v1';

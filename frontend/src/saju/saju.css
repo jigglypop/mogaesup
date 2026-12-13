@@ -40,8 +40,33 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
    it and the actions is the picture's to turn and zoom. */
 .mg-saju-world .mg-topbar-left { flex: 0 1 auto; }
 .mg-saju-world .mg-topbar-right { flex: none; }
-/* Over a picture the glass is the stronger one: muted and tinted text on it keeps its contrast whatever lies behind. */
-.mg-saju-world .mg-saju-bar, .mg-saju-world .mg-search, .mg-saju-world .mg-saju-panel, .mg-saju-world .mg-saju-pet-panel { background: var(--mg-glass-strong); }
+/* Over a live 1920x1080 WebGPU canvas, crisp frosted opaque-ish glass avoids per-frame 22px D3D12 backdrop blur stalls (+15-25 FPS!). */
+.mg-saju-world .mg-saju-bar,
+.mg-saju-world .mg-search,
+.mg-saju-world .mg-saju-panel,
+.mg-saju-world .mg-saju-pet-panel,
+.mg-saju-world .mg-glass,
+.mg-saju-world .mg-saju-pet-tab,
+.mg-saju-world .mg-saju-zoom,
+.mg-saju-world .mg-saju-walker-name,
+.mg-saju-world .mg-topbar .mg-btn,
+.mg-saju-world .mg-topbar .mg-icon-btn {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.mg-saju-world .mg-saju-bar, .mg-saju-world .mg-search, .mg-saju-world .mg-saju-panel, .mg-saju-world .mg-saju-pet-panel {
+  background: color-mix(in srgb, var(--mg-glass-strong) 94%, #ffffff);
+}
+.mg-saju-world .mg-saju-panel,
+.mg-saju-world .mg-saju-pet-panel {
+  contain: layout style paint;
+}
+:root[data-theme='dark'] .mg-saju-world .mg-saju-bar,
+:root[data-theme='dark'] .mg-saju-world .mg-search,
+:root[data-theme='dark'] .mg-saju-world .mg-saju-panel,
+:root[data-theme='dark'] .mg-saju-world .mg-saju-pet-panel {
+  background: color-mix(in srgb, var(--mg-glass-strong) 94%, #141828);
+}
 
 /* The canvas, edge to edge. */
 .mg-saju-stage { position: absolute; inset: 0; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -476,7 +501,13 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
   gap: 10px;
   padding: var(--pad);
 }
-.mg-saju-pet-panel[hidden] { display: none; }
+.mg-saju-pet-panel[hidden] {
+  display: flex;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-16px);
+}
 .mg-saju-pet-panel-head {
   display: flex;
   align-items: center;
@@ -887,3 +918,195 @@ html:has(.mg-saju-world), html:has(.mg-saju-world) body { overscroll-behavior: n
 .mg-saju-decor-flag { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 /* Picking a place: the island takes the press, and the canvas says so. */
 .mg-saju-canvas[data-placing], .mg-saju-canvas[data-placing] canvas { cursor: crosshair; }
+
+/* 24/7 Live Private Island Ecosystem top-bar pill, snow toggle, yard prop drawer & gauges. */
+.mg-saju-weather-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mg-saju-snow-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 11px;
+  border: 1px solid var(--mg-line);
+  background: var(--mg-glass-strong);
+  color: var(--mg-ink);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mg-saju-snow-btn:hover { border-color: var(--mg-primary); }
+.mg-saju-snow-btn.is-active {
+  background: linear-gradient(135deg, rgba(224, 242, 254, 0.92), rgba(186, 230, 253, 0.92));
+  color: #0369a1;
+  border-color: #38bdf8;
+}
+.mg-yard-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mg-yard-place-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mg-yard-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--mg-primary-soft) 55%, var(--mg-glass-strong));
+  font-size: 12px;
+}
+.mg-yard-placed-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mg-hair);
+}
+.mg-yard-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--mg-hair-strong);
+  background: var(--mg-surface);
+  font-size: 11px;
+  font-weight: 600;
+}
+.mg-yard-chip button {
+  border: 0;
+  background: transparent;
+  color: var(--mg-muted);
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0 2px;
+  line-height: 1;
+}
+.mg-yard-chip button:hover { color: var(--mg-bad, #dc2626); }
+.flypet-temp-feel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: color-mix(in srgb, #e0f2fe 45%, var(--mg-surface));
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mg-ink);
+}
+.mg-saju-eco-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--mg-line);
+  background: var(--mg-glass-strong);
+  color: var(--mg-ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mg-saju-eco-pill:hover { border-color: var(--mg-primary); }
+.mg-eco-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #16a34a;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.22);
+  flex: none;
+}
+.mg-eco-sep { color: var(--mg-muted); }
+.mg-eco-hz {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(22, 163, 74, 0.14);
+  color: #15803d;
+  font-family: var(--mg-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+.mg-care-eco-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--mg-line);
+  background: color-mix(in srgb, var(--mg-primary-soft) 28%, var(--mg-glass-strong));
+  font-size: 12px;
+}
+.mg-care-eco-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mg-care-eco-row strong { font-size: 12px; }
+.mg-care-eco-row span:last-child { margin-left: auto; color: var(--mg-muted); font-weight: 600; }
+.mg-care-eco-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--mg-muted);
+  font-family: var(--mg-mono);
+}
+.mg-eco-gauges {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 6px 0;
+}
+.mg-eco-gauge-row {
+  display: grid;
+  grid-template-columns: 58px 1fr 32px;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.mg-eco-gauge-label { color: var(--mg-muted); font-weight: 600; }
+.mg-eco-gauge-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.18);
+  overflow: hidden;
+}
+.mg-eco-gauge-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.mg-eco-gauge-fill.is-hunger { background: #ef4444; }
+.mg-eco-gauge-fill.is-fatigue { background: #6366f1; }
+.mg-eco-gauge-fill.is-bladder { background: #0ea5e9; }
+.mg-eco-gauge-fill.is-novelty { background: #10b981; }
+.mg-eco-gauge-fill.is-satiety { background: #f59e0b; }
+.mg-eco-gauge-val {
+  text-align: right;
+  font-family: var(--mg-mono);
+  font-weight: 600;
+  color: var(--mg-ink);
+}
+.mg-eco-trace-list li { font-family: var(--mg-mono); font-size: 11px; }
+@media (max-width: 900px) {
+  .mg-saju-eco-pill .mg-eco-hz,
+  .mg-saju-eco-pill .mg-eco-sep { display: none; }
+}

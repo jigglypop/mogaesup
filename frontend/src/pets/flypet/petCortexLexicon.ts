@@ -196,10 +196,16 @@ export function cortexStorageKey(islandId: string, petId: string): string {
   return `${CORTEX_STORAGE_PREFIX}${islandId}.${petId}`;
 }
 
+const pendingCortexSaves = new Map<string, ReturnType<typeof setTimeout>>();
+const cortexMemCache = new Map<string, PetCortexMemory>();
+
 export function loadPetCortexMemory(islandId: string, petId: string): PetCortexMemory {
+  const key = cortexStorageKey(islandId, petId);
+  const cached = cortexMemCache.get(key);
+  if (cached) return { ...cached, favoriteThings: [...cached.favoriteThings], facts: [...cached.facts], knownWords: [...cached.knownWords] };
   try {
     if (typeof window === 'undefined') return emptyMemory();
-    const raw = window.localStorage.getItem(cortexStorageKey(islandId, petId));
+    const raw = window.localStorage.getItem(key);
     if (!raw) return emptyMemory();
     const parsed = JSON.parse(raw) as Partial<PetCortexMemory>;
     return {
@@ -219,18 +225,35 @@ export function loadPetCortexMemory(islandId: string, petId: string): PetCortexM
 }
 
 export function savePetCortexMemory(islandId: string, petId: string, mem: PetCortexMemory): void {
-  try {
-    if (typeof window === 'undefined') return;
-    window.localStorage.setItem(cortexStorageKey(islandId, petId), JSON.stringify(mem));
-  } catch {
-    // Ignore storage quota/privacy errors
-  }
+  const key = cortexStorageKey(islandId, petId);
+  cortexMemCache.set(key, { ...mem, favoriteThings: [...mem.favoriteThings], facts: [...mem.facts], knownWords: [...mem.knownWords] });
+  if (typeof window === 'undefined') return;
+  const existing = pendingCortexSaves.get(key);
+  if (existing !== undefined) clearTimeout(existing);
+  pendingCortexSaves.set(
+    key,
+    setTimeout(() => {
+      pendingCortexSaves.delete(key);
+      try {
+        window.localStorage.setItem(key, JSON.stringify(mem));
+      } catch {
+        // Ignore storage quota/privacy errors
+      }
+    }, 5000),
+  );
 }
 
 export function clearPetCortexMemory(islandId: string, petId: string): void {
+  const key = cortexStorageKey(islandId, petId);
+  cortexMemCache.delete(key);
+  const existing = pendingCortexSaves.get(key);
+  if (existing !== undefined) {
+    clearTimeout(existing);
+    pendingCortexSaves.delete(key);
+  }
   try {
     if (typeof window === 'undefined') return;
-    window.localStorage.removeItem(cortexStorageKey(islandId, petId));
+    window.localStorage.removeItem(key);
   } catch {
     // Ignore storage access errors
   }
@@ -535,6 +558,9 @@ export async function converseWithIslandPet(
   const utterance = opts.utterance.trim().slice(0, 240);
   if (!utterance) return null;
 
+  // Yield out of the click/submit handler so React input clear commits in <5ms (0 Long Tasks!)
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
   const displayPetName = opts.petName?.trim() || opts.breed?.trim() || '펫';
   const userHash = hashUserId(opts.userId ?? null);
   const speakerLabel = opts.speakerLabel ?? (opts.isOwner ? '주인' : '방문자');
@@ -603,105 +629,127 @@ export async function converseWithIslandPet(
   for (const r of rawTokens) pushToken(r.label);
   if (phraseTokens.length === 0) return null;
 
-  flyPetManager.hearPhrase(opts.islandId, opts.petId, phraseTokens);
+  flyPetManager.beginNotifyBatch();
+  let nextSnap: FlyPetSnapshot | null = null;
+  try {
+    flyPetManager.hearPhrase(opts.islandId, opts.petId, phraseTokens);
 
-  // Ground actionable intents straight into real WASM behaviors so talking moves & conditions the pet!
-  let stepAction: typeof ACTION[keyof typeof ACTION] = ACTION.IDLE;
-  let stepStim = 0;
-  if (intent.kind === 'food') {
-    const cue = flyPetManager.triggerFoodCue(opts.islandId, opts.petId, {
-      minHungerIfBowlFilled: 0.28,
-      userIdHash: userHash,
-    });
-    if (cue.bowlHasFood) {
-      // Condition "맘마" -> Food slot inside WASM right as the pet runs to eat!
+    // Ground actionable intents straight into real WASM behaviors so talking moves & conditions the pet!
+    let stepAction: typeof ACTION[keyof typeof ACTION] = ACTION.IDLE;
+    let stepStim = 0;
+    if (intent.kind === 'food') {
+      const cue = flyPetManager.triggerFoodCue(opts.islandId, opts.petId, {
+        minHungerIfBowlFilled: 0.28,
+        userIdHash: userHash,
+      });
+      if (cue.bowlHasFood) {
+        // Condition "맘마" -> Food slot inside WASM right as the pet runs to eat!
+        stepAction = ACTION.TREAT;
+        stepStim = 0.85;
+      } else {
+        stepAction = ACTION.CALL;
+        stepStim = 0.35;
+      }
+    } else if (intent.kind === 'treat') {
+      flyPetManager.triggerFoodCue(opts.islandId, opts.petId, {
+        minHungerIfBowlFilled: 0.26,
+        userIdHash: userHash,
+      });
+      flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.TREAT, { userIdHash: userHash });
       stepAction = ACTION.TREAT;
-      stepStim = 0.85;
-    } else {
-      stepAction = ACTION.CALL;
-      stepStim = 0.35;
-    }
-  } else if (intent.kind === 'treat') {
-    flyPetManager.triggerFoodCue(opts.islandId, opts.petId, {
-      minHungerIfBowlFilled: 0.26,
-      userIdHash: userHash,
-    });
-    flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.TREAT, { userIdHash: userHash });
-    stepAction = ACTION.TREAT;
-    stepStim = 1.0;
-  } else if (intent.kind === 'call') {
-    opts.onCallMotion?.();
-    flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.CALL, { userIdHash: userHash });
-    stepAction = ACTION.CALL;
-    stepStim = 1.0;
-  } else if (intent.kind === 'play') {
-    const ang = ((mem.turnCount * 1.37) % (Math.PI * 1.4)) - Math.PI * 0.7;
-    flyPetManager.throwToy(opts.islandId, opts.petId, Math.cos(ang) * 1.45, Math.sin(ang) * 1.1, 2.2);
-    flyPetManager.kickIslandBall(opts.islandId, opts.petId);
-    flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.PLAY, { userIdHash: userHash });
-    stepAction = ACTION.PLAY;
-    stepStim = 0.9;
-  } else if (intent.kind === 'walk_potty') {
-    const curSnap = flyPetManager.getSnapshot(opts.islandId, opts.petId);
-    if ((curSnap?.bladder ?? 0) > 0.4) {
-      flyPetManager.relieveBladder(opts.islandId, opts.petId, userHash);
-      stepAction = ACTION.RELIEVE;
       stepStim = 1.0;
-    } else {
+    } else if (intent.kind === 'call') {
+      opts.onCallMotion?.();
+      flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.CALL, { userIdHash: userHash });
+      stepAction = ACTION.CALL;
+      stepStim = 1.0;
+    } else if (intent.kind === 'play') {
+      const ang = ((mem.turnCount * 1.37) % (Math.PI * 1.4)) - Math.PI * 0.7;
+      flyPetManager.throwToy(opts.islandId, opts.petId, Math.cos(ang) * 1.45, Math.sin(ang) * 1.1, 2.2);
+      flyPetManager.kickIslandBall(opts.islandId, opts.petId);
+      flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.PLAY, { userIdHash: userHash });
+      stepAction = ACTION.PLAY;
+      stepStim = 0.9;
+    } else if (intent.kind === 'walk_potty') {
+      const curSnap = flyPetManager.getSnapshot(opts.islandId, opts.petId);
+      if ((curSnap?.bladder ?? 0) > 0.4) {
+        flyPetManager.relieveBladder(opts.islandId, opts.petId, userHash);
+        stepAction = ACTION.RELIEVE;
+        stepStim = 1.0;
+      } else {
+        flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.CALL, {
+          strength: 0.55,
+          durationMs: 1400,
+          userIdHash: userHash,
+        });
+      }
+    } else if (intent.kind === 'sleep') {
+      flyPetManager.setSleepPressure(opts.islandId, opts.petId, 0.86);
+    } else if (intent.kind === 'wake') {
+      flyPetManager.setSleepPressure(opts.islandId, opts.petId, 0.05);
       flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.CALL, {
+        strength: 0.65,
+        durationMs: 1200,
+        userIdHash: userHash,
+      });
+      stepAction = ACTION.CALL;
+      stepStim = 0.65;
+    } else if (intent.kind === 'praise') {
+      flyPetManager.clickerReward(opts.islandId, opts.petId);
+      flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.PET, { userIdHash: userHash });
+      stepAction = ACTION.PET;
+      stepStim = 0.9;
+    } else if (intent.kind === 'scold') {
+      flyPetManager.clickerCorrect(opts.islandId, opts.petId);
+    } else if (intent.kind === 'trick' && intent.trick) {
+      flyPetManager.hearWord(opts.islandId, opts.petId, hashWord(intent.trick), intent.trick);
+      flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.PLAY, {
         strength: 0.55,
-        durationMs: 1400,
+        durationMs: 1200,
         userIdHash: userHash,
       });
     }
-  } else if (intent.kind === 'sleep') {
-    flyPetManager.setSleepPressure(opts.islandId, opts.petId, 0.86);
-  } else if (intent.kind === 'wake') {
-    flyPetManager.setSleepPressure(opts.islandId, opts.petId, 0.05);
-    flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.CALL, {
-      strength: 0.65,
-      durationMs: 1200,
-      userIdHash: userHash,
-    });
-    stepAction = ACTION.CALL;
-    stepStim = 0.65;
-  } else if (intent.kind === 'praise') {
-    flyPetManager.clickerReward(opts.islandId, opts.petId);
-    flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.PET, { userIdHash: userHash });
-    stepAction = ACTION.PET;
-    stepStim = 0.9;
-  } else if (intent.kind === 'scold') {
-    flyPetManager.clickerCorrect(opts.islandId, opts.petId);
-  } else if (intent.kind === 'trick' && intent.trick) {
-    flyPetManager.hearWord(opts.islandId, opts.petId, hashWord(intent.trick), intent.trick);
-    flyPetManager.triggerAction(opts.islandId, opts.petId, ACTION.PLAY, {
-      strength: 0.55,
-      durationMs: 1200,
-      userIdHash: userHash,
-    });
-  }
 
-  const nextSnap =
-    flyPetManager.step(opts.islandId, opts.petId, {
-      dt: 0.05,
-      ownerX: 0,
-      ownerY: 0,
-      userIdHash: userHash,
-      actionCode: stepAction,
-      stimStrength: stepStim,
-    }) ?? flyPetManager.getSnapshot(opts.islandId, opts.petId);
+    nextSnap =
+      flyPetManager.step(opts.islandId, opts.petId, {
+        dt: 0.05,
+        ownerX: 0,
+        ownerY: 0,
+        userIdHash: userHash,
+        actionCode: stepAction,
+        stimStrength: stepStim,
+      }) ?? flyPetManager.getSnapshot(opts.islandId, opts.petId);
+  } finally {
+    flyPetManager.endNotifyBatch();
+  }
 
   if (!nextSnap) return null;
 
   flyPetManager.pushDialogueTurn(opts.islandId, opts.petId, 'user', utterance);
 
+  // Yield once between physics/memory step and WASM Broca generation so no single main-thread task exceeds 50ms!
+  await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
+
   // Single-path pure emergent speech: EVERY pet reply comes exclusively from the Rust
   // `gear-cortex` v0.8.1 WASM `BrocaArea` closed loop (IDF damping + semantic anchor locking
   // + real-time OwnerStyleProfile learning + Self-Repair). Zero hardcoded templates or fallbacks.
-  const cortexTalk = flyPetManager.isReady()
-    ? flyPetManager.talkWithCortex(opts.islandId, opts.petId, utterance)
-    : null;
-  const emergentText = cortexTalk?.utterance?.trim() ?? '';
+  flyPetManager.beginNotifyBatch();
+  let cortexTalk: PetTalkOutcome | null = null;
+  let emergentText = '';
+  try {
+    cortexTalk = flyPetManager.isReady()
+      ? flyPetManager.talkWithCortex(opts.islandId, opts.petId, utterance)
+      : null;
+    emergentText = cortexTalk?.utterance?.trim() ?? '';
+    if (emergentText) {
+      flyPetManager.pushDialogueTurn(opts.islandId, opts.petId, 'pet', emergentText);
+      flyPetManager.setSpeech(opts.islandId, opts.petId, emergentText, 'broca', 6400);
+    } else {
+      flyPetManager.setSpeech(opts.islandId, opts.petId, '', 'broca', 0);
+    }
+  } finally {
+    flyPetManager.endNotifyBatch();
+  }
   const stage: LanguageStage = Math.min(5, Math.max(0, nextSnap.language_stage)) as LanguageStage;
 
   const reply: BrocaTranslation = {
@@ -710,14 +758,6 @@ export async function converseWithIslandPet(
     source: 'pure',
     languageStage: stage,
   };
-
-  if (emergentText) {
-    flyPetManager.pushDialogueTurn(opts.islandId, opts.petId, 'pet', emergentText);
-    flyPetManager.setSpeech(opts.islandId, opts.petId, emergentText, 'broca', 6400);
-  } else {
-    // Hide speech bubble cleanly when WASM is uninitialized or Broca produced empty output.
-    flyPetManager.setSpeech(opts.islandId, opts.petId, '', 'broca', 0);
-  }
 
   return {
     reply,

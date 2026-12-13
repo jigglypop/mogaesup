@@ -1,4 +1,5 @@
-import { WATER_LEVEL } from '../mood';
+import { gearCos, gearExp, gearHypot, gearSin } from 'thousand/gear';
+import { WATER_LEVEL } from '../waterLevel';
 
 // Where the lake meets the islands. Every island's waterline runs round a rounded square about its middle, and its bank
 // falls through it from the lawn to the lake's bed. From those shapes alone (no picture of the depths is drawn) every
@@ -60,7 +61,7 @@ export function outside(island: OceanIsland, x: number, z: number): number {
   const straight = island.half - corner;
   const qx = Math.abs(x - island.x) - straight;
   const qz = Math.abs(z - island.z) - straight;
-  return Math.hypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - corner;
+  return gearHypot(Math.max(qx, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qz), 0) - corner;
 }
 
 /** The ground's height `out` metres outside a waterline's square: the lawn's well inside it, the bed's well outside, smooth between. */
@@ -97,9 +98,9 @@ export function shoreAt(islands: readonly OceanIsland[], x: number, z: number): 
 /** How wide `island`'s apron is toward (x, z). */
 export function apron(island: OceanIsland, x: number, z: number): number {
   if (island.beach === undefined) return APRON;
-  const from = Math.hypot(x - island.x, z - island.z) || 1;
-  const toward = ((x - island.x) * Math.cos(island.beach) + (z - island.z) * Math.sin(island.beach)) / from;
-  return APRON + SHELF * smooth(Math.cos(SHELF_SPREAD[0]), Math.cos(SHELF_SPREAD[1]), toward);
+  const from = gearHypot(x - island.x, z - island.z) || 1;
+  const toward = ((x - island.x) * gearCos(island.beach) + (z - island.z) * gearSin(island.beach)) / from;
+  return APRON + SHELF * smooth(gearCos(SHELF_SPREAD[0]), gearCos(SHELF_SPREAD[1]), toward);
 }
 
 /** How far past the nearest apron among `islands` (x, z) lies, in metres; negative within one. */
@@ -124,7 +125,7 @@ export function troughRoom(beyond: number): number {
  * ever closer to it without reaching it, as {@link limitCrest} holds a crest. Crests are left as they are.
  */
 export function limitTrough(height: number, room: number): number {
-  return height >= 0 ? height : -room * (1 - Math.exp(height / room));
+  return height >= 0 ? height : -room * (1 - gearExp(height / room));
 }
 
 /** How high the water may rise above its rest right at the shore: a hand's breadth up the bank, never near the lawn. */
@@ -144,7 +145,7 @@ export function crestLimit(distance: number): number {
  * limit without reaching it, so a crest rounds over instead of being cut flat. Troughs are left as they are.
  */
 export function limitCrest(height: number, limit: number): number {
-  return height <= 0 ? height : limit * (1 - Math.exp(-height / limit));
+  return height <= 0 ? height : limit * (1 - gearExp(-height / limit));
 }
 
 /** How far out from its waterline the light about an island under the pointer reaches, in metres. */

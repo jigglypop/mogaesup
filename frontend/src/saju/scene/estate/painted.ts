@@ -1,4 +1,5 @@
-import { Color } from 'three';
+import { gearHypot } from 'thousand/gear';
+import { Color } from 'thousand/three';
 
 import type { TerrainCell } from '../../../api/types';
 import { Builder, type Build } from '../build';
@@ -48,7 +49,7 @@ export function paintedGround(site: EstateSite, cells: readonly TerrainCell[], p
           positions.push(x, height + LIFT, z);
           const dx = site.height(x - LEAN, z) - site.height(x + LEAN, z);
           const dz = site.height(x, z - LEAN) - site.height(x, z + LEAN);
-          const length = Math.hypot(dx, 2 * LEAN, dz);
+          const length = gearHypot(dx, 2 * LEAN, dz);
           normals.push(dx / length, (2 * LEAN) / length, dz / length);
           uvs.push(x, z);
           // As estate/ground paints a lawn: its body, lighter patches, flecks.

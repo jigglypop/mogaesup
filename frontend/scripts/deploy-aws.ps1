@@ -161,7 +161,8 @@ try {
   $assets = Join-Path $dist 'assets'
   Invoke-Native aws s3 cp $assets "$bucket/assets" --recursive --region $Region '--exclude=*' '--include=*.js' --content-type 'text/javascript; charset=utf-8' --cache-control $immutable --no-progress --only-show-errors
   Invoke-Native aws s3 cp $assets "$bucket/assets" --recursive --region $Region '--exclude=*' '--include=*.css' --content-type 'text/css; charset=utf-8' --cache-control $immutable --no-progress --only-show-errors
-  Invoke-Native aws s3 cp $assets "$bucket/assets" --recursive --region $Region '--exclude=*.js' '--exclude=*.css' '--exclude=*.map' --cache-control $immutable --no-progress --only-show-errors
+  Invoke-Native aws s3 cp $assets "$bucket/assets" --recursive --region $Region '--exclude=*' '--include=*.wasm' --content-type 'application/wasm' --cache-control $immutable --no-progress --only-show-errors
+  Invoke-Native aws s3 cp $assets "$bucket/assets" --recursive --region $Region '--exclude=*.js' '--exclude=*.css' '--exclude=*.wasm' '--exclude=*.map' --cache-control $immutable --no-progress --only-show-errors
   $typed = @(
     @{ Pattern = '*.glb'; Type = 'model/gltf-binary'; Cache = 'public,max-age=3600' },
     @{ Pattern = '*.woff2'; Type = 'font/woff2'; Cache = 'public,max-age=3600' }

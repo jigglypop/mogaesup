@@ -1,4 +1,5 @@
-import { WATER_LEVEL } from '../mood';
+import { gearAtan2, gearHypot, gearSqrt } from 'thousand/gear';
+import { WATER_LEVEL } from '../waterLevel';
 import { noise2 } from '../noise';
 import { Site } from '../terrain';
 import type { Estate, EstatePath } from './layout';
@@ -26,7 +27,7 @@ function courseOf(line: readonly V2[], margin: number): Course {
     const [bx, bz] = line[index]!;
     segments.set([ax, az, bx, bz], (index - 1) * 4);
     starts[index - 1] = walked;
-    walked += Math.hypot(bx - ax, bz - az);
+    walked += gearHypot(bx - ax, bz - az);
   }
   return { segments, starts, total: walked || 1, box: boxOf(line, margin) };
 }
@@ -52,10 +53,10 @@ function nearCourse(course: Course, x: number, z: number, limit: number): { dist
     const squared = ex * ex + ez * ez;
     if (squared < best) {
       best = squared;
-      along = (starts[index / 4]! + Math.sqrt(span) * t) / course.total;
+      along = (starts[index / 4]! + gearSqrt(span) * t) / course.total;
     }
   }
-  return along < 0 ? null : { distance: Math.sqrt(best), along };
+  return along < 0 ? null : { distance: gearSqrt(best), along };
 }
 
 export class EstateSite extends Site {
@@ -81,7 +82,7 @@ export class EstateSite extends Site {
   streamAt(x: number, z: number): number {
     const [narrow, wide] = this.estate.stream.width;
     const near = nearCourse(this.stream, x, z, wide * 1.6 + 1);
-    const pool = 1 - Math.hypot(x - this.head.x, z - this.head.z) / this.head.r;
+    const pool = 1 - gearHypot(x - this.head.x, z - this.head.z) / this.head.r;
     if (!near) return Math.max(pool, -9);
     const half = (narrow + (wide - narrow) * near.along) / 2;
     return Math.max(pool, 1 - near.distance / half);
@@ -110,7 +111,7 @@ export class EstateSite extends Site {
 
   /** How sandy the ground at (x, z) is: 1 on the beach's dry sand and its shelf, 0 on a rocky bank or the lawn. */
   sand(x: number, z: number): number {
-    const bearing = Math.atan2(z, x);
+    const bearing = gearAtan2(z, x);
     const beach = this.estate.coast.share(bearing, 'beach');
     if (beach <= 0) return 0;
     const { lawn } = this.estate.coast.bank(bearing);
@@ -119,7 +120,7 @@ export class EstateSite extends Site {
 
   override height(x: number, z: number): number {
     const inside = this.shore(x, z);
-    const { lawn, bed } = this.estate.coast.bank(Math.atan2(z, x));
+    const { lawn, bed } = this.estate.coast.bank(gearAtan2(z, x));
     const slope = smooth(-bed, lawn, inside);
     let height = -1.5 + 1.5 * slope;
     // A rocky bank is broken ground: ledges and hollows, more of them the steeper it falls. A beach is smooth.

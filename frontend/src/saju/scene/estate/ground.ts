@@ -1,7 +1,8 @@
-import { Color } from 'three';
+import { gearAtan2, gearHypot } from 'thousand/gear';
+import { Color } from 'thousand/three';
 
 import type { Builder, Finish } from '../build';
-import { WATER_LEVEL } from '../mood';
+import { WATER_LEVEL } from '../waterLevel';
 import { noise2 } from '../noise';
 import { BED_SAND } from '../ocean/shore';
 import type { EstateSite } from './site';
@@ -123,7 +124,7 @@ export function estateGround(b: Builder, site: EstateSite, paint: GroundPaint, s
     const x = place(ci * SPLIT) + COARSE / 2;
     const z = place(cj * SPLIT) + COARSE / 2;
     const inside = site.shore(x, z);
-    const { lawn } = site.estate.coast.bank(Math.atan2(z, x));
+    const { lawn } = site.estate.coast.bank(gearAtan2(z, x));
     if (inside < lawn + 2.2) return true;
     if (site.pond(x, z) > -3) return true;
     if (site.bareness(x, z) > 0.01 || site.bareness(x + 0.9, z) > 0.01 || site.bareness(x - 0.9, z) > 0.01 || site.bareness(x, z + 0.9) > 0.01 || site.bareness(x, z - 0.9) > 0.01) return true;
@@ -148,7 +149,7 @@ export function estateGround(b: Builder, site: EstateSite, paint: GroundPaint, s
     const dx = left - right;
     const dz = up - down;
     const run = 2 * step * FINE;
-    const length = Math.hypot(dx, run, dz);
+    const length = gearHypot(dx, run, dz);
     return [dx / length, run / length, dz / length];
   };
   const use = (into: Pack, i: number, j: number, step: number): number => {
@@ -186,7 +187,7 @@ export function estateGround(b: Builder, site: EstateSite, paint: GroundPaint, s
       // Far out under the water, where even the fine bank has long gone down into the deep: nothing to draw.
       const x = place(ci * SPLIT) + COARSE / 2;
       const z = place(cj * SPLIT) + COARSE / 2;
-      if (site.shore(x, z) < -site.estate.coast.bank(Math.atan2(z, x)).bed - 1.5) continue;
+      if (site.shore(x, z) < -site.estate.coast.bank(gearAtan2(z, x)).bed - 1.5) continue;
       if (!fineCell(ci, cj)) {
         quad(ci * SPLIT, cj * SPLIT, SPLIT);
         continue;

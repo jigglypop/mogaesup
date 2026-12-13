@@ -1,6 +1,7 @@
+import { gearAtan2, gearCos, gearHypot, gearSin } from 'thousand/gear';
 import { bench, boat, barrel, fence, jetty, lantern, parasol, pot, tableSet } from './arch';
 import { Builder, type Build, type Finish, type V3 } from './build';
-import { WATER_LEVEL } from './mood';
+import { WATER_LEVEL } from './waterLevel';
 import { hash } from './noise';
 import { beachLanding, HARBOR_BEACH, surfCamp } from './surfBeach';
 import { bush, flowerBed, lilies, pine, rock, tree, type Palette } from './plants';
@@ -65,22 +66,22 @@ function square(b: Builder): void {
   const kerbs = 72;
   for (let kerb = 0; kerb < kerbs; kerb++) {
     const angle = (kerb / kerbs) * TAU;
-    b.box([0.55, 0.1, 0.18], [x + Math.cos(angle) * SQUARE_RADIUS, 0.045, z + Math.sin(angle) * SQUARE_RADIUS], b.pick(STONES), { ...STONE, vary: 0.05 }, -angle - QUARTER);
+    b.box([0.55, 0.1, 0.18], [x + gearCos(angle) * SQUARE_RADIUS, 0.045, z + gearSin(angle) * SQUARE_RADIUS], b.pick(STONES), { ...STONE, vary: 0.05 }, -angle - QUARTER);
   }
   // The planter.
   const stones = 22;
   for (let stone = 0; stone < stones; stone++) {
     const angle = (stone / stones) * TAU;
-    b.box([0.42, 0.32, 0.26], [x + Math.cos(angle) * 1.25, 0.16, z + Math.sin(angle) * 1.25], b.pick(STONES), { ...STONE, vary: 0.08 }, -angle - QUARTER);
+    b.box([0.42, 0.32, 0.26], [x + gearCos(angle) * 1.25, 0.16, z + gearSin(angle) * 1.25], b.pick(STONES), { ...STONE, vary: 0.08 }, -angle - QUARTER);
   }
   b.cyl(1.15, 0.24, [x, 0.12, z], '#6b5440', { surface: 'soil', rough: 1, sides: 32, shadowless: true });
   tree(b, [x, 0.24, z], { height: 6.2, spread: 6.4, bark: '#5a4436', leaves: ['#5f9a4a', '#6fab55', '#4f8a40', '#84b95f'], lobes: 7 });
   // Benches round the planter, facing it, and a few out at the square's edge facing in.
   for (let index = 0; index < 6; index++) {
     const angle = (index / 6) * TAU + 0.26;
-    bench(b, [x + Math.cos(angle) * 2.55, 0.03, z + Math.sin(angle) * 2.55], -angle + QUARTER, '#8a6648', 1.3);
+    bench(b, [x + gearCos(angle) * 2.55, 0.03, z + gearSin(angle) * 2.55], -angle + QUARTER, '#8a6648', 1.3);
   }
-  for (const angle of [0.9, 2.3, 4.0, 5.4]) lantern(b, [x + Math.cos(angle) * (SQUARE_RADIUS - 0.55), 0.03, z + Math.sin(angle) * (SQUARE_RADIUS - 0.55)], { kind: 'post', light: '#ffe2b0' });
+  for (const angle of [0.9, 2.3, 4.0, 5.4]) lantern(b, [x + gearCos(angle) * (SQUARE_RADIUS - 0.55), 0.03, z + gearSin(angle) * (SQUARE_RADIUS - 0.55)], { kind: 'post', light: '#ffe2b0' });
 }
 
 /** The café on the square's east side: tables with their chairs under parasols, and pots of flowers between them. */
@@ -119,7 +120,7 @@ function market(b: Builder): void {
   const [x, z] = SQUARE;
   const spots: readonly [number, number][] = [[-7.6, -4.2], [-8.4, -1.2], [-8.2, 1.9], [-7.0, 4.6]];
   spots.forEach(([dx, dz], index) => {
-    const angle = Math.atan2(-dz, -dx);
+    const angle = gearAtan2(-dz, -dx);
     stall(b, [x + dx, 0.02, z + dz], QUARTER - angle, AWNINGS[index % AWNINGS.length]!);
   });
   for (const [dx, dz] of [[-6.6, -2.7], [-6.9, 3.2]] as const) barrel(b, [x + dx, 0.02, z + dz], 0.9);
@@ -186,7 +187,7 @@ function planting(b: Builder, site: Site): void {
   for (let index = 0; index < 14; index++) {
     const angle = Math.PI + 0.25 + (index / 13) * (Math.PI - 0.5);
     const away = HALF - 2.6 - hash(index, 3, SEED) * 1.6;
-    pine(b, [Math.cos(angle) * away, 0, Math.sin(angle) * away], { height: 3.6 + hash(index, 5, SEED) * 1.8, spread: 2.2, needles: NEEDLES });
+    pine(b, [gearCos(angle) * away, 0, gearSin(angle) * away], { height: 3.6 + hash(index, 5, SEED) * 1.8, spread: 2.2, needles: NEEDLES });
   }
   for (const [x, z, height] of [[13.5, 4, 3.8], [-13.5, 4.5, 3.6], [12.5, -6, 4.2], [-12.8, -6.5, 4.0]] as const) {
     tree(b, [x, 0, z], { height, spread: 3.2, bark: '#5a4436', leaves: ['#6f9a48', '#85ab55', '#5d8840'], lobes: 5 });
@@ -209,7 +210,7 @@ export function buildHarbor(lush = true): Build {
   const site = new Harbour();
   // The square, the café, the stalls and the quay are kept bare of what the ground would scatter.
   const [beachX, , beachZ] = beachLanding(HARBOR_ISLAND, HARBOR_BEACH);
-  const sand = (x: number, z: number) => Math.max(0, Math.min(1, (6.7 - Math.hypot(x - beachX, z - beachZ)) / 2));
+  const sand = (x: number, z: number) => Math.max(0, Math.min(1, (6.7 - gearHypot(x - beachX, z - beachZ)) / 2));
   ground(b, site, LOOK, 0.34, sand);
   square(b);
   cafe(b);

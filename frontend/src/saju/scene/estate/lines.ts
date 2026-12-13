@@ -1,6 +1,7 @@
 // Lines over the ground, for what runs across an estate rather than standing in one place: paths, the stream. A line
 // is a list of points on the ground; it is smoothed into a gentle curve and measured from.
 
+import { gearAtan2, gearHypot, gearSqrt } from 'thousand/gear';
 export type V2 = [number, number];
 
 /** A line through `points`, smoothed (Catmull-Rom, through every point) and cut every `step` metres or less. */
@@ -12,7 +13,7 @@ export function smoothLine(points: readonly V2[], step = 0.4): V2[] {
     const p1 = points[leg]!;
     const p2 = points[leg + 1]!;
     const p3 = points[Math.min(points.length - 1, leg + 2)]!;
-    const length = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const length = gearHypot(p2[0] - p1[0], p2[1] - p1[1]);
     const cuts = Math.max(1, Math.ceil(length / step));
     for (let cut = 0; cut < cuts; cut++) {
       const t = cut / cuts;
@@ -30,7 +31,7 @@ export function smoothLine(points: readonly V2[], step = 0.4): V2[] {
 /** The length of a line. */
 export function lengthOf(line: readonly V2[]): number {
   let length = 0;
-  for (let index = 1; index < line.length; index++) length += Math.hypot(line[index]![0] - line[index - 1]![0], line[index]![1] - line[index - 1]![1]);
+  for (let index = 1; index < line.length; index++) length += gearHypot(line[index]![0] - line[index - 1]![0], line[index]![1] - line[index - 1]![1]);
   return length;
 }
 
@@ -50,8 +51,8 @@ export function nearestOn(line: readonly V2[], x: number, z: number): { distance
     const t = span > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / span)) : 0;
     const px = ax + dx * t;
     const pz = az + dz * t;
-    const distance = Math.hypot(x - px, z - pz);
-    const piece = Math.sqrt(span);
+    const distance = gearHypot(x - px, z - pz);
+    const piece = gearSqrt(span);
     if (distance < best) {
       best = distance;
       bestAlong = (walked + piece * t) / total;
@@ -69,10 +70,10 @@ export function pointAlong(line: readonly V2[], share: number): { at: V2; headin
   for (let index = 1; index < line.length; index++) {
     const [ax, az] = line[index - 1]!;
     const [bx, bz] = line[index]!;
-    const piece = Math.hypot(bx - ax, bz - az);
+    const piece = gearHypot(bx - ax, bz - az);
     if (wanted <= piece || index === line.length - 1) {
       const t = piece > 0 ? Math.min(1, wanted / piece) : 0;
-      return { at: [ax + (bx - ax) * t, az + (bz - az) * t], heading: Math.atan2(bz - az, bx - ax) };
+      return { at: [ax + (bx - ax) * t, az + (bz - az) * t], heading: gearAtan2(bz - az, bx - ax) };
     }
     wanted -= piece;
   }
@@ -88,12 +89,12 @@ export function crossing(a: readonly V2[], b: readonly V2[]): { at: V2; alongA: 
   for (let i = 1; i < a.length; i++) {
     const [p0x, p0z] = a[i - 1]!;
     const [p1x, p1z] = a[i]!;
-    const pieceA = Math.hypot(p1x - p0x, p1z - p0z);
+    const pieceA = gearHypot(p1x - p0x, p1z - p0z);
     let walkedB = 0;
     for (let j = 1; j < b.length; j++) {
       const [q0x, q0z] = b[j - 1]!;
       const [q1x, q1z] = b[j]!;
-      const pieceB = Math.hypot(q1x - q0x, q1z - q0z);
+      const pieceB = gearHypot(q1x - q0x, q1z - q0z);
       const rx = p1x - p0x;
       const rz = p1z - p0z;
       const sx = q1x - q0x;

@@ -30,6 +30,8 @@ import {
   loadPetCortexMemory,
   type PetCortexMemory,
 } from './petCortexLexicon';
+import type { EcoConnectionStatus, EcoDogState, EcoIslandState } from './ecoWsClient';
+import type { EcoIslandActions } from './useEcoIsland';
 import { petMood } from './petMood';
 
 export interface FlyPetConnectomeControlsProps {
@@ -66,6 +68,23 @@ export interface FlyPetConnectomeControlsProps {
   peerPrimarch?: PrimarchId;
   onTogglePeer?: () => void;
   onPeerPrimarchChange?: (presetId: PrimarchId) => void;
+  /** Optional live 24/7 `primarch-eco-server` state & WebSocket command actions. */
+  ecoState?: EcoIslandState | null;
+  ecoDog?: EcoDogState | null;
+  ecoStatus?: EcoConnectionStatus;
+  ecoActions?: EcoIslandActions;
+  /** Separated walk-together follow mode (`산책하기` ON/OFF). */
+  walkTogether?: boolean;
+  onToggleWalkTogether?: () => void;
+  /** Guided toilet outing (`화장실 같이 가기`): walks owner + dog together to the PeePad. */
+  onAccompanyToilet?: () => void;
+  /** Enters island click-to-place mode for moving & filling the food bowl. */
+  onPlaceBowl?: () => void;
+  placingBowl?: boolean;
+  /** Live temperature (°C) & snowfall toggle so pets feel seasonal weather. */
+  tempC?: number | null;
+  snowActive?: boolean;
+  onToggleSnow?: () => void;
 }
 
 type FullSubTab = 'interact' | 'genetics';
@@ -73,8 +92,8 @@ type FullSubTab = 'interact' | 'genetics';
 const ACTIONS: readonly { code: ActionCode; label: string; guestAllowed?: boolean }[] = [
   { code: ACTION.CALL, label: '부르기', guestAllowed: true },
   { code: ACTION.PET, label: '쓰다듬기', guestAllowed: true },
-  { code: ACTION.TREAT, label: '간식' },
-  { code: ACTION.PLAY, label: '놀아주기' },
+  { code: ACTION.TREAT, label: '간식', guestAllowed: true },
+  { code: ACTION.PLAY, label: '놀아주기', guestAllowed: true },
   { code: ACTION.STARTLE, label: '놀래키기' },
 ];
 
@@ -99,6 +118,18 @@ export function FlyPetConnectomeControls({
   peerPrimarch = 1,
   onTogglePeer,
   onPeerPrimarchChange,
+  ecoState = null,
+  ecoDog = null,
+  ecoStatus = 'disconnected',
+  ecoActions,
+  walkTogether = false,
+  onToggleWalkTogether,
+  onAccompanyToilet,
+  onPlaceBowl,
+  placingBowl = false,
+  tempC = null,
+  snowActive = false,
+  onToggleSnow,
 }: FlyPetConnectomeControlsProps) {
   const [subTab, setSubTab] = useState<FullSubTab>('interact');
   const [xrayOpen, setXrayOpen] = useState(false);
@@ -128,6 +159,7 @@ export function FlyPetConnectomeControls({
     setLastBreed(null);
   }, [islandId, petId]);
 
+  const ecoLive = Boolean(ecoDog && ecoState && ecoStatus === 'connected');
   const needsLiveBrain = fullPanel || xrayOpen || geneticsOpen || flyPetManager.isReady();
 
   // Lazily initialize WASM and bind the island pet when panel / X-Ray / Genetics opens or WASM is warm.
@@ -145,6 +177,8 @@ export function FlyPetConnectomeControls({
           displayName: petName ?? null,
         });
         acquired = true;
+        // Warm up pet cortex + preloaded primarch binary synchronously during boot so 0 steady-state Long Tasks fire!
+        flyPetManager.warmupPetCortex(islandId, petId);
         setReady(true);
         setInfo(readConnectomeInfo());
         if (!flyPetManager.getSnapshot(islandId, petId)) {
@@ -258,6 +292,13 @@ export function FlyPetConnectomeControls({
         });
       }
     });
+    if (ecoLive && ecoDog && ecoActions) {
+      if (code === ACTION.CALL) {
+        ecoActions.callDog(0, 0, ecoDog.dog_id);
+      } else if (code === ACTION.TREAT) {
+        ecoActions.dropFood(ecoDog.x_q8 / 256 + 0.35, ecoDog.z_q8 / 256, 'treat');
+      }
+    }
   };
 
   const handleToyThrow = () => {
@@ -302,6 +343,9 @@ export function FlyPetConnectomeControls({
         });
       }
     });
+    if (ecoLive && ecoActions) {
+      ecoActions.dropFood(-2.0, 1.5, 'meal');
+    }
     onFillBowl?.();
   };
 
@@ -319,6 +363,10 @@ export function FlyPetConnectomeControls({
   };
 
   const handleRelieve = () => {
+    if (onAccompanyToilet) {
+      onAccompanyToilet();
+      return;
+    }
     const userHash = hashUserId(userId);
     ensureReadyAndRun(() => {
       flyPetManager.relieveBladder(islandId, petId, userHash);
@@ -401,6 +449,21 @@ export function FlyPetConnectomeControls({
     const utterance = rawText.trim().slice(0, 240);
     if (!utterance) return;
     setChatInput('');
+    if (ecoLive && ecoDog && ecoActions) {
+      ecoActions.ownerChat(utterance, ecoDog.dog_id);
+      if (/이리와|이리\s*와/.test(utterance)) {
+        flyPetManager.triggerAction(islandId, petId, ACTION.CALL, { userIdHash: hashUserId(userId) });
+        onAction?.(ACTION.CALL);
+      } else if (/맘마|밥|간식/.test(utterance)) {
+        flyPetManager.triggerFoodCue(islandId, petId, {
+          minHungerIfBowlFilled: 0.24,
+          userIdHash: hashUserId(userId),
+        });
+      } else if (/공|놀자|놀아/.test(utterance)) {
+        flyPetManager.kickIslandBall(islandId, petId);
+      }
+      return;
+    }
     const speakerLabel = isOwner ? '주인' : '방문자';
 
     const runWord = () => {
@@ -667,14 +730,79 @@ export function FlyPetConnectomeControls({
       Math.max((cortexSummary?.max_peer_bond_q8 ?? 0) / 256, snap?.peer_bond ?? 0) * 100,
     );
     const liveBrocaUtterance =
+      (ecoLive && ecoDog?.last_utterance?.trim()) ||
       (replyText && replyText.trim()) ||
       (cortexSummary?.last_utterance?.trim() ? cortexSummary.last_utterance.trim() : null);
-    const liveBrocaTag = replyText && replyText.trim() ? '브로카 v0.8.1' : '자율 발화';
+    const liveBrocaTag = ecoLive ? null : replyText && replyText.trim() ? '브로카 v0.8.1' : '자율 발화';
+    const pctOfQ8 = (q8: number) => Math.max(0, Math.min(100, Math.round((q8 / 256) * 100)));
+    const ecoChatTurns = ecoState
+      ? ecoState.events.filter((ev) => ev.kind === 'owner_chat' || ev.kind === 'dog_chat').slice(-8)
+      : [];
+
+    const effectiveTempC = tempC ?? (ecoState ? ecoState.weather.temp_c_x10 / 10 : null);
+    const isSnowingNow = snowActive || ecoState?.weather.kind === 'Snow';
+    const tempFeelLabel =
+      effectiveTempC !== null
+        ? isSnowingNow
+          ? `❄️ 눈이 내려요 · 추워해요 (${effectiveTempC.toFixed(1)}°C)`
+          : effectiveTempC <= 7
+            ? `🌬️ 쌀쌀해요 · 방석을 좋아해요 (${effectiveTempC.toFixed(1)}°C)`
+            : effectiveTempC <= 21
+              ? `🌤️ 산책하기 딱 좋아요 (${effectiveTempC.toFixed(1)}°C)`
+              : `☀️ 따뜻해요 · 물놀이를 좋아해요 (${effectiveTempC.toFixed(1)}°C)`
+        : isSnowingNow
+          ? '❄️ 눈이 내려요 · 신나게 뛰어놀아요'
+          : null;
 
     return (
       <div className="flypet-embed is-full" data-flypet-key={`${islandId}.${petId}`} data-flypet-full>
-        {/* Live status metrics strip */}
-        {snap && (
+        {/* Clean user-friendly pet care status, temperature feel & gauges (ZERO developer debug numbers!) */}
+        {ecoLive && ecoDog && ecoState && (
+          <div className="flypet-full-metrics mg-eco-metrics" data-flypet-metrics data-eco-dog-metrics>
+            <div className="flypet-full-status-row">
+              <span className="flypet-embed-status">{ecoDog.emotion_label}</span>
+              <span className="flypet-genetics-meta">
+                {activeCortexAction ?? ecoDog.action_label}
+              </span>
+              <span className="flypet-stage-badge">{ecoDog.stage_label}</span>
+            </div>
+            {tempFeelLabel && (
+              <div className="flypet-temp-feel-row" data-pet-temp-feel>
+                <span>{tempFeelLabel}</span>
+                {onToggleSnow && (
+                  <button
+                    type="button"
+                    className={snowActive ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                    aria-pressed={snowActive}
+                    data-snow-toggle
+                    onClick={onToggleSnow}
+                  >
+                    {snowActive ? '❄️ 눈 그치기' : '❄️ 눈 내리기'}
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="mg-eco-gauges" role="group" aria-label="강아지 컨디션">
+              {[
+                { label: '배고픔', pct: pctOfQ8(ecoDog.physiology.hunger_q8), tone: 'hunger' },
+                { label: '졸림', pct: pctOfQ8(ecoDog.physiology.fatigue_q8), tone: 'fatigue' },
+                { label: '배변', pct: pctOfQ8(ecoDog.physiology.bladder_q8), tone: 'bladder' },
+                { label: '포만감', pct: pctOfQ8(ecoDog.physiology.satiety_q8), tone: 'satiety' },
+              ].map((g) => (
+                <div key={g.label} className="mg-eco-gauge-row">
+                  <span className="mg-eco-gauge-label">{g.label}</span>
+                  <div className="mg-eco-gauge-track">
+                    <div className={`mg-eco-gauge-fill is-${g.tone}`} style={{ width: `${g.pct}%` }} />
+                  </div>
+                  <span className="mg-eco-gauge-val">{g.pct}%</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Live local WASM status metrics strip (fallback when eco server offline) */}
+        {!ecoLive && snap && (
           <div className="flypet-full-metrics" data-flypet-metrics>
             <div className="flypet-full-status-row">
               <span className="flypet-embed-status">{moodLabel}</span>
@@ -683,6 +811,22 @@ export function FlyPetConnectomeControls({
                 {stageBadge}
               </span>
             </div>
+            {tempFeelLabel && (
+              <div className="flypet-temp-feel-row" data-pet-temp-feel>
+                <span>{tempFeelLabel}</span>
+                {onToggleSnow && (
+                  <button
+                    type="button"
+                    className={snowActive ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                    aria-pressed={snowActive}
+                    data-snow-toggle
+                    onClick={onToggleSnow}
+                  >
+                    {snowActive ? '❄️ 눈 그치기' : '❄️ 눈 내리기'}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flypet-metric-pills">
               <span>애착 {snap.valence >= 0 ? '+' : ''}{snap.valence.toFixed(2)}</span>
               <span>밥그릇 {Math.round(bowlAmount * 100)}%</span>
@@ -747,95 +891,125 @@ export function FlyPetConnectomeControls({
               ))}
             </div>
 
-            {isOwner && (
-              <div className="flypet-embed-actions" role="group" aria-label="생활 행동">
-                <button
-                  type="button"
-                  className="mg-btn is-small is-good"
-                  disabled={disabled}
-                  data-flypet-v2="fill-bowl"
-                  onClick={handleFillBowl}
-                >
-                  밥그릇 채우기
-                </button>
-                <button
-                  type="button"
-                  className="mg-btn is-small"
-                  disabled={disabled || bowlAmount <= 0.01}
-                  data-flypet-v2="empty-bowl"
-                  onClick={handleEmptyBowl}
-                >
-                  밥그릇 비우기
-                </button>
-                <button
-                  type="button"
-                  className={bladderUrgent ? 'mg-btn is-small is-good' : 'mg-btn is-small'}
-                  disabled={disabled}
-                  data-flypet-v2="relieve"
-                  onClick={handleRelieve}
-                >
-                  배변/산책 해결
-                </button>
-                <button
-                  type="button"
-                  className="mg-btn is-small"
-                  disabled={disabled || ownerAbsent}
-                  data-flypet-v2="kick-ball"
-                  onClick={handleKickBall}
-                >
-                  공 굴리기
-                </button>
-                <button
-                  type="button"
-                  className="mg-btn is-small"
-                  disabled={disabled || ownerAbsent}
-                  data-flypet-v2="toy-throw"
-                  onClick={handleToyThrow}
-                >
-                  장난감 던지기
-                </button>
-                <button
-                  type="button"
-                  className="mg-btn is-small"
-                  disabled={disabled || ownerAbsent}
-                  data-flypet-v2="toy-wiggle"
-                  onClick={handleToyWiggle}
-                >
-                  장난감 흔들기
-                </button>
-                {onTogglePeer && (
+            <div className="flypet-embed-actions" role="group" aria-label="놀이 및 생활 행동">
+              {isOwner && (
+                <>
+                  {onPlaceBowl && (
+                    <button
+                      type="button"
+                      className={placingBowl ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                      aria-pressed={placingBowl}
+                      disabled={disabled}
+                      data-yard-place="bowl"
+                      onClick={onPlaceBowl}
+                    >
+                      {placingBowl ? '밥그릇 위치 선택 중' : '밥그릇 놓기'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className={peerActive ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                    aria-pressed={peerActive}
+                    className="mg-btn is-small is-good"
                     disabled={disabled}
-                    data-interact-peer-toggle
-                    onClick={onTogglePeer}
+                    data-flypet-v2="fill-bowl"
+                    onClick={handleFillBowl}
                   >
-                    {peerActive ? '친구 함께 중' : '친구 초대'}
+                    밥그릇 채우기
                   </button>
-                )}
+                  <button
+                    type="button"
+                    className="mg-btn is-small"
+                    disabled={disabled || bowlAmount <= 0.01}
+                    data-flypet-v2="empty-bowl"
+                    onClick={handleEmptyBowl}
+                  >
+                    밥그릇 비우기
+                  </button>
+                  <button
+                    type="button"
+                    className={bladderUrgent ? 'mg-btn is-small is-good' : 'mg-btn is-small'}
+                    disabled={disabled}
+                    data-flypet-v2="relieve"
+                    onClick={handleRelieve}
+                  >
+                    화장실 같이 가기
+                  </button>
+                  {onToggleWalkTogether && (
+                    <button
+                      type="button"
+                      className={walkTogether ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                      aria-pressed={walkTogether}
+                      disabled={disabled || ownerAbsent}
+                      data-flypet-v2="walk-together"
+                      onClick={onToggleWalkTogether}
+                    >
+                      {walkTogether ? '산책 마침' : '산책하기'}
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled || ownerAbsent}
+                data-flypet-v2="kick-ball"
+                onClick={handleKickBall}
+              >
+                공 굴리기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled || ownerAbsent}
+                data-flypet-v2="toy-throw"
+                onClick={handleToyThrow}
+              >
+                장난감 던지기
+              </button>
+              <button
+                type="button"
+                className="mg-btn is-small"
+                disabled={disabled || ownerAbsent}
+                data-flypet-v2="toy-wiggle"
+                onClick={handleToyWiggle}
+              >
+                장난감 흔들기
+              </button>
+              {isOwner && onTogglePeer && (
                 <button
                   type="button"
-                  className={ownerAbsent ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                  aria-pressed={ownerAbsent}
+                  className={peerActive ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                  aria-pressed={peerActive}
                   disabled={disabled}
-                  data-flypet-extra="absent"
-                  onClick={handleToggleAbsent}
+                  data-interact-peer-toggle
+                  onClick={onTogglePeer}
                 >
-                  {ownerAbsent ? '귀가 (재회)' : '외출'}
+                  {peerActive ? '친구 함께 중' : '친구 초대'}
                 </button>
-                <button
-                  type="button"
-                  className={isSleeping ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                  disabled={disabled}
-                  data-flypet-extra="sleep"
-                  onClick={handleToggleSleep}
-                >
-                  {isSleeping ? '깨우기' : '재우기'}
-                </button>
-              </div>
-            )}
+              )}
+              {isOwner && (
+                <>
+                  <button
+                    type="button"
+                    className={ownerAbsent ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                    aria-pressed={ownerAbsent}
+                    disabled={disabled}
+                    data-flypet-extra="absent"
+                    onClick={handleToggleAbsent}
+                  >
+                    {ownerAbsent ? '귀가 (재회)' : '외출'}
+                  </button>
+                  <button
+                    type="button"
+                    className={isSleeping ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                    disabled={disabled}
+                    data-flypet-extra="sleep"
+                    onClick={handleToggleSleep}
+                  >
+                    {isSleeping ? '깨우기' : '재우기'}
+                  </button>
+                </>
+              )}
+            </div>
 
             {isOwner && (
               <div className="flypet-embed-actions" role="group" aria-label="클리커 훈련">
@@ -893,37 +1067,39 @@ export function FlyPetConnectomeControls({
               </div>
             )}
 
-            {/* Language brain header + quick phrase chips + chat form */}
-            <div className="flypet-lang-toolbar">
-              <div className="flypet-seg" role="group" aria-label="언어 출력 모드">
-                <button
-                  type="button"
-                  className="mg-btn is-small is-active"
-                  aria-pressed="true"
-                  data-lang-mode="pure"
-                >
-                  브로카 뇌
-                </button>
+            {/* Language brain header (shown only in local lab/non-eco mode) + quick phrase chips + chat form */}
+            {!ecoLive && (
+              <div className="flypet-lang-toolbar">
+                <div className="flypet-seg" role="group" aria-label="언어 출력 모드">
+                  <button
+                    type="button"
+                    className="mg-btn is-small is-active"
+                    aria-pressed="true"
+                    data-lang-mode="pure"
+                  >
+                    브로카 뇌
+                  </button>
+                </div>
+                {isOwner && (
+                  <button
+                    type="button"
+                    className={stage5Unlocked ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
+                    aria-pressed={stage5Unlocked}
+                    data-stage5-toggle
+                    disabled={disabled}
+                    onClick={() => {
+                      const next = !stage5Unlocked;
+                      setStage5Unlocked(next);
+                      ensureReadyAndRun(() => {
+                        flyPetManager.unlockStage5(islandId, petId, next);
+                      });
+                    }}
+                  >
+                    {stage5Unlocked ? 'Lv.5 ON' : 'Lv.5 해금'}
+                  </button>
+                )}
               </div>
-              {isOwner && (
-                <button
-                  type="button"
-                  className={stage5Unlocked ? 'mg-btn is-small is-active' : 'mg-btn is-small'}
-                  aria-pressed={stage5Unlocked}
-                  data-stage5-toggle
-                  disabled={disabled}
-                  onClick={() => {
-                    const next = !stage5Unlocked;
-                    setStage5Unlocked(next);
-                    ensureReadyAndRun(() => {
-                      flyPetManager.unlockStage5(islandId, petId, next);
-                    });
-                  }}
-                >
-                  {stage5Unlocked ? 'Lv.5 ON' : 'Lv.5 해금'}
-                </button>
-              )}
-            </div>
+            )}
 
             <div className="flypet-quick-phrases" role="group" aria-label="빠른 말 걸기">
               {QUICK_PHRASES.map((phrase) => (
@@ -969,7 +1145,7 @@ export function FlyPetConnectomeControls({
             {liveBrocaUtterance && (
               <div className="flypet-speech-bubble" role="status" data-flypet-speech>
                 <span>{liveBrocaUtterance}</span>
-                <span className="flypet-speech-tag">{liveBrocaTag}</span>
+                {liveBrocaTag && <span className="flypet-speech-tag">{liveBrocaTag}</span>}
               </div>
             )}
 
@@ -991,7 +1167,21 @@ export function FlyPetConnectomeControls({
               </div>
             )}
 
-            {dialogueHistory.length > 0 && (
+            {ecoLive && ecoChatTurns.length > 0 && (
+              <details className="flypet-chat-log-details" data-eco-chat-log>
+                <summary>최근 대화 ({ecoChatTurns.length})</summary>
+                <ul className="flypet-chat-log">
+                  {ecoChatTurns.map((ev) => (
+                    <li key={ev.seq} className={ev.kind === 'owner_chat' ? 'is-user' : 'is-pet'}>
+                      <b>{ev.kind === 'owner_chat' ? (isOwner ? '나' : '방문자') : ev.speaker_name}</b>
+                      <span>{ev.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+
+            {!ecoLive && dialogueHistory.length > 0 && (
               <details className="flypet-chat-log-details">
                 <summary>최근 대화 기록 ({dialogueHistory.length})</summary>
                 <ul className="flypet-chat-log">

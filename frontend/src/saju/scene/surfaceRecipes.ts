@@ -1,4 +1,5 @@
-import { Color } from 'three';
+import { gearCos, gearHypot, gearSqrt } from 'thousand/gear';
+import { Color } from 'thousand/three';
 
 import { fbm, hash, tileNoise, worley } from './noise';
 
@@ -174,7 +175,7 @@ const RECIPES: Record<Exclude<Surface, 'plain'>, Recipe> = {
       const off = Math.abs(fract(u * columns) - 0.5) * 2;
       const course = fract(v * rows);
       // The round tile's crown down the middle of a column, the hollow tile's trough between two.
-      const round = off < 0.55 ? 0.38 + 0.62 * Math.sqrt(1 - (off / 0.55) ** 2) : 0.08 + 0.2 * ((off - 0.55) / 0.45 - 1) ** 2;
+      const round = off < 0.55 ? 0.38 + 0.62 * gearSqrt(1 - (off / 0.55) ** 2) : 0.08 + 0.2 * ((off - 0.55) / 0.45 - 1) ** 2;
       const lip = smooth(0, 0.12, course);
       const tone = 0.9 + hash(((column % columns) + columns) % columns, ((row % rows) + rows) % rows, 41) * 0.16;
       shade(out, (0.5 + round * 0.5) * (0.72 + lip * 0.28) * tone, round * 0.8 + course * 0.2);
@@ -227,7 +228,7 @@ const RECIPES: Record<Exclude<Surface, 'plain'>, Recipe> = {
     paint: (u, v, out) => {
       const curl = fbm(u, v, 2, 3, 127);
       const shelter = fbm(u, v, 3, 3, 128);
-      const ridge = 0.5 + 0.5 * Math.cos(2 * Math.PI * (u * 3 + v * 7 + curl * 2.7));
+      const ridge = 0.5 + 0.5 * gearCos(2 * Math.PI * (u * 3 + v * 7 + curl * 2.7));
       const ripple = ridge * ridge * smooth(0.24, 0.74, shelter);
       const grain = tileNoise(u * 92, v * 92, 92, 129);
       shade(out, 0.82 + ripple * 0.08 + shelter * 0.065 + grain * 0.05, ripple * 0.52 + curl * 0.25 + grain * 0.23);
@@ -284,7 +285,7 @@ export function paintSurface(surface: Exclude<Surface, 'plain'>): { colors: Uint
     for (let x = 0; x < TILE; x++) {
       const dx = (heightAt(x - 1, y) - heightAt(x + 1, y)) * recipe.bump;
       const dy = (heightAt(x, y - 1) - heightAt(x, y + 1)) * recipe.bump;
-      const length = Math.hypot(dx, dy, 1);
+      const length = gearHypot(dx, dy, 1);
       const at = (y * TILE + x) * 4;
       normals[at] = Math.round((dx / length) * 127.5 + 127.5);
       normals[at + 1] = Math.round((dy / length) * 127.5 + 127.5);

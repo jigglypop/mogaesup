@@ -3,6 +3,7 @@
  * interactive yard props (stick, cushion, log), and curiosity-driven exploration grid for
  * embodied `gear-cortex` v0.7 island dogs.
  */
+import { gearAtan2, gearExp, gearHypot } from 'thousand/gear';
 import { clampPetToIsland, type IslandRectObstacle, type IslandRoamLimits } from '../../pets/flypet/islandBridge';
 import { CARE_YARD } from './estate/layout';
 import { ISLANDS, shoreAt } from './terrain';
@@ -95,7 +96,7 @@ export function kickIslandBallState(
   byId: string | null = null,
   nowSec = 0,
 ): void {
-  const len = Math.hypot(dirX, dirZ);
+  const len = gearHypot(dirX, dirZ);
   const nx = len > 1e-4 ? dirX / len : 0.78;
   const nz = len > 1e-4 ? dirZ / len : 0.62;
   ball.vx = nx * speed;
@@ -116,7 +117,7 @@ export function stepIslandBallPhysics(
   houseRects: readonly IslandRectObstacle[],
 ): number {
   const clampedDt = Math.min(0.05, Math.max(0, dt));
-  if (clampedDt <= 0) return Math.hypot(ball.vx, ball.vz);
+  if (clampedDt <= 0) return gearHypot(ball.vx, ball.vz);
 
   const prevX = ball.x;
   const prevZ = ball.z;
@@ -136,10 +137,10 @@ export function stepIslandBallPhysics(
   }
 
   // Rolling ground drag (stronger on turf, lighter while airborne)
-  const drag = ball.y <= ISLAND_BALL_RADIUS + 0.01 ? Math.exp(-clampedDt * 1.45) : Math.exp(-clampedDt * 0.25);
+  const drag = ball.y <= ISLAND_BALL_RADIUS + 0.01 ? gearExp(-clampedDt * 1.45) : gearExp(-clampedDt * 0.25);
   ball.vx *= drag;
   ball.vz *= drag;
-  if (Math.hypot(ball.vx, ball.vz) < 0.03 && ball.y <= ISLAND_BALL_RADIUS + 0.005) {
+  if (gearHypot(ball.vx, ball.vz) < 0.03 && ball.y <= ISLAND_BALL_RADIUS + 0.005) {
     ball.vx = 0;
     ball.vz = 0;
   }
@@ -158,9 +159,9 @@ export function stepIslandBallPhysics(
   }
 
   // Elastic rebound off island shoreline so the ball bounces back onto the meadow
-  const dist = Math.hypot(ball.x, ball.z);
+  const dist = gearHypot(ball.x, ball.z);
   if (dist > 1e-4) {
-    const bearing = Math.atan2(ball.z, ball.x);
+    const bearing = gearAtan2(ball.z, ball.x);
     const maxR = Math.max(3.0, limits.shoreRadiusAt(bearing) - Math.max(1.8, limits.shoreMargin));
     if (dist > maxR) {
       const nx = ball.x / dist;
@@ -178,15 +179,15 @@ export function stepIslandBallPhysics(
   // Rolling spin integration matching linear displacement
   ball.spinX += (ball.vz * clampedDt) / ISLAND_BALL_RADIUS;
   ball.spinZ -= (ball.vx * clampedDt) / ISLAND_BALL_RADIUS;
-  return Math.hypot(ball.vx, ball.vz);
+  return gearHypot(ball.vx, ball.vz);
 }
 
 /** Check whether `(x, z)` is inside the shallow water cove or splashing along the island's sandy shore. */
 export function inspectWaterProximity(x: number, z: number): { inWater: boolean; dist: number; targetX: number; targetZ: number } {
-  const dCove = Math.hypot(x - WATER_ZONE.x, z - WATER_ZONE.z);
+  const dCove = gearHypot(x - WATER_ZONE.x, z - WATER_ZONE.z);
   const inCove = dCove <= WATER_ZONE.radius;
-  const distFromCenter = Math.hypot(x, z);
-  const bearing = Math.atan2(z, x);
+  const distFromCenter = gearHypot(x, z);
+  const bearing = gearAtan2(z, x);
   const shoreDist = Math.max(0, shoreAt(ISLANDS.home, bearing) - distFromCenter);
   const nearShoreWater = shoreDist <= 3.15;
   return {
@@ -209,7 +210,7 @@ export function inspectGrassProximity(x: number, z: number): {
   let inAny = false;
   for (let i = 0; i < GRASS_ZONES.length; i++) {
     const g = GRASS_ZONES[i]!;
-    const d = Math.hypot(x - g.x, z - g.z);
+    const d = gearHypot(x - g.x, z - g.z);
     if (d <= g.radius) inAny = true;
     const edge = Math.max(0, d - g.radius);
     if (edge < bestDist) {
@@ -230,7 +231,7 @@ export function inspectNearestProp(x: number, z: number): { prop: IslandPropSpec
   let best = ISLAND_PROPS[0]!;
   let bestDist = Infinity;
   for (const prop of ISLAND_PROPS) {
-    const d = Math.hypot(x - prop.x, z - prop.z);
+    const d = gearHypot(x - prop.x, z - prop.z);
     if (d < bestDist) {
       bestDist = d;
       best = prop;
@@ -250,7 +251,7 @@ export function findNearestPeer(
   let bestDist = Infinity;
   for (const [id, entry] of peers) {
     if (id === selfId) continue;
-    const d = Math.hypot(entry.x - selfX, entry.z - selfZ);
+    const d = gearHypot(entry.x - selfX, entry.z - selfZ);
     if (d < bestDist) {
       bestDist = d;
       best = entry;
@@ -280,7 +281,7 @@ export class IslandCuriosityGrid {
 
   /** Record current pet presence and gently decay older familiarity across the island. */
   observe(x: number, z: number, dt: number): number {
-    const decay = Math.exp(-dt * 0.025);
+    const decay = gearExp(-dt * 0.025);
     for (let i = 0; i < this.familiarity.length; i++) {
       this.familiarity[i] = this.familiarity[i]! * decay;
     }
@@ -307,7 +308,7 @@ export class IslandCuriosityGrid {
       const rawX = GRID_MIN_X + ((cx + 0.2 + rand() * 0.6) / GRID_SIDE) * (GRID_MAX_X - GRID_MIN_X);
       const rawZ = GRID_MIN_Z + ((cz + 0.2 + rand() * 0.6) / GRID_SIDE) * (GRID_MAX_Z - GRID_MIN_Z);
       const [wx, wz] = clampPetToIsland(rawX, rawZ, limits);
-      const dist = Math.hypot(wx - curX, wz - curZ);
+      const dist = gearHypot(wx - curX, wz - curZ);
       if (dist < 1.8) continue;
       const novelty = 1 - this.familiarity[cz * GRID_SIDE + cx]!;
       const score = novelty * 2.0 + Math.min(1.0, dist / 8.0) * 0.45 + rand() * 0.25;
